@@ -434,9 +434,10 @@ class Repeater:
                 or self.blocked.get(ip, 0) > self.clock() or len(self.devices) + len(self.probes) >= MAX_DEVICES
                 or not self.station(sender_mac)):
             return
-        self.probes[ip] = (sender_mac, self.clock() + PROBE_S)
-        self.system.send_uplink(build_arp(BROADCAST_MAC, self.uplink.mac, ARP_REQUEST, self.uplink.mac, ZERO_IP,
-                                          b"\0" * 6, ip.packed))
+        # Without the question no silence tells that the address is free.
+        if self.system.send_uplink(build_arp(BROADCAST_MAC, self.uplink.mac, ARP_REQUEST, self.uplink.mac, ZERO_IP,
+                                             b"\0" * 6, ip.packed)):
+            self.probes[ip] = (sender_mac, self.clock() + PROBE_S)
 
     # Time
 
@@ -480,6 +481,7 @@ class System:
             "ap_arp": self.open(ap, ETH_P_ARP),
             "uplink_arp": self.open(uplink, ETH_P_ARP),
         }
+        self.arp_out = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0)
 
     @staticmethod
     def open(ifname, proto, program=None):
@@ -494,7 +496,7 @@ class System:
         return s
 
     def close(self):
-        for s in self.sockets.values():
+        for s in (*self.sockets.values(), self.arp_out):
             s.close()
 
     def receive(self, s):
@@ -505,16 +507,25 @@ class System:
         return None if address[2] == PACKET_OUTGOING else frame
 
     def send(self, side, frame):
+        """Whether the frame went out."""
         try:
-            self.sockets[side + ("_arp" if frame[12:14] == b"\x08\x06" else "_dhcp")].send(frame)
+            if frame[12:14] == struct.pack("!H", ETH_P_ARP):
+                # The kernel writes the header, with the address of the interface as sender: a raw frame it takes only
+                # from the header size of the driver on, and some WLAN drivers ask for more than a whole ARP frame.
+                self.arp_out.sendto(frame[14:], ({"uplink": self.uplink_if, "ap": self.ap_if}[side], ETH_P_ARP, 0, 0,
+                                                 frame[:6]))
+            else:
+                self.sockets[side + "_dhcp"].send(frame)
         except OSError as error:
             logging.warning("send on %s: %s", side, error)
+            return False
+        return True
 
     def send_uplink(self, frame):
-        self.send("uplink", frame)
+        return self.send("uplink", frame)
 
     def send_ap(self, frame):
-        self.send("ap", frame)
+        return self.send("ap", frame)
 
     @staticmethod
     def run(*args, check=True):

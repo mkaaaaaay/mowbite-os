@@ -144,6 +144,29 @@ def ping(ns, name, address, tries=4):
     return "silent"
 
 
+class Ear:
+    """The ARP frames that come in on an interface of a namespace."""
+
+    def __init__(self, ns, name, ifname):
+        ns.enter(name)
+        try:
+            self.socket = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(r.ETH_P_ARP))
+            self.socket.bind((ifname, r.ETH_P_ARP))
+        finally:
+            ns.enter("mower")
+        self.socket.setblocking(False)
+
+    def heard(self):
+        out = []
+        while True:
+            try:
+                frame, address = self.socket.recvfrom(4096)
+            except BlockingIOError:
+                return out
+            if address[2] != r.PACKET_OUTGOING:
+                out.append(frame[:42])
+
+
 def until(test, seconds=4.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
@@ -181,6 +204,7 @@ def probe(work):
     try:
         if not until(lambda: os.path.exists(state)):
             raise RuntimeError("helper did not start")
+        home, air = Ear(ns, "home", "home0"), Ear(ns, "phone", "phone0")
         # 1. DHCP through the helper: the address comes from the router.
         got = ns.run("phone", "busybox", "udhcpc", "-i", "phone0", "-f", "-q", "-n", "-t", "4", "-T", "1", "-s",
                      script, check=False, timeout=30)
@@ -192,6 +216,13 @@ def probe(work):
         result["phone entries"] = phone in proxies(ns) and f"{phone}" in host_routes(ns)
         with open(state) as f:
             result["state"] = json.load(f)
+        # The hints to the home network and to the phone, whole frames as the helper built them.
+        up, ap, me, router = (r.mac_bytes(MAC["wlan0"]), r.mac_bytes(MAC["wlan1"]), r.mac_bytes(MAC["phone0"]),
+                              ipaddress.IPv4Address(ROUTER).packed)
+        at = ipaddress.IPv4Address(phone or "0.0.0.0").packed
+        result["hints"] = [
+            r.build_arp(r.BROADCAST_MAC, up, r.ARP_REQUEST, up, at, b"\0" * 6, at) in home.heard(),
+            r.build_arp(me, ap, r.ARP_REPLY, ap, router, me, at) in air.heard()]
         # 2. Both ways through the mower, without NAT.
         result["router to phone"] = ping(ns, "home", phone) if phone else "silent"
         result["phone to router"] = ping(ns, "phone", ROUTER)
@@ -200,6 +231,8 @@ def probe(work):
         ns.ip("laptop", "route", "add", "default", "via", ROUTER)
         ping(ns, "laptop", ROUTER, tries=1)
         until(lambda: LAPTOP in proxies(ns))
+        result["probe"] = r.build_arp(r.BROADCAST_MAC, up, r.ARP_REQUEST, up, r.ZERO_IP, b"\0" * 6,
+                                      ipaddress.IPv4Address(LAPTOP).packed) in home.heard()
         result["laptop to router"] = ping(ns, "laptop", ROUTER)
         result["router to laptop"] = ping(ns, "home", LAPTOP)
         # 4. A station claiming the router, the mower, the broadcast address or the phone gets nothing.

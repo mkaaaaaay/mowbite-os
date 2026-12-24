@@ -43,6 +43,7 @@ class FakeSystem:
         self.uplink_frames = []
         self.ap_frames = []
         self.fail = False
+        self.sends = True
         self.station_reads = 0
 
     def uplink(self):
@@ -57,9 +58,11 @@ class FakeSystem:
 
     def send_uplink(self, frame):
         self.uplink_frames.append(frame)
+        return self.sends
 
     def send_ap(self, frame):
         self.ap_frames.append(frame)
+        return self.sends
 
     def route_add(self, ip):
         if self.fail:
@@ -443,6 +446,19 @@ class ArpTest(Base):
         self.rep.tick()
         self.assertEqual(self.sys.entries(), {ipaddress.IPv4Address("192.168.2.77")})
 
+    def test_a_probe_that_did_not_go_out_takes_no_address(self):
+        self.sys.sends = False
+        self.rep.from_ap_arp(arp(r.ARP_REQUEST, PHONE, "192.168.2.77", "192.168.2.1"))
+        self.clock.now += r.PROBE_S
+        self.rep.tick()
+        self.assertEqual(self.sys.entries(), set())
+        # The next frame of the device asks again.
+        self.sys.sends = True
+        self.rep.from_ap_arp(arp(r.ARP_REQUEST, PHONE, "192.168.2.77", "192.168.2.1"))
+        self.clock.now += r.PROBE_S
+        self.rep.tick()
+        self.assertEqual(self.sys.entries(), {ipaddress.IPv4Address("192.168.2.77")})
+
     def test_station_gone_during_the_probe_stays_out(self):
         self.rep.from_ap_arp(arp(r.ARP_REQUEST, PHONE, "192.168.2.77", "192.168.2.1"))
         self.sys.station_set = {LAPTOP}
@@ -488,6 +504,35 @@ class SystemTest(unittest.TestCase):
                     self.assertIsNone(r.System.run("ip", "route", "del", "x", check=False))
                 finally:
                     subprocess.run = real
+
+    def test_no_arp_frame_goes_out_raw(self):
+        # The kernel refuses a raw frame shorter than the header size of the driver (over 60 bytes on the Tron).
+        sent = []
+
+        class Raw:
+            def send(self, frame):
+                if len(frame) < 80:
+                    raise OSError(22, "Invalid argument")
+                sent.append(("raw", frame))
+
+        class Cooked:
+            def sendto(self, data, address):
+                sent.append((address, data))
+
+        system = object.__new__(r.System)
+        system.uplink_if, system.ap_if = "wlan0", "wlan1"
+        system.sockets = dict.fromkeys(("ap_dhcp", "uplink_dhcp", "ap_arp", "uplink_arp"), Raw())
+        system.arp_out = Cooked()
+        hint = arp(r.ARP_REQUEST, UP_MAC, "192.168.2.50", "192.168.2.50")
+        self.assertTrue(system.send_uplink(hint))
+        self.assertTrue(system.send_ap(hint))
+        self.assertEqual(sent, [(("wlan0", r.ETH_P_ARP, 0, 0, r.BROADCAST_MAC), hint[14:]),
+                                (("wlan1", r.ETH_P_ARP, 0, 0, r.BROADCAST_MAC), hint[14:])])
+        request = client_frame(r.DISCOVER)
+        self.assertTrue(system.send_uplink(request))
+        self.assertEqual(sent[-1], ("raw", request))
+        with self.assertLogs(level="WARNING"):
+            self.assertFalse(system.send_uplink(request[:60]))
 
     def test_uplink_takes_every_own_address(self):
         answers = {
@@ -586,6 +631,7 @@ class ProbeTest(unittest.TestCase):
         phone = result.pop("phone")
         self.assertEqual(result, {
             "dhcp": "router", "phone entries": True, "state": {"devices": 1},
+            "hints": [True, True], "probe": True,
             "router to phone": "ok", "phone to router": "ok", "laptop to router": "ok", "router to laptop": "ok",
             "claims": sorted([phone, "192.168.77.177"]), "let go": True, "after let go": [phone],
             "exit": 0, "left": []})
