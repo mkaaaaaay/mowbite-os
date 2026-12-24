@@ -34390,7 +34390,7 @@
       "result": "#/$defs/setup.keep.result"
     },
     "setup.platform.set": {
-      "description": "Chooses the mower and restarts the OS as it; refused while a step runs or the mower is not idle. On a mower that runs as another one every result goes back and the lock closes with a reset (SETUP platform); the same one again does nothing",
+      "description": "Chooses the mower and restarts the OS as it; refused while a step runs or the mower is not idle. On a mower that runs as another one every result goes back and the lock closes with a reset (SETUP platform); the one it runs as only takes back a choice that still waits for its restart",
       "home_only": true,
       "node": "mowbite_setup",
       "offered": "",
@@ -42906,20 +42906,20 @@
       },
       "BASE_WRITE_FAILED": {
         "class": "symptom",
-        "description": "The base system could not be written or selected: nothing changed, the mower does not restart",
+        "description": "The base system could not be written, selected or left: nothing changed, the mower does not restart",
         "fields": {},
         "resume": "user",
         "severity": "error",
         "texts": {
           "de": {
             "fix": "Versuche es später noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
-            "help": "Das neue Grundsystem konnte nicht gespeichert werden. Der Mäher läuft unverändert weiter.",
-            "name": "Grundsystem nicht geschrieben"
+            "help": "Der Wechsel des Grundsystems konnte nicht vorbereitet werden. Der Mäher läuft unverändert weiter.",
+            "name": "Grundsystem nicht gewechselt"
           },
           "en": {
             "fix": "Try again later. If it stays so, keep the log for a report.",
-            "help": "The new base system couldn't be stored. The mower keeps running unchanged.",
-            "name": "Base system not written"
+            "help": "The change of the base system couldn't be prepared. The mower keeps running unchanged.",
+            "name": "Base system not changed"
           }
         }
       },
@@ -43429,7 +43429,9 @@
       "BASE_STILL_NEEDED": {
         "class": "cause",
         "description": "Something installed or the kernel that runs needs the base system that runs, so it cannot go back",
-        "fields": {},
+        "fields": {
+          "component": ""
+        },
         "resume": "user",
         "severity": "info",
         "texts": {

@@ -1726,8 +1726,8 @@ const std::vector<Method>& Methods() {
        ""},
       {"setup.platform.set", "mowbite_setup",
        "Chooses the mower and restarts the OS as it; refused while a step runs or the mower is not idle. On a mower "
-       "that runs as another one every result goes back and the lock closes with a reset (SETUP platform); the same "
-       "one again does nothing",
+       "that runs as another one every result goes back and the lock closes with a reset (SETUP platform); the one it "
+       "runs as only takes back a choice that still waits for its restart",
        Object("params", "The mower", {Text("platform", "A name of setup.platforms"), SetupVersion()}),
        Object("result", "What happens", {Bool("restart", "The OS restarts as the mower chosen")}), ""},
       {"setup.ports", "mowbite_setup",

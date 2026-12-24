@@ -182,10 +182,10 @@ class BaseBase(KernelBase):
         self.assertEqual(self.settle_base()["result"], "installed")
         self.rounds(lambda: self.tron.carried > 0)
 
-    def refused(self, call, reason):
+    def refused(self, call, reason, **fields):
         with self.assertRaises(Refused) as why:
             call()
-        self.assertEqual(why.exception.reason, reason)
+        self.assertEqual((why.exception.reason, why.exception.fields), (reason, fields))
 
 
 class PackageTest(BaseBase):
@@ -514,13 +514,13 @@ class RollbackTest(BaseBase):
         self.in_b1()
         self.write(os.path.join(self.paths.os.of(A), "bundle.json"),
                    json.dumps({"api": compat.KERNEL_API, "base": 13}))
-        self.refused(lambda: self.updater.rollback_base(confirm=True), "BASE_STILL_NEEDED")
+        self.refused(lambda: self.updater.rollback_base(confirm=True), "BASE_STILL_NEEDED", component="os")
         self.os_api(compat.KERNEL_API)
         self.tron.boot, self.tron.running = VENDOR, K12
         self.tron.selection = {"release": K12, "left": 3, "confirmed": True}
         self.write(self.paths.osrelease, K12 + "\n")
         self.updater = self.host()
-        self.refused(lambda: self.updater.rollback_base(confirm=True), "BASE_STILL_NEEDED")
+        self.refused(lambda: self.updater.rollback_base(confirm=True), "BASE_STILL_NEEDED", component="kernel")
         there = os.path.join(os.path.dirname(self.paths.systems[1]), base_update.KERNEL_WRITE)
         self.write(there, "")
         os.chmod(there, 0o755)

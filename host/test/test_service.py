@@ -947,6 +947,25 @@ class KernelUpdateTest(CallsBase):
                          (-32600, "UPDATE_REFUSED", "UNSUPPORTED"))
         self.assertEqual(self.tron.calls, [])
 
+    def test_the_base_system_goes_the_same_way(self):
+        for method in ("update.start", "update.rollback"):
+            self.assertEqual(self.refusal(method, {"component": "base", "confirm": True}),
+                             (-32600, "UPDATE_REFUSED", "UNSUPPORTED"))
+            self.assertEqual(self.refusal(method, {"component": "base", "confirm": 1}),
+                             (-32602, "UPDATE_REFUSED", "INVALID"))
+        self.assertEqual(self.refusal("update.rollback", {"component": "base", "confirm": True, "revision": "x"}),
+                         (-32602, "UPDATE_REFUSED", "INVALID"))
+        asked = []
+
+        def needed(confirm):
+            asked.append(confirm)
+            raise Refused("BASE_STILL_NEEDED", "the kernel needs it", component="kernel")
+        self.updater.rollback_base = needed
+        self.assertEqual(self.answer("update.rollback", {"component": "base"})["error"]["data"],
+                         {"event": "UPDATE_REFUSED", "reason": "BASE_STILL_NEEDED", "message": "the kernel needs it",
+                          "component": "kernel"})
+        self.assertEqual(asked, [False])
+
     def test_start_and_rollback_of_the_kernel_need_confirm(self):
         for method in ("update.start", "update.rollback"):
             for params in ({"component": "kernel"}, {"component": "kernel", "confirm": False}):

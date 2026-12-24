@@ -382,7 +382,7 @@ class Host:
             reply = self._error(call_id, INVALID_PARAMS, str(why), "INVALID")
         except Refused as why:
             code = INVALID_PARAMS if why.reason == "INVALID" else INVALID_REQUEST
-            reply = self._error(call_id, code, str(why), why.reason)
+            reply = self._error(call_id, code, str(why), why.reason, why.fields)
         except Exception as error:  # noqa: BLE001 - the caller gets an answer, the host goes on
             reply = self._error(call_id, INTERNAL_ERROR, f"{type(error).__name__}: {error}", "INTERNAL")
         if to is not None:
@@ -409,10 +409,11 @@ class Host:
             raise Refused("INVALID", str(why)) from None
 
     @staticmethod
-    def _error(call_id, code, message, reason):
+    def _error(call_id, code, message, reason, fields=None):
         return {"jsonrpc": "2.0", "id": call_id,
                 "error": {"code": code, "message": message,
-                          "data": {"event": "UPDATE_REFUSED", "reason": reason, "message": message}}}
+                          "data": {"event": "UPDATE_REFUSED", "reason": reason, "message": message,
+                                   **(fields or {})}}}
 
     # A bundle of the net waits for WLAN (wifi_wait) and the way allows it now.
     def _download_waits(self):

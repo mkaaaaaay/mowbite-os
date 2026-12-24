@@ -153,7 +153,7 @@ class BaseUpdates:
                 raise Refused("NO_PREVIOUS", "the base system of the installer runs already")
             needs = self._base_needed_by(back)
             if needs is not None:
-                raise Refused("BASE_STILL_NEEDED", f"{needs} needs the base system that runs")
+                raise Refused("BASE_STILL_NEEDED", f"{needs} needs the base system that runs", component=needs)
             self._run("rollback", lambda: self._roll_back_base(base.revision(back.get("id")),
                                                                base.revision(seen.get("running"))))
 

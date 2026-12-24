@@ -272,9 +272,7 @@ class KernelUpdates:
             at = why[2] if len(why) > 2 and not fields else None
             self._set_phase("waiting_gate", why[0], at=at, **fields)
             if time.monotonic() >= deadline:
-                refused = Refused(why[0], f"the gate stayed closed: {why[1]}")
-                refused.fields = fields
-                raise refused
+                raise Refused(why[0], f"the gate stayed closed: {why[1]}", **fields)
             self._gate_pause()
 
     def _install_kernel(self, candidate, before):
@@ -312,7 +310,7 @@ class KernelUpdates:
         except Aborted:
             self._finish("aborted", None, "aborted before the switch", component, revision)
         except Refused as why:
-            self._finish("refused", why.reason, str(why), component, revision, extra=getattr(why, "fields", None))
+            self._finish("refused", why.reason, str(why), component, revision, extra=why.fields)
         except Failed as why:
             self._finish("failed", why.reason, str(why), component, revision)
         except Exception as error:  # noqa: BLE001 - the result has to say it, the host goes on
