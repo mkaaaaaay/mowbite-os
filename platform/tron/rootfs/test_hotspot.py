@@ -149,6 +149,8 @@ AP_MAC = "02:00:00:00:00:01"
 class Case(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
+        # A cleanup, not tearDown: those of start() come first and end what still writes there.
+        self.addCleanup(self.dir.cleanup)
         d = self.dir.name
         for name, text in (("nmcli", NMCLI), ("iw", IW), ("ip", IP), ("systemctl", SYSTEMCTL)):
             self.put(name, text)
@@ -180,9 +182,6 @@ class Case(unittest.TestCase):
                         HOTSPOT_SYS_CLASS_NET=os.path.join(d, "class"), HOTSPOT_TRIAL=self.trial,
                         HOTSPOT_BAND_FILE=self.band_file, HOTSPOT_HELPER_STATE=os.path.join(d, "helper.json"),
                         HOTSPOT_POLL_S="1", HOTSPOT_RETRY_S="3", HOTSPOT_IDLE_S="30", HOTSPOT_BAND_WAIT_S="10")
-
-    def tearDown(self):
-        self.dir.cleanup()
 
     def put(self, name, text):
         with open(os.path.join(self.dir.name, name), "w") as f:
