@@ -6,6 +6,7 @@ The OS names api, api_break, min_app, planner_interface, planner_files_version a
 and files_version. The reasons are those of UPDATE in the catalog. A value that is missing or no whole number never
 fits.
 """
+import re
 
 
 # From this api on a hold of the OS is renewed at any time and only its owner lets it go. Nothing less keeps the mower
@@ -16,7 +17,8 @@ HOLD_OWNER = "host"
 
 
 def version_tuple(text):
-    """1.4.0 -> ((1, 4, 0), 1); a pre-release (1.4.0-beta.2) sorts before its release."""
+    """1.4.0 -> ((1, 4, 0), 1, ()); a pre-release sorts before its release and among its like as in the app:
+    1.4.0-beta.2 < 1.4.0-beta.2-dev.7 < 1.4.0-beta.10 < 1.4.0-preview.1."""
     if not isinstance(text, str):
         return None
     core, _, pre = text.lstrip("v").partition("-")
@@ -25,7 +27,9 @@ def version_tuple(text):
         if not part.isdigit():
             return None
         numbers.append(int(part))
-    return tuple(numbers), 0 if pre else 1
+    # A number sorts before a word.
+    parts = tuple((0, int(p), "") if p.isdecimal() else (1, 0, p) for p in re.split("[.-]", pre))
+    return tuple(numbers), 0 if pre else 1, parts if pre else ()
 
 
 def app_suffices(app_version, min_app):

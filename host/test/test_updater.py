@@ -2028,6 +2028,12 @@ class HelpersTest(unittest.TestCase):
         self.assertTrue(updater.app_suffices("1.10.0", "1.9.3"))
         self.assertFalse(updater.app_suffices("1.4.0-beta.1", "1.4.0"))
         self.assertTrue(updater.app_suffices("v1.4.1", "1.4.0"))
+        # Among pre-releases as well: the oldest app for an OS is often one of them.
+        order = ("1.4.9", "1.5.0-beta.5", "1.5.0-beta.5-dev.42", "1.5.0-beta.40", "1.5.0-preview.4", "1.5.0-preview.34",
+                 "1.5.0", "1.5.1-beta.1")
+        for i, app in enumerate(order):
+            for k, need in enumerate(order):
+                self.assertEqual(updater.app_suffices(app, need), i >= k, (app, need))
         self.assertFalse(updater.app_suffices(None, "1.4.0"))
         self.assertTrue(updater.app_suffices(None, None))
 

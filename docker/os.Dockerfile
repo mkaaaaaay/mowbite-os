@@ -77,8 +77,8 @@ FROM scratch AS app
 # against the sum, docker/min_app and the api of this tree. A stage of its own on the build machine, so a wrong zip
 # stops the build at its start. An empty APP_VERSION builds the image without the app.
 FROM --platform=$BUILDPLATFORM ros:${ROS_DISTRO}-ros-base AS app_export
-ARG APP_VERSION=1.5.0-preview.32
-ARG APP_SHA256=753f92bbcb8ea1848a1e52a4b7ffcbff40181a6b5102b86eb6478efcc485ab12
+ARG APP_VERSION=1.5.0-preview.34
+ARG APP_SHA256=6254876dfa083ea0b7c7c981fe6dcc06afbefcd963410dffa84a95ee7cebea13
 RUN --mount=type=bind,from=app,target=/src/app --mount=type=bind,source=host,target=/src/host \
     --mount=type=bind,source=docker/min_app,target=/tmp/min_app \
     --mount=type=bind,source=src/mowbite_api/api.schema.json,target=/tmp/api.schema.json \
@@ -270,12 +270,13 @@ COPY --from=app_export /opt/mowbite_app /opt/mowbite_app
 COPY docker/mower/nx60i.compose.yaml docker/mower/mosquitto.conf docker/mower/env.example /usr/share/mowbite-os/mower/
 ARG SOURCE_COMMIT=unknown
 # The oldest MowBite app that handles this OS (label mowbite.min_app for the updater): the value of docker/min_app,
-# X.Y.Z or X.Y.Z-beta.N. No image without it; checked here, so that the layers above stay cached.
+# X.Y.Z, X.Y.Z-beta.N or X.Y.Z-preview.N. No image without it; checked here, so that the layers above stay cached.
 ARG MIN_APP
 RUN --mount=type=bind,source=docker/min_app,target=/tmp/min_app \
-    if ! printf '%s' "$MIN_APP" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?' \
+    if ! printf '%s' "$MIN_APP" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-(beta|preview)\.[0-9]+)?' \
        || [ "$MIN_APP" != "$(cat /tmp/min_app)" ]; then \
-      echo "MIN_APP '$MIN_APP' has to be the value of docker/min_app, X.Y.Z or X.Y.Z-beta.N" >&2; exit 1; \
+      echo "MIN_APP '$MIN_APP' has to be the value of docker/min_app, X.Y.Z, X.Y.Z-beta.N or X.Y.Z-preview.N" >&2; \
+      exit 1; \
     fi
 # The firmware major version the xCore driver expects (label mowbite.xcore.firmware.major, read by the updater before
 # it stops OpenMower): expected_major_version of src/xcore_driver/config/nx60i.yaml, checked here.
