@@ -877,7 +877,7 @@ host does it for the Tron:
 - **List:** `IMAGES` binds each firmware by its sha256 to one board, its port and its address. The bootloader takes any
   file, so nothing else may name a target. Offer only a version the driver knows (`cutter_firmware`, `chassis_firmware` of
   `platform.yaml`), else the mower stays locked after the update; the test compares the two. The files themselves are the
-  vendor's: they stay on the mower and never go into the repo or a bundle.
+  vendor's and never go into the repo.
 - **One program per port:** the OS is stopped for a flash, and the program refuses a port that another one has open.
 - **Half written:** the state on the disk names the board before the first byte. Until the same flash went through and the
   board told the new version, `intact` of `status` is false, no other board is written and the mower must not drive.
