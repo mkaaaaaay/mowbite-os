@@ -56,17 +56,19 @@ class Image(NamedTuple):
     version: str
     size: int
     sha256: str
-    # The one the host may offer, one per board and series: measured on a Tron and known to the driver (platform.yaml).
+    # The one the host may offer, one per board and series: its flash was measured on a Tron and the driver knows it
+    # (platform.yaml). None is yet; by hand, flash takes each with its version.
     offer: bool
 
 
 IMAGES = (
-    Image("rtk", "0.8", 1, "0.8.32", 22384, "f8b0d2d185e6b2b515163f7ec71909bf483a6714df6e1a02bcedc796644a6de1", True),
-    Image("rtk", "0.9", 2, "0.9.50", 37560, "d267d14191f178c4e777eb3ccf25b09e59698c6727080d0d31d1bf39481eae08", True),
+    Image("rtk", "0.8", 1, "0.8.32", 22384, "f8b0d2d185e6b2b515163f7ec71909bf483a6714df6e1a02bcedc796644a6de1", False),
+    Image("rtk", "0.9", 2, "0.9.50", 37560, "d267d14191f178c4e777eb3ccf25b09e59698c6727080d0d31d1bf39481eae08", False),
     Image("rtk", "0.9", 2, "0.9.57", 43148, "013e679c3f93acc13a6b16ec9676ae95e05b58f361950ec36277c6a825e7ff3b", False),
     Image("chassis", None, 0, "0.6.34", 39268,
-          "fa1060908f270fe99833efa91ed7594fdd99aba7304df29fab895764c765965a", True),
-    Image("cutter", None, 0, "0.6.36", 22604, "a3fb62f34fe3d803b1397919f5b9a909fde7e807251c57790081d50271f5185b", True),
+          "fa1060908f270fe99833efa91ed7594fdd99aba7304df29fab895764c765965a", False),
+    Image("cutter", None, 0, "0.6.36", 22604,
+          "a3fb62f34fe3d803b1397919f5b9a909fde7e807251c57790081d50271f5185b", False),
 )
 
 # --- the link: A5 | length | {length | type | module | payload}+ | sum | 5A, the bytes A5, 5A and F5 escaped inside ---

@@ -285,7 +285,7 @@ class Tests(unittest.TestCase):
             platform = f.read()
         for board in ("cutter", "chassis"):
             known = json.loads(re.search(rf"^    {board}_firmware: (\[.*\])$", platform, re.M)[1])
-            self.assertIn(next(i.version for i in images if i.board == board and i.offer), known)
+            self.assertLessEqual({i.version for i in images if i.board == board and i.offer}, set(known))
 
     def test_scan(self):
         os.unlink(f"{self.root}/{FOLDER}/chassis/0.6.34.bin")
