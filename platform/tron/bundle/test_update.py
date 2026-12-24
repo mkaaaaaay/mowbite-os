@@ -1268,10 +1268,20 @@ class PublishTest(Base):
         members["kernel.json"] = json.dumps({
             "schema": 1, "platform": "tron", "release": release, "inputs": "x", "approved": {},
             "boot_itb": {"size": 3, "sha256": "0" * 64}, "modules_tar": {"size": 7, "sha256": "0" * 64}}).encode()
-        path = os.path.join(self.root, f"mowbite-kernel-{release}.tar.gz")
-        with tarfile.open(path, "w:gz") as tar:
-            for name, data in sorted(members.items()):
-                info = tarfile.TarInfo(name)
+        return self.signed(f"mowbite-kernel-{release}.tar.gz", "w:gz", members, namespace)
+
+    # A base system for the app as make-update.py makes it.
+    def base_package(self, revision, files=("etc/hostname",), namespace="mowbite-base"):
+        said = {"schema": 1, "platform": "tron", "base": 12, "serial": 100, "host": 90, "id": revision, "space": 4096}
+        rows = "".join(json.dumps([name, "file", 0o644, 0, 0, 1, "0" * 64, ""]) + "\n" for name in files)
+        return self.signed(f"mowbite-base-{revision}.tar", "w", {
+            "base.json": json.dumps(said).encode(), "files.list": rows.encode(), "root.tar.gz": b"root"}, namespace)
+
+    def signed(self, name, mode, members, namespace):
+        path = os.path.join(self.root, name)
+        with tarfile.open(path, mode) as tar:
+            for member, data in sorted(members.items()):
+                info = tarfile.TarInfo(member)
                 info.size = len(data)
                 tar.addfile(info, io.BytesIO(data))
         if os.path.exists(path + ".sig"):
@@ -1304,6 +1314,27 @@ class PublishTest(Base):
         other = os.path.join(self.root, "mowbite-kernel-6.12.69-13-mowbite.tar.gz")
         shutil.copyfile(self.bundle(B), other)
         self.assertNotEqual(self.publish(self.key, other).returncode, 0)
+
+    def test_a_base_system_is_published_by_its_id(self):
+        revision = "0123456789ab"
+        # Not with signers that name no key for the host, nor signed as another component.
+        self.assertNotEqual(self.publish(self.key, self.base_package(revision)).returncode, 0)
+        with open(os.environ["MOWBITE_SIGNERS"]) as f:
+            signers = f.read()
+        self.write(os.environ["MOWBITE_SIGNERS"], signers.replace("mowbite-index", "mowbite-index,mowbite-host"))
+        self.assertNotEqual(self.publish(self.key, self.base_package(revision, namespace="mowbite-host")).returncode, 0)
+        done = self.publish(self.key, self.base_package(revision, ("usr/lib/librknnrt.so",)))
+        self.assertIn("files of the vendor", done.stderr)
+        self.assertEqual(os.listdir(self.store), [])
+        done = self.publish(self.key, self.base_package(revision))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        entry, name = self.index()["bundles"][0], f"mowbite-base-{revision}.tar"
+        self.assertEqual({key: entry[key] for key in ("component", "revision", "serial", "version", "host",
+                                                      "platforms", "url", "file")},
+                         {"component": "base", "revision": revision, "serial": 100, "version": "12", "host": 90,
+                          "platforms": ["tron"], "url": f"base-{revision}/{name}", "file": name})
+        result, taken = self.taken("preview")
+        self.assertEqual((result["result"], taken), ("ok", [("base", revision)]))
 
 
 A, B, C, D, E = "aaaaaaa", "bbbbbbb", "ccccccc", "ddddddd", "eeeeeee"

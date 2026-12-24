@@ -20,7 +20,9 @@ the repo; GH runs another gh (tests).
 by their release, from its base.json (<platform>-base, base number); updaters take no such entry, the installer takes
 the newest base an OS bundle fits from it.
 A kernel package of the installer (mowbite-kernel-<release>.tar.gz of platform/tron/kernel/package.sh, signed for
-mowbite-kernel) is published like a bundle: component kernel, its release as revision, its build number as serial.
+mowbite-kernel) is published like a bundle: component kernel, its release as revision, its build number as serial. So
+is a base system for the app (mowbite-base-<id>.tar of platform/tron/rootfs/make-image.sh --update, signed for
+mowbite-base with a key that holds for mowbite-host): component base, its id as revision.
 --image adds the container image of an OS in the index (IMAGE, by its digest) to its entry, for mowers that run the
 OS with Docker: the MowBite Updater of a mower on OpenMower offers it to the mowers models.txt of the folder names
 (docker/mower/models). The image has to be public, built from the commit of the entry and for arm64; the files of the
@@ -147,24 +149,34 @@ def put_notes(entries, notes):
         entry["notes"] = notes
 
 
+# The files in the bundle at path; of a base system those of its files.list.
+def names_in(path, component):
+    with tarfile.open(path) as tar:
+        if component != bundle.BASE:
+            return tar.getnames()
+        return [json.loads(line)[0] for line in tar.extractfile("files.list")]
+
+
 # The index entry of a signed bundle.
 def entry_of(path, channel):
-    kernel = os.path.basename(path).startswith(f"mowbite-{bundle.KERNEL}-")
+    named = os.path.basename(path).split("-")[1:2]
+    read = {bundle.KERNEL: bundle.read_kernel_meta, bundle.BASE: bundle.read_base_meta}.get("".join(named),
+                                                                                         bundle.read_meta)
     try:
-        meta, _ = bundle.read_kernel_meta(path) if kernel else bundle.read_meta(path)
+        meta, _ = read(path)
         bundle.verify(path, path + ".sig", meta["component"], SIGNERS)
     except (Refused, KeyError) as why:
         raise Stop(f"{path}: {why}")
     component, size = meta["component"], os.path.getsize(path)
     if component not in bundle.MAX_BUNDLE or size > bundle.MAX_BUNDLE[component]:
         raise Stop(f"{path}: component {component}, {size} bytes: no bundle the updater takes")
-    with tarfile.open(path) as tar:
-        vendor = [member for member in tar.getnames() if VENDOR.search(member)]
+    vendor = [name for name in names_in(path, component) if VENDOR.search(name)]
     if vendor:
         raise Stop(f"{path} holds files of the vendor that are never published: {', '.join(vendor[:5])}")
     name = os.path.basename(path)
-    if name != f"mowbite-{component}-{meta['revision']}.tar.gz":
-        raise Stop(f"{path}: the name is not mowbite-{component}-{meta['revision']}.tar.gz")
+    wanted = f"mowbite-{component}-{meta['revision']}.tar{'' if component == bundle.BASE else '.gz'}"
+    if name != wanted:
+        raise Stop(f"{path}: the name is not {wanted}")
     return {"component": component, "revision": meta["revision"], "serial": meta["serial"],
             "date": meta.get("date", meta["serial"]), "size": size, "sha256": sha256(path), "file": name,
             "url": f"{component}-{meta['revision']}/{name}", "release": f"{component}-{meta['revision']}",
