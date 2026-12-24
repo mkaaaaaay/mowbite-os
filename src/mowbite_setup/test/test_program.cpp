@@ -1808,8 +1808,16 @@ TEST(Program, AssigningNeedsAMowerAtRestWithoutEmergency) {
   bench.world.state = "MOWING";
   bench.program.OnWorld(bench.world);
   EXPECT_EQ(bench.Refused(bench.Start("assign")), "BUSY");
+  // Before the logic told its state the app sees why it does not start yet.
+  bench.world.state = "";
+  bench.program.OnWorld(bench.world);
+  bench.Run(0.2);
+  EXPECT_EQ(bench.Refused(bench.Start("assign")), "BUSY");
+  EXPECT_EQ(bench.StepState("assign")["blocked"][0]["reason"], "BUSY");
   bench.world.state = "IDLE";
   bench.program.OnWorld(bench.world);
+  bench.Run(0.2);
+  EXPECT_TRUE(bench.StepState("assign")["blocked"].empty());
   bench.hardware.emergency_reason = EmergencyBit("STOP") | EmergencyBit("LATCH");
   bench.Run(0.2);
   EXPECT_EQ(bench.Refused(bench.Start("assign")), "EMERGENCY");

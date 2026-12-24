@@ -2347,6 +2347,8 @@ json Program::Blocked(const Step& step, double now) const {
   if (!step.start || (step.kind != "measure" && !IsAssign(step))) return blocked;
   if (run_) add("BUSY", StepOf(*run_).id + " is running");
   if (!world_.state.empty() && world_.state != "IDLE") add("BUSY", "The mower is in " + world_.state);
+  // This step restarts the OS, so it does not go without the logic either.
+  if (IsAssign(step) && world_.state.empty()) add("BUSY", "The state of the mower is not known yet");
   if (learning_ && !run_) add("BUSY", "The driver learns its inputs");
   if (!run_ && step.kind == "measure" && ValuesWait()) {
     if (layer_failed_ >= 0) {
