@@ -823,14 +823,19 @@ system beside it (Tron), so that no mower needs a cable for it:
 
 - **Layout:** `/systems/<id>` on the rootfs partition holds a whole system. `base_init.sh` in the place of `/sbin/init`
   of the partition starts the first one of `/systems/select` that has a start left, by `pivot_root`, else the system of
-  the partition. No partition is written, the first system stays as it is, and the kernel finds systemd at `/etc/init`
-  should that script ever fail to run.
+  the partition. No partition is written, the first system keeps all but the owner's settings (`carry` below), and the
+  kernel finds systemd at `/etc/init` should that script ever fail to run.
 - **Writer:** `host/mowbite_host/programs/base_write.py` is part of the host bundle, so that it reaches mowers whose base
   does not know it yet. It takes the package of `make-image.sh --update` (signed for `mowbite-base`), and checks every
   file when it is unpacked and again before the system is chosen.
 - **What the mower keeps:** `SHARED` folders exist once and both systems mount them, `OWN` files are copied and compared,
   and the users of the OS keep their numbers. Whatever a mower writes outside `/userdata` has to be in one of these
   lists, or it is gone after the update.
+- **What the owner changes later:** SSH, the password of root and `SETTINGS` (the broker's files among them) go into
+  every system that may still start, by `carry` after each change, so that going back never opens what the owner closed.
+  `back` of `status` names the system the mower goes back to and whether it has them.
+- **Versions:** `base.json` of the package names `serial` (the commit time, as in every bundle) and `host`, the oldest
+  serial of `mowbite-host` that may install it. The installed system says its serial in `/usr/lib/mowbite-host/bundle.json`.
 - **Trial:** One start. The host confirms a healthy system within 20 min of the start; without that `base_init.sh`
   restarts the mower, also when systemd never came up, and the system before runs again.
 - **Never in a package:** The trial mark of the first installation (Tron: `/etc/mowbite/probezeit`). It would send a

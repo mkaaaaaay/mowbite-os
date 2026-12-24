@@ -171,7 +171,9 @@ if [ -n "$INSTALLER" ]; then
     tar -f "$work/all.tar" --delete ./etc/systemd/system/sockets.target.wants/ssh.socket \
         ./etc/systemd/system/ssh.service.requires/ssh.socket
     if [ -n "$UPDATE" ]; then
-        python3 -I "$HERE/make-update.py" "$work/all.tar" "$UPDATE"
+        # The commit of the last change of mowbite-host: no older one was tried with this system.
+        python3 -I "$HERE/make-update.py" "$work/all.tar" "$UPDATE" \
+            "$(git -C "$HERE/../../../host/mowbite_host" log -1 --format=%ct -- .)"
         exit
     fi
     # Filled with the mark instead of zeros: mke2fs leaves zero blocks out, the pack needs them all.

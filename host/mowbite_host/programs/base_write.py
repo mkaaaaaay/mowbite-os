@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -I
 """A second base system beside the one a Tron runs, put there from the app, run as root. The rootfs partition keeps the
-system the installer wrote, untouched but for /sbin/init, which becomes base_init.sh: that one starts the system
-named in /systems/select and comes back to the one before when its starts are used up. Nothing is written to a block
-device.
+system the installer wrote, untouched but for /sbin/init and what carry brings back: /sbin/init becomes base_init.sh,
+which starts the system named in /systems/select and comes back to the one before when its starts are used up. Nothing
+is written to a block device.
 It trusts no caller: stage copies the package (platform/tron/rootfs/make-update.py: base.json, files.list, root.tar.gz)
 and the signature beside it (<package>.sig) to its own place and reads nothing of it before that signature holds for
 mowbite-base. The keys are those the mower takes for mowbite-host, which runs as root as well: the list of the systems
@@ -12,8 +12,11 @@ before the system is chosen.
                                  {"done": bytes, "total": bytes} come before the answer
   base_write.py choose <id>      check it again, bring over what belongs to this mower, select it with one start; one
                                  that was refused or cut off needs stage again; done already, it changes nothing
-  base_write.py confirm <id>     only from that system while it runs: TRIES starts, set anew by every call
-  base_write.py deselect         the next start is in the system before
+  base_write.py confirm <id>     only from that system while it runs: TRIES starts, set anew by every call; carries, too
+  base_write.py carry            what the owner sets (SETTINGS, SSH, the password of root) from the running system into
+                                 every other one that may still start: going back never opens what was closed since.
+                                 Call it after each change; status tells whether they are the same
+  base_write.py deselect         the next start is in the system before; from a confirmed one only once carry is done
   base_write.py cleanup          drop the package and every system but the running, the kept and the selected one;
                                  not while a trial runs
   base_write.py settle           early in each start: note a system whose trial nobody confirmed
@@ -50,7 +53,7 @@ SPARE = 1 << 30
 TRIES = 5
 LOCK_WAIT_S = 60
 PACKAGE_FILES = ["base.json", "files.list", "root.tar.gz"]
-META_KEYS = {"schema", "platform", "base", "id", "list", "root", "space"}
+META_KEYS = {"schema", "platform", "base", "serial", "host", "id", "list", "root", "space"}
 ID = re.compile(r"[0-9a-f]{12}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SIGNERS = "/etc/mowbite/allowed_signers"
@@ -66,9 +69,12 @@ FORBIDDEN = ("etc/mowbite/probezeit",)
 SHARED = ("opt/mowbite", "opt/mowbite-planner", "opt/mowbite-app", "opt/mowbite-host", "var/lib/mowbite",
           "var/lib/mowbite-host", "var/lib/mowbite-os", "var/lib/mowbite-vision", "usr/lib/modules",
           "etc/NetworkManager/system-connections", "etc/netplan")
-OWN = ("etc/hostname", "etc/machine-id", "etc/localtime", "etc/timezone", "etc/mowbite/os.conf",
-       "etc/mowbite/install-id", "etc/mowbite/broker", "etc/mosquitto/mowbite", "root/.ssh", "var/lib/NetworkManager",
-       "var/lib/systemd/timesync")
+# What the owner or the host changes while the mower runs, the same in every system that may start.
+SETTINGS = ("etc/hostname", "etc/localtime", "etc/timezone", "etc/mowbite/os.conf", "etc/mowbite/broker",
+            "etc/mosquitto/mosquitto.conf", "etc/mosquitto/mowbite", "root/.ssh")
+OWN = SETTINGS + ("etc/machine-id", "etc/mowbite/install-id")
+# Changes at any time by itself: copied once, not compared.
+STATE = ("var/lib/NetworkManager", "var/lib/systemd/timesync")
 HOST_KEYS = re.compile(r"ssh_host_[a-z0-9]+_key(\.pub)?")
 SSH_SWITCH = ("etc/systemd/system/sockets.target.wants/ssh.socket",
               "etc/systemd/system/ssh.service.requires/ssh.socket",
@@ -217,8 +223,8 @@ def is_named(value):
 def check_meta(meta):
     if not isinstance(meta, dict) or set(meta) != META_KEYS or meta["schema"] != 1 or meta["platform"] != "tron":
         raise Refused("PACKAGE", "base.json is not of schema 1 for the tron")
-    if not all(type(meta[k]) is int and meta[k] > 0 for k in ("base", "space")):
-        raise Refused("PACKAGE", "base.json: base and space have to be numbers")
+    if not all(type(meta[k]) is int and meta[k] > 0 for k in ("base", "serial", "host", "space")):
+        raise Refused("PACKAGE", "base.json: base, serial, host and space have to be numbers")
     if not is_named(meta["list"]) or not is_named(meta["root"]) or meta["list"]["size"] > MAX_LIST:
         raise Refused("PACKAGE", "base.json: list and root need size and sha256")
     if meta["id"] != meta["list"]["sha256"][:12]:
@@ -398,7 +404,7 @@ def rewrite(path, text):
 
 
 def carry_accounts(source, tree):
-    """The password of root and the users in USERS with their numbers."""
+    """The users in USERS with their numbers."""
     old = {name: {x[0]: x for x in table(source, name)} for name in ("passwd", "group", "shadow", "gshadow")}
     new = {name: table(tree, name) for name in old}
     for user in USERS:
@@ -414,38 +420,65 @@ def carry_accounts(source, tree):
             if clash:
                 raise Refused("OWN_MISSING", f"{name} of the new system already has {clash[0][0]} or its number")
             lines.append(line)
-    for line in new["shadow"]:
-        if line[0] == "root":
-            line[1:3] = old["shadow"]["root"][1:3]
     for name, lines in new.items():
-        rewrite(os.path.join(tree, "etc", name), "".join(":".join(x) + "\n" for x in lines))
+        write_table(tree, name, lines)
+
+
+def write_table(root, name, lines):
+    rewrite(os.path.join(root, "etc", name), "".join(":".join(x) + "\n" for x in lines))
+
+
+def password(root):
+    """The password of root in shadow and the day it was set."""
+    return next(x[1:3] for x in table(root, "shadow") if x[0] == "root")
+
+
+def set_password(root, value):
+    lines = table(root, "shadow")
+    for line in lines:
+        if line[0] == "root":
+            line[1:3] = value
+    write_table(root, "shadow", lines)
+
+
+def remove(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.lexists(path):
+        os.unlink(path)
 
 
 def copy_own(source, target, owners):
-    """source, a file, link or folder with all in it, as target with the same owners by name."""
+    """source, a file, link or folder with all in it, as target with the same owners by name; each file and link takes
+    the place of the one before whole or not at all."""
     info = os.lstat(source)
     if stat.S_ISDIR(info.st_mode):
         os.makedirs(target, exist_ok=True)
         for name in os.listdir(target):
             if not os.path.lexists(os.path.join(source, name)):
-                stray = os.path.join(target, name)
-                shutil.rmtree(stray) if os.path.isdir(stray) and not os.path.islink(stray) else os.unlink(stray)
+                remove(os.path.join(target, name))
         for name in os.listdir(source):
             copy_own(os.path.join(source, name), os.path.join(target, name), owners)
+        to = target
     else:
-        if os.path.lexists(target):
-            os.unlink(target)
         os.makedirs(os.path.dirname(target), exist_ok=True)
+        to = target + ".new"
+        remove(to)
         if stat.S_ISLNK(info.st_mode):
-            os.symlink(os.readlink(source), target)
+            os.symlink(os.readlink(source), to)
         elif stat.S_ISREG(info.st_mode):
-            shutil.copyfile(source, target)
+            with open(source, "rb") as src, open(os.open(to, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as dst:
+                shutil.copyfileobj(src, dst)
+                dst.flush()
+                os.fsync(dst.fileno())
         else:
             return
-    os.lchown(target, *owners.of(info))
+    os.lchown(to, *owners.of(info))
     if not stat.S_ISLNK(info.st_mode):
-        os.chmod(target, stat.S_IMODE(info.st_mode))
-        os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+        os.chmod(to, stat.S_IMODE(info.st_mode))
+        os.utime(to, ns=(info.st_atime_ns, info.st_mtime_ns))
+    if to != target:
+        os.replace(to, target)
 
 
 def same(source, target, owners):
@@ -462,33 +495,43 @@ def same(source, target, owners):
     return sha256_file(source) == sha256_file(target)
 
 
-def own_paths(source):
-    keys = [f"etc/ssh/{n}" for n in os.listdir(os.path.join(source, "etc/ssh")) if HOST_KEYS.fullmatch(n)]
-    return [x for x in OWN if os.path.lexists(os.path.join(source, x))] + sorted(keys)
+def is_same(source, tree, path, owners):
+    a, b = os.path.join(source, path), os.path.join(tree, path)
+    if not os.path.lexists(a) or not os.path.lexists(b):
+        return os.path.lexists(a) == os.path.lexists(b)
+    return same(a, b, owners)
 
 
-def carry(source, tree):
-    """What belongs to this mower from the running system source into tree, then compared."""
-    carry_accounts(source, tree)
+def different(source, tree, paths):
+    """What of paths, the switch of SSH and the password of root is not the same in both systems."""
     owners = Owners(source, tree)
-    paths = own_paths(source)
-    for path in paths:
-        copy_own(os.path.join(source, path), os.path.join(tree, path), owners)
-    for path in SSH_SWITCH:
-        on, to = os.path.lexists(os.path.join(source, path)), os.path.join(tree, path)
-        if on:
-            copy_own(os.path.join(source, path), to, owners)
-        elif os.path.lexists(to):
-            os.unlink(to)
-    for path in paths:
-        if not same(os.path.join(source, path), os.path.join(tree, path), owners):
-            raise Refused("OWN_MISSING", f"{path} did not come over")
-    for path in SSH_SWITCH:
-        if os.path.lexists(os.path.join(source, path)) != os.path.lexists(os.path.join(tree, path)):
-            raise Refused("OWN_MISSING", "the switch of SSH did not come over")
-    hashes = [next(x[1] for x in table(root, "shadow") if x[0] == "root") for root in (source, tree)]
-    if hashes[0] != hashes[1]:
-        raise Refused("OWN_MISSING", "the password of root did not come over")
+    out = [x for x in (*paths, *SSH_SWITCH) if not is_same(source, tree, x, owners)]
+    return out + ["the password of root"] * (password(source) != password(tree))
+
+
+def bring(source, tree, paths):
+    """paths, the switch of SSH and the password of root as they are in the system source into tree, then compared."""
+    owners = Owners(source, tree)
+    for path in different(source, tree, paths):
+        if path not in paths and path not in SSH_SWITCH:
+            set_password(tree, password(source))
+        elif os.path.lexists(os.path.join(source, path)):
+            copy_own(os.path.join(source, path), os.path.join(tree, path), owners)
+        else:
+            remove(os.path.join(tree, path))
+    if left := different(source, tree, paths):
+        raise Refused("OWN_MISSING", f"{left[0]} did not come over")
+
+
+def move_in(source, tree):
+    """All that belongs to this mower from the running system source into the new one tree."""
+    carry_accounts(source, tree)
+    keys = [f"etc/ssh/{n}" for n in os.listdir(os.path.join(source, "etc/ssh")) if HOST_KEYS.fullmatch(n)]
+    bring(source, tree, [x for x in OWN if os.path.lexists(os.path.join(source, x))] + sorted(keys))
+    owners = Owners(source, tree)
+    for path in STATE:
+        with contextlib.suppress(FileNotFoundError):
+            copy_own(os.path.join(source, path), os.path.join(tree, path), owners)
 
 
 def in_shared(path):
@@ -605,7 +648,7 @@ def stage(package):
     sync_dir(systems())
     st["fresh"] = name
     write_state(st)
-    return {"id": name, "base": meta["base"]}
+    return {"id": name, **{key: meta[key] for key in ("base", "serial", "host")}}
 
 
 def choose(name):
@@ -625,7 +668,7 @@ def choose(name):
         raise Refused("PACKAGE", f"{wrong} changed since it was unpacked")
     st["fresh"] = None
     write_state(st)
-    carry(p("/"), tree)
+    move_in(p("/"), tree)
     link_vendor(systems(now) if now else partition() or "/", tree)
     share(tree)
     install_init()
@@ -645,11 +688,35 @@ def confirm(name):
     write_state(st)
     os.makedirs(os.path.dirname(p(CONFIRMED)), exist_ok=True)
     write_file(p(CONFIRMED), b"")
-    return {"id": name, "left": TRIES}
+    with contextlib.suppress(Refused, OSError):
+        carry()
+    return {"id": name, "left": TRIES, "same": all_same()}
+
+
+def others():
+    """The roots of the systems beside the running one that may still start."""
+    now = running()
+    return [systems(x[0]) for x in read_select() if x[1] > 0 and x[0] != now] + ([partition()] if now else [])
+
+
+def carry():
+    for tree in others():
+        bring(p("/"), tree, SETTINGS)
+    os.sync()
+    return {"same": True}
+
+
+def all_same():
+    try:
+        return not any(different(p("/"), tree, SETTINGS) for tree in others())
+    except (Refused, OSError):
+        return False
 
 
 def deselect():
     rows, st = read_select(), read_state()
+    if running() and running() == st["kept"]:
+        carry()
     kept = [x for x in rows if x[2] == "kept"]
     if len(kept) == len(rows):
         kept, st["kept"] = [], None
@@ -677,21 +744,38 @@ def guard_s():
         return int(re.search(r"^GUARD_S=(\d+)$", f.read(), re.M)[1])
 
 
+def version(root):
+    """What the system under root is: the number bundles go by and the serial of its seed of mowbite-host, the commit
+    time of the image."""
+    with open(os.path.join(root, "usr/lib/mowbite/base")) as f:
+        base = int(f.read())
+    with open(os.path.join(root, "usr/lib/mowbite-host/bundle.json")) as f:
+        return {"base": base, "serial": json.load(f)["serial"]}
+
+
+def back():
+    """The system the mower goes back to from the running one, id None for the one of the partition, and whether carry
+    left nothing to do; None where there is none."""
+    now = running()
+    if now is None:
+        return None
+    name = next((x[0] for x in read_select() if x[2] == "kept" and x[1] > 0 and x[0] != now), None)
+    return {"id": name, **version(systems(name) if name else partition()), "same": all_same()}
+
+
 def status():
     st, rows, free = read_state(), read_select(), os.statvfs(p("/"))
     now = running()
     first = next((x for x in rows if x[1] > 0), None)
-    with open(p("/usr/lib/mowbite/base")) as f:
-        base = int(f.read())
-    return {"running": now, "base": base, "selected": first and {"id": first[0], "left": first[1],
-                                                                       "state": first[2]},
+    return {"running": now, **version(p("/")), "back": back(),
+            "selected": first and {"id": first[0], "left": first[1], "state": first[2]},
             "fresh": st["fresh"], "trial": st["trial"], "kept": st["kept"], "last": st["last"],
             "probe_until_uptime": guard_s() if now and now == st["trial"] else None,
             "free": free.f_bavail * free.f_frsize, "watchdog": os.path.exists(p("/dev/watchdog0"))}
 
 
-CALLS = {"stage": (stage, 1), "choose": (choose, 1), "confirm": (confirm, 1), "deselect": (deselect, 0),
-         "cleanup": (cleanup, 0), "settle": (settle, 0), "status": (status, 0)}
+CALLS = {"stage": (stage, 1), "choose": (choose, 1), "confirm": (confirm, 1), "carry": (carry, 0),
+         "deselect": (deselect, 0), "cleanup": (cleanup, 0), "settle": (settle, 0), "status": (status, 0)}
 
 
 @contextlib.contextmanager

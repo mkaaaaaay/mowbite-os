@@ -1,10 +1,11 @@
 #!/usr/bin/python3 -I
 """The base system as an update for the app: <out dir>/mowbite-base-<id>.tar with base.json, files.list and root.tar.gz,
 taken from the tar make-image.sh --update puts together. files.list names every folder, file and link with mode,
-owner, size, sha256 and capability; its sha256 gives the id. base_write.py of mowbite-host unpacks it on the mower.
+owner, size, sha256 and capability; its sha256 gives the id. serial is the one of the seed of mowbite-host in it (the
+commit time), host the oldest serial of mowbite-host that may put it on a mower. base_write.py unpacks it there.
 Left out: what only the first installation needs, device files and what a running system fills. Unsigned; sign with
   ssh-keygen -Y sign -f <private key> -n mowbite-base <package>
-  make-update.py <all .tar> <out dir>
+  make-update.py <all .tar> <out dir> <host serial>
 """
 import gzip
 import hashlib
@@ -46,7 +47,7 @@ def data_of(t, found, name):
     return t.extractfile(m).read()
 
 
-def main(source, folder):
+def main(source, folder, host):
     rows, space = [], 0
     with tarfile.open(source, "r:", errors="surrogateescape") as t, \
             tempfile.NamedTemporaryFile(dir=folder, suffix=".root") as root:
@@ -68,10 +69,11 @@ def main(source, folder):
         root.flush()
         listed = "".join(json.dumps(r) + "\n" for r in rows).encode()
         base = int(data_of(t, found, "usr/lib/mowbite/base"))
+        serial = json.loads(data_of(t, found, "usr/lib/mowbite-host/bundle.json"))["serial"]
         with open(root.name, "rb") as f:
             named = {"size": os.path.getsize(root.name), "sha256": hashlib.file_digest(f, "sha256").hexdigest()}
         sha = hashlib.sha256(listed).hexdigest()
-        meta = {"schema": 1, "platform": "tron", "base": base, "id": sha[:12],
+        meta = {"schema": 1, "platform": "tron", "base": base, "serial": serial, "host": int(host), "id": sha[:12],
                 "list": {"size": len(listed), "sha256": sha}, "root": named, "space": space}
         package = os.path.join(folder, f"mowbite-base-{sha[:12]}.tar")
         with open(package, "xb") as f, tarfile.open(fileobj=f, mode="w", format=tarfile.USTAR_FORMAT) as out:
@@ -84,12 +86,12 @@ def main(source, folder):
             n.size = named["size"]
             with open(root.name, "rb") as r:
                 out.addfile(n, r)
-    print(f"{package}: base {base}, {len(rows)} entries, {space >> 20} MiB unpacked,"
+    print(f"{package}: base {base}, serial {serial}, host {host}, {len(rows)} entries, {space >> 20} MiB unpacked,"
           f" {os.path.getsize(package) >> 20} MiB")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         print(__doc__, file=sys.stderr)
         sys.exit(2)
     main(*sys.argv[1:])

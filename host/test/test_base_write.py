@@ -34,7 +34,8 @@ NEW_FILES = {
     "etc/hostname": "mowbite\n", "etc/mowbite/os.conf": "# new\n", "etc/mowbite/allowed_signers": "new\n",
     "etc/ssh/sshd_config": "new\n", "usr/lib/mowbite/base": "2\n", "usr/lib/systemd/systemd": "new systemd\n",
     "usr/lib/mowbite/vendor-files": "# parts\nvendor/etc/firmware\nusr/lib/librkaiq.so\nusr/lib/modules/5.10.209\n",
-    "usr/bin/tool": "new tool\n",
+    "usr/bin/tool": "new tool\n", "etc/mosquitto/mosquitto.conf": "open\n",
+    "usr/lib/mowbite-host/bundle.json": '{"serial": 2000}\n',
 }
 OLD_FILES = {
     "etc/passwd": PASSWD + "mowbite:x:989:989::/var/lib/mowbite-os:/bin/false\nmowbite-web:x:990:990::/:/bin/false\n",
@@ -44,6 +45,8 @@ OLD_FILES = {
     "etc/hostname": "tron-7\n", "etc/machine-id": "0123\n", "etc/timezone": "Europe/Berlin\n",
     "etc/mowbite/os.conf": "MOWBITE_HARDWARE=true\n", "etc/mowbite/install-id": "abc\n",
     "etc/mowbite/broker/bridge.key": "key\n", "etc/mosquitto/mowbite/external.passwd": "hash\n",
+    "etc/mosquitto/mosquitto.conf": "login\n", "usr/lib/mowbite-host/bundle.json": '{"serial": 1000}\n',
+    "var/lib/NetworkManager/timestamps": "1\n",
     "etc/ssh/ssh_host_ed25519_key": "private\n", "etc/ssh/ssh_host_ed25519_key.pub": "public\n",
     "etc/ssh/sshd_config": "old\n", "root/.ssh/authorized_keys": "ssh-ed25519 A\n",
     "etc/netplan/90-NM-x.yaml": "wifi\n", "usr/lib/mowbite/base": "1\n", "usr/lib/systemd/systemd": "old systemd\n",
@@ -87,7 +90,8 @@ class Mower(unittest.TestCase):
             t.add(tree, ".")
             if change:
                 change(t)
-        done = subprocess.run([sys.executable, "-I", MAKE, source, folder], capture_output=True, text=True, check=True)
+        done = subprocess.run([sys.executable, "-I", MAKE, source, folder, "900"], capture_output=True, text=True,
+                              check=True)
         package = done.stdout.split(":")[0]
         cls.sign(package)
         return package
@@ -131,6 +135,17 @@ class Mower(unittest.TestCase):
         *self.progress, answer = [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertEqual(code, 1 if "error" in answer else 0, answer)
         return answer
+
+    def inside(self, name):
+        """From now on the system name runs, with the partition at /.partition."""
+        tree = os.path.join(self.root, "systems", name)
+        if not os.path.islink(os.path.join(tree, ".partition")):
+            os.rmdir(os.path.join(tree, ".partition"))
+            os.symlink(self.root, os.path.join(tree, ".partition"))
+        write(tree, {"proc/self/mountinfo": f"1 1 179:6 /systems/{name} / rw - ext4 /dev/mmcblk0p6 rw\n"})
+        patch = mock.patch.object(bw, "ROOT", tree)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def refused(self, code, *args):
         answer = self.call(*args)
@@ -220,6 +235,16 @@ class Stage(Mower):
     def test_a_list_base_json_does_not_name_is_refused(self):
         self.refused("PACKAGE", "stage", self.repacked(lambda parts: parts.update({"files.list": b"[]\n"})))
 
+    def test_what_the_package_says_of_itself(self):
+        self.assertEqual(self.call("stage", self.package), {"id": mock.ANY, "base": 2, "serial": 2000, "host": 900})
+        for key in ("base", "serial", "host", "space"):
+            for value in (None, 0, "1", True):
+                def change(parts):
+                    meta = {**json.loads(parts["base.json"]), key: value}
+                    parts["base.json"] = json.dumps({k: v for k, v in meta.items() if v is not None}).encode()
+                with self.subTest(key=key, value=value):
+                    self.refused("PACKAGE", "stage", self.repacked(change))
+
     def test_the_build_leaves_out_what_only_the_installation_needs(self):
         package = self.build({**NEW_FILES, "etc/mowbite/probezeit": "", "dev/x": "", "var/lib/mowbite/pack": "p"})
         self.staged(package)
@@ -273,6 +298,7 @@ class Choose(Mower):
         self.chosen()
         for path in ("etc/hostname", "etc/machine-id", "etc/timezone", "etc/mowbite/os.conf", "etc/mowbite/install-id",
                      "etc/mowbite/broker/bridge.key", "etc/mosquitto/mowbite/external.passwd",
+                     "etc/mosquitto/mosquitto.conf", "var/lib/NetworkManager/timestamps",
                      "etc/ssh/ssh_host_ed25519_key", "root/.ssh/authorized_keys"):
             self.assertEqual(read(self.tree(path)), OLD_FILES[path], path)
         self.assertEqual(read(self.tree("etc/ssh/sshd_config")), "new\n")
@@ -385,7 +411,7 @@ class After(Mower):
         self.runs("0" * 12)
         self.refused("NOT_RUNNING", "confirm", self.id)
         self.runs(self.id)
-        self.assertEqual(self.call("confirm", self.id), {"id": self.id, "left": 5})
+        self.assertEqual(self.call("confirm", self.id), {"id": self.id, "left": 5, "same": True})
         self.assertEqual(read(self.root, "systems/select"), f"{self.id} 5 kept\n")
         self.assertTrue(os.path.exists(self.root + bw.CONFIRMED))
 
@@ -464,7 +490,8 @@ class After(Mower):
 
     def test_status_before_any_update(self):
         status = self.call("status")
-        self.assertEqual((status["running"], status["base"], status["selected"]), (None, 1, None))
+        self.assertEqual([status[x] for x in ("running", "base", "serial", "back", "selected")],
+                         [None, 1, 1000, None, None])
         self.refused("NOT_STAGED", "cleanup")
 
     def test_usage(self):
@@ -472,6 +499,114 @@ class After(Mower):
             self.assertEqual(bw.main([]), 2)
             self.assertEqual(bw.main(["choose"]), 2)
         self.refused("NOT_STAGED", "choose", "../x")
+
+
+class Carry(Mower):
+    SWITCH = bw.SSH_SWITCH[0]
+
+    def confirmed(self):
+        self.chosen()
+        self.inside(self.id)
+        self.call("confirm", self.id)
+
+    def closed(self):
+        """In the running system the owner took back SSH, its password and key, and an account of the login."""
+        self.shadow("!$6$old$hash", "20200")
+        os.unlink(self.tree(self.SWITCH))
+        write(self.tree(), {"etc/mosquitto/mowbite/external.passwd": "", "etc/hostname": "later\n"})
+        shutil.rmtree(self.tree("root/.ssh"))
+
+    def shadow(self, value, day):
+        text = read(self.tree("etc/shadow"))
+        write(self.tree(), {"etc/shadow": text.replace(text.splitlines()[0], f"root:{value}:{day}:0:99999:7:::")})
+
+    def setUp(self):
+        super().setUp()
+        full = os.path.join(self.root, self.SWITCH)
+        os.makedirs(os.path.dirname(full))
+        os.symlink("/usr/lib/systemd/system/ssh.socket", full)
+
+    def is_closed(self, root):
+        self.assertIn("root:!$6$old$hash:20200:", read(root, "etc/shadow"))
+        self.assertIn("mowbite:!:20000:", read(root, "etc/shadow"))
+        self.assertFalse(os.path.lexists(os.path.join(root, self.SWITCH)))
+        self.assertFalse(os.path.lexists(os.path.join(root, "root/.ssh")))
+        self.assertEqual(read(root, "etc/mosquitto/mowbite/external.passwd"), "")
+        self.assertEqual(read(root, "etc/hostname"), "later\n")
+
+    def test_what_the_owner_closed_stays_closed_in_the_system_before(self):
+        self.confirmed()
+        self.closed()
+        self.assertFalse(self.call("status")["back"]["same"])
+        self.assertEqual(self.call("carry"), {"same": True})
+        self.is_closed(self.root)
+        self.assertTrue(self.call("status")["back"]["same"])
+        self.assertEqual(read(self.root, "etc/ssh/sshd_config"), "old\n")
+        self.assertEqual(read(self.root, "etc/passwd"), OLD_FILES["etc/passwd"])
+
+    def test_nothing_goes_back_without_it(self):
+        self.confirmed()
+        self.closed()
+        with mock.patch.object(bw, "set_password"):
+            self.refused("OWN_MISSING", "deselect")
+        self.assertEqual(read(self.root, "systems/select"), f"{self.id} 5 kept\n")
+        self.assertEqual(self.call("deselect"), {"id": None})
+        self.is_closed(self.root)
+
+    def test_confirm_carries_and_says_when_it_could_not(self):
+        self.chosen()
+        self.inside(self.id)
+        self.closed()
+        with mock.patch.object(bw, "copy_own", side_effect=OSError("disk")):
+            self.assertEqual(self.call("confirm", self.id), {"id": self.id, "left": 5, "same": False})
+        self.assertEqual(read(self.root, "systems/select"), f"{self.id} 5 kept\n")
+        self.assertTrue(self.call("confirm", self.id)["same"])
+        self.is_closed(self.root)
+
+    def test_every_system_that_may_still_start_gets_it(self):
+        self.confirmed()
+        first = self.tree()
+        shutil.copy(os.path.join(self.root, "etc/mowbite/allowed_signers"), self.tree("etc/mowbite/allowed_signers"))
+        self.call("choose", self.staged(self.build({**NEW_FILES, "usr/bin/tool": "newer\n"})))
+        write(self.root, {"systems/select": read(self.root, "systems/select").replace(" 1 trial", " 0 trial")})
+        self.inside(self.id)
+        self.assertEqual(self.call("status")["back"],
+                         {"id": os.path.basename(first.rstrip("/")), "base": 2, "serial": 2000, "same": True})
+        self.closed()
+        self.call("carry")
+        self.is_closed(self.root)
+        self.is_closed(first)
+
+    def test_a_trial_that_ends_early_changes_nothing_in_the_system_before(self):
+        self.chosen()
+        self.inside(self.id)
+        self.closed()
+        self.call("deselect")
+        self.assertEqual(read(self.root, "etc/hostname"), "tron-7\n")
+
+    def test_cut_off_it_leaves_every_file_whole(self):
+        self.confirmed()
+        write(self.tree(), {"etc/hostname": "later\n"})
+        with mock.patch.object(bw.os, "replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            bw.carry()
+        self.assertEqual(read(self.root, "etc/hostname"), "tron-7\n")
+        self.call("carry")
+        self.assertEqual(read(self.root, "etc/hostname"), "later\n")
+        self.assertFalse(os.path.lexists(os.path.join(self.root, "etc/hostname.new")))
+
+    def test_what_stays_secret_is_never_readable_on_the_way(self):
+        self.confirmed()
+        write(self.tree(), {"etc/mowbite/broker/bridge.key": "new key\n"})
+        os.chmod(self.tree("etc/mowbite/broker/bridge.key"), 0o600)
+        modes = []
+        with mock.patch.object(bw.os, "fsync", lambda fd: modes.append(os.fstat(fd).st_mode & 0o777)):
+            bw.carry()
+        self.assertEqual(modes, [0o600])
+
+    def test_back_is_the_system_of_the_partition(self):
+        self.confirmed()
+        self.assertEqual(self.call("status")["back"], {"id": None, "base": 1, "serial": 1000, "same": True})
+        self.assertEqual((self.call("status")["base"], self.call("status")["serial"]), (2, 2000))
 
 
 if __name__ == "__main__":
