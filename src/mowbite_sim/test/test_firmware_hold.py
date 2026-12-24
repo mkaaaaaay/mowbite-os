@@ -34,9 +34,15 @@ def hold(hold_id):
     write_json(HOLD, {"id": hold_id, "board": "chassis", "to": "0.6.40", "since": int(time.time())})
 
 
+# The link is judged by the rates of the Tron.
+def flags(**more):
+    write_json(FLAGS, {"real_rates": 1, **more})
+
+
 def generate_test_description():
     os.makedirs(DATA)
     hold(FIRST)
+    flags()
     return launch.LaunchDescription([mosquitto(WORK, MQTT_PORT),
                                      TimerAction(period=1.0, actions=[sim_stack(WORK, MQTT_PORT)]),
                                      launch_testing.actions.ReadyToTest()]), {}
@@ -78,13 +84,15 @@ class TestFirmwareHold(unittest.TestCase):
 
     def test_2_the_boards_tell_their_versions(self):
         boards = {"rtk": "0.9.50", "chassis": "0.6.34", "cutter": "0.6.36"}
-        self.proof({"id": FIRST, "stop": "free", "boards": boards}, 30)
+        self.assertTrue(self.broker.wait(lambda: boards.items() <= (read_json(PROOF) or {}).get("boards", {}).items(),
+                                         30), read_json(PROOF))
+        self.proof({"id": FIRST, "stop": "free"}, 10)
 
     def test_3_stop_and_the_link(self):
-        write_json(FLAGS, {"stop": 1})
+        flags(stop=1)
         self.proof({"id": FIRST, "stop": "pressed"}, 10)
         self.assertTrue(self.broker.wait(self.emergency, 5), "STOP makes no emergency under the hold")
-        write_json(FLAGS, {"stop": 0})
+        flags(stop=0)
         self.proof({"id": FIRST, "stop": "released"}, 10)
         # The hold leaves the emergency and its reset alone.
         self.broker.rpc("emergency.reset", rid="reset")

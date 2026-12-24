@@ -130,7 +130,7 @@ class FirmwareBase(KernelBase):
         if hold_id == "now":
             hold_id = firmware_hold.read(self.paths)["id"]
         self.write(self.paths.firmware_proof, json.dumps(
-            {"id": hold_id, "boards": {**self.boards.versions, **versions}, "source": source, "stop": stop,
+            {"id": hold_id, "boards": {"bms": None, **self.boards.versions, **versions}, "source": source, "stop": stop,
              "link": link, "link_fault": None, "positions": positions}))
 
     def flash(self, board="chassis", how="done"):

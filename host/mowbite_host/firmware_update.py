@@ -96,7 +96,9 @@ class FirmwareUpdates:
 
     def firmware_writing(self):
         job, status = self._firmware_job, self._firmware_status
-        return bool(job) and job.get("stage") in ("write", "settle") or bool(status) and status.get("state") == "running"
+        if job and job.get("stage") in ("write", "settle"):
+            return True
+        return bool(status) and status.get("state") == "running"
 
     def _firmware_note(self, job):
         with self._lock:
@@ -510,7 +512,9 @@ class FirmwareUpdates:
     def _unproven(job, proof):
         boards = proof.get("boards") if isinstance(proof.get("boards"), dict) else {}
         before = job.get("before") or {}
-        needed = {*DRIVER_BOARDS, *boards, *before, *(one for one in (job["board"],) if one)}
+        # Others the driver tells of, like that of the battery, take no firmware here and may be silent.
+        needed = {*DRIVER_BOARDS, *(one for one in BOARDS if one in boards), *before,
+                  *(one for one in (job["board"],) if one)}
         silent = sorted(one for one in needed if not isinstance(boards.get(one), str) or not boards[one])
         if silent:
             return f"{', '.join(silent)} tells no version", "BOARD_SILENT", "starting"
