@@ -647,6 +647,10 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             self._refuse_blind(component, previous)
             self._run("rollback", lambda: self._roll_back(component, previous, reset_jobs))
 
+    # Refused when the installed OS may not run under the firmware hold that stands.
+    def refuse_blind_os(self):
+        self.installers["os"].refuse_blind(self.installers["os"].current())
+
     # Under the firmware hold neither an OS that does not look at it nor a host that would let such an OS come back.
     def _refuse_blind(self, component, revision):
         self.installers["os"].refuse_blind(revision if component == "os" else None)

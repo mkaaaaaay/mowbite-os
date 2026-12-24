@@ -16,6 +16,7 @@ the hold stands for reason, until the same board is written again or the test is
 """
 import json
 import os
+import re
 import sys
 import time
 
@@ -40,6 +41,9 @@ SOURCES = ("listed", "measured")
 # Boards the driver of the mower tells of; the RTK board comes from its own driver.
 DRIVER_BOARDS = ("chassis", "cutter")
 BOARDS = ("rtk", *DRIVER_BOARDS)
+# Where the installed OS lists the firmware its driver drives with, and that line; an empty list takes every one.
+PLATFORM_PATH = "install/platform_tron/share/platform_tron/platform.yaml"
+LISTED = r"^ *{}_firmware: *\[(.*)\]"
 
 
 def _number(version):
@@ -153,7 +157,7 @@ class FirmwareUpdates:
         return {"board": firmware_hold.read(self.paths).get("board"), "reason": job.get("reason")}
 
     # The entry of scan to offer the board that runs running: a newer one, under the hold also the same once more. A
-    # silent board gets one only under the hold, and of several lines the one that was on its way.
+    # silent board gets one only under the hold, and of several lines the one that was on its way or its successor.
     def _offer(self, board, running):
         there = [one for one in self._firmware_offers or [] if one.get("board") == board]
         again = firmware_hold.closed(self.paths) and self._firmware_may(board)
@@ -161,7 +165,8 @@ class FirmwareUpdates:
             there = [one for one in there if not one.get("series") or running.startswith(one["series"] + ".")]
         elif len(there) > 1:
             hold = firmware_hold.read(self.paths)
-            there = [one for one in there if hold.get("board") == board and one["version"] == hold.get("to")]
+            there = [one for one in there if hold.get("board") == board and one.get("series")
+                     and str(hold.get("to")).startswith(one["series"] + ".")]
         if len(there) != 1 or not again and (running is None or _number(there[0]["version"]) <= _number(running)):
             return None
         return there[0]
@@ -169,6 +174,19 @@ class FirmwareUpdates:
     # Whether the hold that stands, if any, leaves this board to be written.
     def _firmware_may(self, board):
         return not firmware_hold.closed(self.paths) or firmware_hold.read(self.paths).get("board") in (None, board)
+
+    # Whether the driver of the installed OS drives with version on board: with one it does not know the mower would
+    # stand until another OS comes. The RTK board has no list.
+    def _os_drives(self, board, version):
+        if board not in DRIVER_BOARDS:
+            return True
+        try:
+            with open(os.path.join(self.paths.os.current, PLATFORM_PATH), encoding="utf-8") as f:
+                line = re.search(LISTED.format(board), f.read(), re.MULTILINE)
+        except (OSError, ValueError):
+            return False
+        listed = re.findall(r"[0-9.]+", line[1]) if line else None
+        return listed is not None and (not listed or version in listed)
 
     # --- firmware.update ---
 
@@ -198,6 +216,8 @@ class FirmwareUpdates:
                 if entry["running"] is None:
                     raise Refused("BOARD_SILENT", f"{board} does not tell its version")
                 raise Refused("NO_NEWER", f"{board} runs the newest firmware")
+            if not self._os_drives(board, to):
+                raise Refused("OS_TOO_OLD", f"the driver of MowBite OS does not know {board} {to}")
             before = {one["board"]: one["running"] for one in self.firmware()["boards"] if one["running"]}
             self._run("firmware", lambda: self._flash(board, to, before))
 
@@ -284,7 +304,10 @@ class FirmwareUpdates:
                 total, done = status.get("total"), status.get("done")
                 percent = min(100, done * 100 // total) if total and done is not None else None
                 self._firmware_tell(status.get("phase") or "connect", percent, status.get("round"))
-            elif lost >= LOST_TRIES or status and (status.get("run") != job["run"] or time.monotonic() >= begin):
+            elif status and (status.get("run") != job["run"] or time.monotonic() >= begin):
+                break
+            elif lost >= LOST_TRIES and self.run(["systemctl", "is-active", "--quiet", UNIT])[0] != 0:
+                # Without an answer only its unit tells whether something is on the port still.
                 break
             time.sleep(FOLLOW_EVERY)
         try:
@@ -324,7 +347,9 @@ class FirmwareUpdates:
             self._firmware_note({**prior, "stage": "locked"})
         else:
             firmware_hold.close(self.paths, None if done else job["board"], job["to"])
-            self._firmware_note({**job, "stage": "locked", "reason": reason, "prior": None})
+            # Whole and not written: which version the board has to tell is not known.
+            self._firmware_note({**job, "to": None if intact else job["to"], "stage": "locked", "reason": reason,
+                                 "prior": None})
         self._firmware_end(job, "failed", reason)
         self._start_after_flash()
         self._firmware_tell()
@@ -338,7 +363,9 @@ class FirmwareUpdates:
         self._start_after_flash()
 
     def _start_after_flash(self):
-        if not self.carrier.active() and not self.carrier.start():
+        if firmware_hold.refuses(self.paths, self._running_meta()):
+            print(f"firmware: {firmware_hold.BLIND}: it stays off", flush=True)
+        elif not self.carrier.active() and not self.carrier.start():
             print("firmware: MowBite OS did not start", flush=True)
 
     # --- the main loop ---
@@ -354,7 +381,13 @@ class FirmwareUpdates:
             return
         self._look_at_boards()
         job = self._firmware_job
-        if job and job["stage"] == "write":
+        if job and job["stage"] != "write" and not firmware_hold.closed(self.paths):
+            # Cut off after the hold went, before the job did.
+            self._firmware_note(None)
+            if job["stage"] == "test":
+                self._firmware_end(job, "done")
+            self._firmware_tell()
+        elif job and job["stage"] == "write":
             self._begin("firmware", self._follow_flash)
         elif job and job["stage"] == "test":
             self._judge_firmware(job)
@@ -366,7 +399,8 @@ class FirmwareUpdates:
         except OSError:
             looked = 0
         running = (self._firmware_status or {}).get("state") == "running"
-        if looked == self._firmware_looked and not running and self._firmware_status:
+        settled = self._firmware_status and (self._firmware_status["intact"] or firmware_hold.closed(self.paths))
+        if looked == self._firmware_looked and not running and settled:
             return
         status = self._mcu_status()
         if status is None:
@@ -401,6 +435,13 @@ class FirmwareUpdates:
             self._test_from = now
         proof = firmware_hold.proof_of(self.paths, firmware_hold.read(self.paths).get("id"))
         why, reason, waits = self._unproven(job, proof)
+        if why is None:
+            # The OS cannot see a flash that was cut: the last word is that of mcu_flash.py.
+            status = self._mcu_status()
+            if status is None:
+                why, reason, waits = "mcu_flash.py does not answer", "INTERNAL", "wait"
+            elif not status["intact"]:
+                why, reason, waits = "a board is not whole", "WRITE_FAILED", None
         if why is None:
             firmware_hold.open_again(self.paths)
             self._firmware_note(None)

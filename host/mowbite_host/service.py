@@ -528,6 +528,7 @@ class Host:
                 raise Refused("BUSY", f"MowBite OS is {state}")
 
     def _restart(self):
+        self.updater.refuse_blind_os()
         if not self.carrier.restart():
             raise Refused("INTERNAL", "the OS did not start")
         self.look()

@@ -36,6 +36,8 @@ class FakeBoards:
                       "total": None, "round": None, "error": None, "message": None, "intact": True, "seconds": None,
                       "run": 0}
         self.next = "done"
+        # How many answers of status fail, and whether the unit runs meanwhile.
+        self.mute, self.unit = 0, False
         self.flashed = []
         # What stood when the unit began: the hold and whether the OS ran.
         self.at_begin = None
@@ -43,6 +45,11 @@ class FakeBoards:
     def __call__(self, argv, **kwargs):
         if argv[0] == "systemd-run":
             return self.begin(argv[-1])
+        if argv[:2] == ["systemctl", "is-active"]:
+            return 0 if self.unit else 3, "", ""
+        if argv[-1] == "status" and self.mute:
+            self.mute -= 1
+            return 1, "", "busy"
         if self.test.paths.mcu_flash in argv:
             answer = {"scan": {"boards": self.offers}, "status": self.state}[argv[-1]]
             return 0, "a line before\n" + json.dumps(answer) + "\n", ""
@@ -54,11 +61,11 @@ class FakeBoards:
         if self.next == "none":
             return 1, "", "no bus"
         self.flashed.append(board)
-        self.flash(board, self.next)
+        self.flash(board, self.next, self.at_begin[0]["to"])
         return 0, "", ""
 
-    def flash(self, board, how):
-        to = next(one["version"] for one in self.offers if one["board"] == board)
+    def flash(self, board, how, to=None):
+        to = to or next(one["version"] for one in self.offers if one["board"] == board)
         self.state.update(board=board, to=to, run=self.state["run"] + 1, error=None, message=None)
         self.state["from"] = self.versions[board]
         if how == "done":
@@ -86,6 +93,7 @@ class FirmwareBase(KernelBase):
         firmware_update.FOLLOW_EVERY, firmware_update.BEGIN_WAIT = 0.01, 0.05
         super().setUp()
         self.os_api(API)
+        self.os_drives(f'["{OLD}", "{NEW}"]')
         self.heard = True
         self.boards = FakeBoards(self.tron, self)
         self.updater = self.host()
@@ -95,6 +103,12 @@ class FirmwareBase(KernelBase):
         (firmware_update.FOLLOW_EVERY, firmware_update.BEGIN_WAIT, firmware_update.START_WAIT,
          firmware_update.TEST_WAIT) = self.kept
         super().tearDown()
+
+    # The firmware of the chassis board the driver of the OS lists.
+    def os_drives(self, chassis):
+        path = os.path.join(self.paths.os.of(A), firmware_update.PLATFORM_PATH)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.write(path, f'    cutter_firmware: ["0.6.36", "0.6.41"]\n    chassis_firmware: {chassis}\n')
 
     def host(self):
         tool = super().host()
@@ -251,6 +265,64 @@ class FlashTest(FirmwareBase):
         self.due(tool)
         self.assertFalse(self.held())
 
+    # What the OS saw does not tell of a board cut off since: the last word is that of mcu_flash.py.
+    def test_the_hold_stays_while_a_board_is_not_whole(self):
+        self.flash()
+        self.boards.state["intact"] = False
+        self.prove()
+        self.due()
+        self.assertTrue(self.held())
+        self.assertEqual(self.updater.firmware()["locked"], {"board": "chassis", "reason": "WRITE_FAILED"})
+        # Whoever took it away: it closes again without a new flash.
+        firmware_hold.open_again(self.paths)
+        self.due()
+        self.assertTrue(self.held())
+
+    def test_the_hold_stays_while_mcu_flash_does_not_answer(self):
+        self.flash()
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
+        self.boards.versions["chassis"] = OLD
+        self.prove(None)
+        self.flash()
+        self.prove()
+        self.updater._look_at_boards()
+        self.boards.mute = 1
+        self.updater._judge_firmware(self.updater._firmware_job)
+        self.assertTrue(self.held())
+        self.due()
+        self.assertFalse(self.held())
+
+    # Without an answer the OS starts only once the unit has ended: both would be on the port.
+    def test_an_unit_that_still_runs_is_waited_for(self):
+        self.boards.next, self.boards.unit = "silent", True
+        lost, firmware_update.LOST_TRIES = firmware_update.LOST_TRIES, 2
+        self.addCleanup(setattr, firmware_update, "LOST_TRIES", lost)
+        begin = self.boards.begin
+
+        def mute(board):
+            self.boards.mute = 10 ** 6
+            return begin(board)
+        self.boards.begin = mute
+        self.updater.update_firmware("chassis", True)
+        self.updater._worker.join(0.5)
+        self.assertTrue(self.updater._worker.is_alive())
+        self.assertFalse(self.fake.running)
+        self.boards.unit = False
+        self.updater._worker.join()
+        self.assertTrue(self.fake.running)
+        self.assertTrue(self.held())
+
+    # The power went between the end of the hold and that of the job.
+    def test_a_job_whose_hold_is_gone_is_done(self):
+        self.flash()
+        firmware_hold.open_again(self.paths)
+        shown = self.due(self.host())
+        self.assertEqual((shown["job"], shown["locked"], shown["last"]["result"]), (None, None, "done"))
+        self.assertFalse(os.path.exists(self.paths.firmware_pending))
+        self.assertEqual(self.types()[-1:], ["FIRMWARE_UPDATED"])
+
     def test_the_time_for_stop_ends_and_begins_again(self):
         self.flash()
         firmware_update.TEST_WAIT = 0.0
@@ -328,6 +400,21 @@ class RefusedTest(FirmwareBase):
         self.assertEqual(self.types(), [])
 
 
+    # The driver of the OS would not drive with it: the mower would stand until another OS comes.
+    def test_firmware_the_os_does_not_know(self):
+        for listed in (f'["{OLD}"]', "", None):
+            if listed is None:
+                os.remove(os.path.join(self.paths.os.of(A), firmware_update.PLATFORM_PATH))
+            else:
+                self.os_drives(listed)
+            self.refused("OS_TOO_OLD", self.updater.update_firmware, "chassis", True)
+        self.assertFalse(self.held())
+        # An empty list takes every one, the RTK board has none.
+        self.os_drives("[]")
+        self.assertTrue(self.updater._os_drives("chassis", NEW))
+        self.assertTrue(self.updater._os_drives("rtk", "0.9.57"))
+
+
 class HeldTest(FirmwareBase):
     # A silent board: an emergency stands and nothing is known of the contacts.
     def silent(self, how="silent"):
@@ -365,6 +452,31 @@ class HeldTest(FirmwareBase):
         self.assertEqual(len(self.boards.flashed), flashed)
         self.assertTrue(self.held())
         self.assertEqual(self.updater.firmware()["locked"], {"board": "chassis", "reason": "BOARD_SILENT"})
+
+    # A newer list came with a host while the RTK board was silent: its successor of the same hardware.
+    def test_a_silent_rtk_board_takes_the_successor(self):
+        rtk = {"board": "rtk", "size": 1, "found": True}
+        self.boards.offers += [{**rtk, "series": "0.8", "version": "0.8.32"},
+                               {**rtk, "series": "0.9", "version": "0.9.57"}]
+        self.flash("rtk", "silent")
+        self.prove(stop="waiting")
+        self.assertEqual(self.updater.firmware()["boards"][0]["offered"], "0.9.57")
+        self.boards.offers[-1]["version"] = "0.9.58"
+        self.flash("rtk")
+        self.assertEqual(self.boards.versions["rtk"], "0.9.58")
+        self.prove(stop="waiting")
+        self.due()
+        self.assertFalse(self.held())
+
+    # The hold is there without a job, and writing once more does not work: the test asks for no version then.
+    def test_what_was_not_written_is_not_asked_for(self):
+        firmware_hold.close(self.paths, "chassis", NEW)
+        self.flash(how="failed")
+        self.assertTrue(self.held())
+        self.updater.test_firmware()
+        self.prove()
+        self.due()
+        self.assertFalse(self.held())
 
     # The second run did not close the hold, so whole boards do not open it: the test of the first is still open.
     def test_a_second_run_keeps_the_hold_of_the_first(self):
@@ -499,6 +611,21 @@ class OsTest(FirmwareBase):
         self.due()
         self.assertTrue(self.held())
         self.assertFalse(self.fake.running)
+
+    def test_a_blind_os_is_not_started_either(self):
+        self.lock()
+        self.os_api(API - 1)
+        self.fake.stop()
+        self.updater._start_after_flash()
+        self.refused("FIRMWARE_LOCKED", self.updater.refuse_blind_os)
+        tool = service.Host(self.paths, self.updater, os_state.OsWatch(self.paths, self.fake, self.updater), self.fake,
+                            Published())
+        self.refused("FIRMWARE_LOCKED", tool._restart)
+        self.assertFalse(self.fake.running)
+        self.os_api(API)
+        self.updater.refuse_blind_os()
+        self.updater._start_after_flash()
+        self.assertTrue(self.fake.running)
 
     def test_no_way_back_to_a_host_without_the_hold(self):
         seed = os.path.join(self.paths.host_seed, "mowbite_host")
