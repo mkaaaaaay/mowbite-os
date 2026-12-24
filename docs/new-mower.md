@@ -736,8 +736,8 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
    both units take SIGTERM as success: the restart ends them.
    `update.json` beside `checks.json` gives the host the battery minimum for a kernel update and the times the app
    shows around the restarts (`expected_s`, `guide_after_s`, `battery_after_s`, `check_s`), measured on the mower.
-7. The host offers kernels as `kernel` of `update.status` (`host/mowbite_host/kernel_update.py`) once the mower runs a
-   `-mowbite` kernel, the helper is executable at `/usr/lib/mowbite/kernel-write` and `allowed_signers` names a key for
+7. The host offers kernels as `kernel` of `update.status` (`host/mowbite_host/kernel_update.py`), also under the kernel
+   of the vendor, once the helper is executable at `/usr/lib/mowbite/kernel-write` and `allowed_signers` names a key for
    the namespace `mowbite-kernel`. It talks to the helper only (`kernel.Writer`: one JSON line per step with `running`,
    `boot`, `vendor_exit`, `state`, `selection`, `start`) and never writes a partition. From the switch to the result it
    keeps the update in `/var/lib/mowbite-host/kernel.json`; `mowbite-update-recover` has to run before the OS while
@@ -838,6 +838,15 @@ system beside it (Tron), so that no mower needs a cable for it:
   serial of `mowbite-host` that may install it. The installed system says its serial in `/usr/lib/mowbite-host/bundle.json`.
 - **Trial:** One start. The host confirms a healthy system within 20 min of the start; without that `base_init.sh`
   restarts the mower, also when systemd never came up, and the system before runs again.
+- **Host:** `base` of `update.status` (`host/mowbite_host/base_update.py`) is there once the mark
+  `/userdata/mowbite-update/base-updates` exists and a key of `allowed_signers` holds for `mowbite-host`; without the
+  mark the app shows nothing and only the installer brings a base. An update starts only with `confirm`, through the
+  gate of a kernel update and never beside one, and `mowbite-update-recover` holds the OS until its result. `publish.py`
+  takes the package as component `base`. A bundle or kernel that needs a newer base says so with `BASE_TOO_OLD`: raise
+  that number only once every mower with an older base can get the new one without a cable.
+- **Test:** `host/test/test_base_write.py` (writer), `host/test/test_base_update.py` (host, also against the writer).
+  Before the first mower gets the mark, measure there: a panic, a hang under the watchdog and a system without systemd
+  each end in the system before.
 - **Never in a package:** The trial mark of the first installation (Tron: `/etc/mowbite/probezeit`). It would send a
   mower without a cable into its loader.
 
