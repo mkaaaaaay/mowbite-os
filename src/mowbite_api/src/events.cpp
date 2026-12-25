@@ -2446,11 +2446,13 @@ std::vector<ReasonEntry> HostOsReasons() {
         {"Grundsystem zu alt",
          "Der Mäher ist zu einem älteren Grundsystem zurückgekehrt, für das dieses MowBite OS zu neu ist. Er fährt und "
          "mäht nicht.",
-         "Setze MowBite OS in den Updates auf die vorherige Version zurück."}},
+         "Installiere das neue Grundsystem in den Updates noch einmal. Geht das nicht, setze MowBite OS auf die "
+         "vorherige Version zurück."}},
        {"en",
         {"Base system too old",
          "The mower went back to an older base system, and this MowBite OS is too new for it. It doesn't drive or mow.",
-         "Take MowBite OS back to the previous version in the updates."}}}));
+         "Install the new base system in the updates again. If that isn't possible, take MowBite OS back to the "
+         "previous version."}}}));
   return reasons;
 }
 

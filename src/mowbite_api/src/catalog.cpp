@@ -2656,7 +2656,8 @@ const std::vector<Method>& Methods() {
        NoParams(), Object("result", "The firmware", FirmwareFields()), kHostOffered},
       {"firmware.update", "mowbite_host",
        "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel "
-       "update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; "
+       "update (on the contacts, charging, 50 %), removes a MowBite OS kept to go back to that does not know the lock "
+       "(api below 133), stops MowBite OS, writes for about a minute and starts it again; "
        "after the gate update.abort answers BUSY. Then the mower stays locked until the new firmware has proven "
        "itself: every board tells its version, the link is clean for 60 s, STOP was pressed and released once at the "
        "mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. "

@@ -364,6 +364,19 @@ class Installer:
         if self._blind(revision):
             raise Refused("FIRMWARE_LOCKED", firmware_hold.BLIND)
 
+    # Lets the kept installations go that may not run now: a host from before the firmware hold would go back to them.
+    def drop_blind(self):
+        kept = [one for one in (self.previous(), self.before_previous()) if one]
+        seeing = [one for one in kept if not self._blind(one)]
+        if seeing == kept:
+            return
+        for link, revision in zip((self.place.previous, self.place.before_previous), (*seeing, None, None)):
+            if revision:
+                files.set_link(link, revision)
+            else:
+                files.remove(link)
+        self.prune()
+
     # Instead of going back to before, which may not run now: the installation there is now stays, and the record of
     # the switch ends. start: it is started when it does not run. One that may not run either stays off.
     def _stay(self, before, start=True):

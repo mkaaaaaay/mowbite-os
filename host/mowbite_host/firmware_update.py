@@ -5,10 +5,11 @@ programs/mcu_flash.py alone knows and writes the firmware. A board cut off while
 host never ends that program: it runs in a unit of its own, and only its status tells how it goes and whether the
 boards are whole (intact). What the exit code or the last flash says counts for nothing beside that.
 
-A flash: the gate (as for a kernel), the firmware hold (firmware_hold.py) on the disk, MowBite OS stopped, the flash,
-MowBite OS started again. The mower stays held until the OS has seen the new firmware work: every board tells its
-version, the link carries no errors, STOP was pressed and released once; for the RTK board positions come instead of
-STOP. Only then the host removes the hold. A flash that failed removes one it closed itself when the boards are whole.
+A flash: the gate (as for a kernel), the firmware hold (firmware_hold.py) on the disk, a kept MowBite OS that does not
+know it removed, MowBite OS stopped, the flash, MowBite OS started again. The mower stays held until the OS has seen
+the new firmware work: every board tells its version, the link carries no errors, STOP was pressed and released once;
+for the RTK board positions come instead of STOP. Only then the host removes the hold. A flash that failed removes one
+it closed itself when the boards are whole.
 
 The job is kept in firmware.json over a restart of the host or the mower: {board, to, before {board: version}, own,
 run, stage, reason, prior, t}. stage write: mcu_flash.py is on its way; settle: it listens which boards are whole, after
@@ -287,6 +288,7 @@ class FirmwareUpdates:
                     raise Refused("INTERNAL", "mcu_flash.py does not answer")
                 firmware_hold.close(self.paths, board, to, status.get("unsure") is not False)
                 self._firmware_note(job)
+            self.installer.drop_blind()
         except (Refused, Aborted, OSError) as why:
             self._flash_not_begun(job, prior, why)
             return

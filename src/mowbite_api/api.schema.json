@@ -33138,11 +33138,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:136",
+  "$id": "urn:mowbite-os:api:137",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 136,
+  "x-api": 137,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -34117,7 +34117,7 @@
       "result": "#/$defs/firmware.stop_test.result"
     },
     "firmware.update": {
-      "description": "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; after the gate update.abort answers BUSY. Then the mower stays locked until the new firmware has proven itself: every board tells its version, the link is clean for 60 s, STOP was pressed and released once at the mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with FIRMWARE_CONFIRM_NEEDED, FIRMWARE_NEWEST, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), OS_TOO_OLD, BASE_TOO_OLD (the base system brings a host that does not know the lock), BUSY or UNSUPPORTED",
+      "description": "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel update (on the contacts, charging, 50 %), removes a MowBite OS kept to go back to that does not know the lock (api below 133), stops MowBite OS, writes for about a minute and starts it again; after the gate update.abort answers BUSY. Then the mower stays locked until the new firmware has proven itself: every board tells its version, the link is clean for 60 s, STOP was pressed and released once at the mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with FIRMWARE_CONFIRM_NEEDED, FIRMWARE_NEWEST, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), OS_TOO_OLD, BASE_TOO_OLD (the base system brings a host that does not know the lock), BUSY or UNSUPPORTED",
       "home_only": true,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -38463,12 +38463,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Setze MowBite OS in den Updates auf die vorherige Version zurück.",
+            "fix": "Installiere das neue Grundsystem in den Updates noch einmal. Geht das nicht, setze MowBite OS auf die vorherige Version zurück.",
             "help": "Der Mäher ist zu einem älteren Grundsystem zurückgekehrt, für das dieses MowBite OS zu neu ist. Er fährt und mäht nicht.",
             "name": "Grundsystem zu alt"
           },
           "en": {
-            "fix": "Take MowBite OS back to the previous version in the updates.",
+            "fix": "Install the new base system in the updates again. If that isn't possible, take MowBite OS back to the previous version.",
             "help": "The mower went back to an older base system, and this MowBite OS is too new for it. It doesn't drive or mow.",
             "name": "Base system too old"
           }

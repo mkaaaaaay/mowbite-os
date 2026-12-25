@@ -8,6 +8,7 @@ import os
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
@@ -17,7 +18,7 @@ from mowbite_host import Refused, auth, compat, files, firmware_hold, firmware_u
 from mowbite_host import service  # noqa: E402
 from test_kernel_update import KernelBase  # noqa: E402
 from test_service import Published  # noqa: E402
-from test_updater import A, B  # noqa: E402
+from test_updater import A, B, C  # noqa: E402
 
 OLD, NEW = "0.6.34", "0.6.40"
 API = compat.FIRMWARE_API
@@ -912,6 +913,50 @@ class HeldTest(FirmwareBase):
     def test_kernel_and_base_wait_for_the_board(self):
         self.silent()
         self.refused("FIRMWARE_LOCKED", self.updater.start_kernel, confirm=True)
+
+
+class KeptOsTest(FirmwareBase):
+    # The OS versions kept to go back to, as {revision: api}: previous, before_previous.
+    def keep(self, **apis):
+        place = self.paths.os
+        for link, (revision, api) in zip((place.previous, place.before_previous), apis.items()):
+            os.makedirs(place.of(revision), exist_ok=True)
+            self.write(os.path.join(place.of(revision), "bundle.json"), json.dumps({"api": api}))
+            files.set_link(link, revision)
+
+    def left(self):
+        there = {name for name in os.listdir(self.paths.os.opt) if not os.path.islink(self.paths.os.of(name))}
+        return self.updater.installer.previous(), self.updater.installer.before_previous(), there
+
+    # A host from before the hold would go back to them while the firmware is not proven.
+    def test_versions_that_do_not_know_the_hold_go(self):
+        self.keep(**{B: API - 1, C: API - 2})
+        self.flash()
+        self.assertEqual(self.left(), (None, None, {A}))
+        self.assertEqual(self.boards.flashed, ["chassis"])
+        self.assertTrue(self.held())
+
+    def test_the_others_stay(self):
+        self.keep(**{B: API, C: API})
+        self.flash()
+        self.assertEqual(self.left(), (B, C, {A, B, C}))
+
+    def test_the_third_one_moves_up(self):
+        self.keep(**{B: API - 1, C: API})
+        self.flash()
+        self.assertEqual(self.left(), (C, None, {A, C}))
+
+    def test_nothing_goes_while_the_gate_is_closed(self):
+        self.keep(**{B: API - 1})
+        self.power = (80.0, False)
+        self.flash()
+        self.assertEqual(self.left(), (B, None, {A, B}))
+
+    def test_nothing_is_written_when_they_cannot_go(self):
+        self.keep(**{B: API - 1})
+        with mock.patch.object(self.updater.installer, "drop_blind", side_effect=OSError("read-only")):
+            self.flash()
+        self.assertEqual((self.boards.flashed, self.held(), self.fake.stops), ([], False, 0))
 
 
 class OsTest(FirmwareBase):
