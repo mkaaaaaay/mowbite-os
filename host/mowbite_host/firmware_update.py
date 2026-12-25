@@ -271,6 +271,7 @@ class FirmwareUpdates:
         prior = self._firmware_job
         job = {"board": board, "to": to, "before": before, "own": False, "run": None, "stage": "write", "reason": None,
                "prior": None, "t": int(time.time())}
+        held = None
         try:
             with self._lock:
                 self._firmware_job = {**job, "stage": "gate"}
@@ -286,11 +287,12 @@ class FirmwareUpdates:
                 job["run"] = status.get("run")
                 if job["run"] is None:
                     raise Refused("INTERNAL", "mcu_flash.py does not answer")
+                held = firmware_hold.read(self.paths)
                 firmware_hold.close(self.paths, board, to, status.get("unsure") is not False)
                 self._firmware_note(job)
-            self.installer.drop_blind()
+            self._drop_blind(job)
         except (Refused, Aborted, OSError) as why:
-            self._flash_not_begun(job, prior, why)
+            self._flash_not_begun(job, prior, why, held)
             return
         # The firmware hold stands: that of the update would only outlast it.
         self._firmware_tell("stopping")
@@ -303,13 +305,24 @@ class FirmwareUpdates:
             print(f"firmware: {board} is not written: {why}", flush=True)
         self._follow_flash()
 
-    # Nothing was written: the hold and the job are as before.
-    def _flash_not_begun(self, job, prior, why):
+    # Without them gone no board is written, but one that is not finished yet: that OS was there before as well.
+    def _drop_blind(self, job):
+        try:
+            self.installer.drop_blind()
+        except OSError as why:
+            if job["own"]:
+                raise
+            print(f"firmware: an older MowBite OS stays: {why}", flush=True)
+
+    # Nothing was written: the hold and the job are as before. held: what the hold said, None when it was not touched.
+    def _flash_not_begun(self, job, prior, why, held):
         reason = "ABORTED" if isinstance(why, Aborted) else getattr(why, "reason", "INTERNAL")
         print(f"firmware: {job['board']}: {reason}: {why}", flush=True)
         if job["own"]:
             firmware_hold.open_again(self.paths)
         try:
+            if held is not None and not job["own"]:
+                firmware_hold.close(self.paths, held.get("board"), held.get("to"))
             self._firmware_note(prior)
         except OSError as error:
             print(f"firmware: {self.paths.firmware_pending}: {error}", flush=True)

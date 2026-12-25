@@ -370,11 +370,13 @@ class Installer:
         seeing = [one for one in kept if not self._blind(one)]
         if seeing == kept:
             return
-        for link, revision in zip((self.place.previous, self.place.before_previous), (*seeing, None, None)):
-            if revision:
-                files.set_link(link, revision)
-            else:
-                files.remove(link)
+        if not seeing:
+            files.remove(self.place.previous)
+        elif seeing[0] != self.previous():
+            files.set_link(self.place.previous, seeing[0])
+        files.remove(self.place.before_previous)
+        # On the disk before the first byte: after a power cut they would be there again.
+        files.sync_dir(self.place.opt)
         self.prune()
 
     # Instead of going back to before, which may not run now: the installation there is now stays, and the record of

@@ -946,17 +946,67 @@ class KeptOsTest(FirmwareBase):
         self.flash()
         self.assertEqual(self.left(), (C, None, {A, C}))
 
+    def test_only_the_third_one_goes(self):
+        self.keep(**{B: API, C: API - 1})
+        with mock.patch.object(files, "set_link", side_effect=OSError("not needed")):
+            self.flash()
+        self.assertEqual(self.left(), (B, None, {A, B}))
+
+    def test_one_that_does_not_say_what_it_is_goes(self):
+        self.keep(**{B: API})
+        os.remove(os.path.join(self.paths.os.of(B), "bundle.json"))
+        self.flash()
+        self.assertEqual(self.left(), (None, None, {A}))
+
+    # A power cut while the board is written does not bring them back.
+    def test_they_are_gone_from_the_disk_before_the_first_byte(self):
+        self.keep(**{B: API - 1})
+        synced, sync, stop = [], files.sync_dir, self.updater.carrier.stop
+        with mock.patch.object(files, "sync_dir", side_effect=lambda path: (synced.append(path), sync(path))), \
+                mock.patch.object(self.updater.carrier, "stop", side_effect=lambda: (synced.append("stop"), stop())):
+            self.flash()
+        self.assertIn(self.paths.os.opt, synced[:synced.index("stop")])
+
     def test_nothing_goes_while_the_gate_is_closed(self):
         self.keep(**{B: API - 1})
         self.power = (80.0, False)
         self.flash()
         self.assertEqual(self.left(), (B, None, {A, B}))
 
+    # The links cannot be changed.
+    def stuck(self):
+        remove = files.remove
+
+        def refuse(path):
+            if os.path.dirname(path) == self.paths.os.opt:
+                raise OSError("read-only")
+            remove(path)
+        return mock.patch.object(files, "remove", side_effect=refuse)
+
     def test_nothing_is_written_when_they_cannot_go(self):
         self.keep(**{B: API - 1})
-        with mock.patch.object(self.updater.installer, "drop_blind", side_effect=OSError("read-only")):
+        with self.stuck():
             self.flash()
         self.assertEqual((self.boards.flashed, self.held(), self.fake.stops), ([], False, 0))
+        self.assertEqual(self.left(), (B, None, {A, B}))
+
+    # It was there before the board broke as well: without the flash the mower would stay locked.
+    def test_a_board_not_finished_is_written_all_the_same(self):
+        self.keep(**{B: API - 1})
+        firmware_hold.close(self.paths, "chassis", NEW)
+        with self.stuck():
+            self.flash()
+        self.assertEqual(self.boards.flashed, ["chassis"])
+
+    # Any board may be the one that is not whole: a flash that did not begin leaves it at that.
+    def test_a_flash_that_did_not_begin_leaves_the_hold_as_it_was(self):
+        firmware_hold.close(self.paths, None, None, True)
+        before = firmware_hold.read(self.paths)
+        with mock.patch.object(files, "write_json", side_effect=OSError("full")):
+            self.flash()
+        after = firmware_hold.read(self.paths)
+        self.assertEqual(self.boards.flashed, [])
+        self.assertEqual({**after, "id": None}, {**before, "id": None})
 
 
 class OsTest(FirmwareBase):
