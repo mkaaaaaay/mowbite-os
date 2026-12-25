@@ -22,7 +22,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import support  # noqa: E402
 import test_base_write as real  # noqa: E402
-from mowbite_host import Refused, base, base_update, bundle, command, compat, files, kernel_update, ssh  # noqa: E402
+from mowbite_host import (Refused, base, base_update, bundle, command, compat, files, firmware_hold,  # noqa: E402
+                          kernel_update, ssh)
 from test_kernel_update import K11, K12, VENDOR, FakeTron, KernelBase  # noqa: E402
 from test_updater import A, B  # noqa: E402
 
@@ -596,6 +597,27 @@ class HaltedTest(BaseBase):
         self.updater.connected = lambda: False
         self.assertEqual((self.install_base(base=13)["reason"], self.tron.reboots), ("BUSY", 0))
         self.assertFalse(self.held())
+
+    # A board was not finished when the mower fell back: only an OS that runs can end that hold, so the base system goes
+    # in under it, and it stands on.
+    def test_the_newer_base_system_goes_in_under_the_firmware_hold(self):
+        firmware_hold.close(self.paths, "chassis", "0.6.41")
+        stands = firmware_hold.read(self.paths)
+        self.install_base(base=13)
+        self.assertEqual(self.tron.reboots, 1)
+        self.comes_up()
+        self.assertEqual(self.settle_base()["result"], "installed")
+        self.assertEqual(firmware_hold.read(self.paths), stands)
+
+    def test_nothing_else_goes_in_under_the_firmware_hold(self):
+        firmware_hold.close(self.paths, "chassis", "0.6.41")
+        self.refused(lambda: self.updater.start_kernel(confirm=True), "FIRMWARE_LOCKED")
+        self.refused(lambda: self.updater.rollback_base(confirm=True), "FIRMWARE_LOCKED")
+        self.halt("SCHEMA_NEWER")
+        self.refused(lambda: self.updater.start_base(confirm=True), "FIRMWARE_LOCKED")
+        self.comes_up()
+        self.refused(lambda: self.updater.start_base(confirm=True), "FIRMWARE_LOCKED")
+        self.assertEqual(self.tron.reboots, 0)
 
     # Nobody judged the crash the mower fell back from: the OS that starts next is held for it.
     def test_a_crash_not_judged_yet_holds_the_next_os(self):

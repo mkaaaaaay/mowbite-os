@@ -34117,7 +34117,7 @@
       "result": "#/$defs/firmware.stop_test.result"
     },
     "firmware.update": {
-      "description": "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; after the gate update.abort answers BUSY. Then the mower stays locked until the new firmware has proven itself: every board tells its version, the link is clean for 60 s, STOP was pressed and released once at the mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with FIRMWARE_CONFIRM_NEEDED, FIRMWARE_NEWEST, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), OS_TOO_OLD, BUSY or UNSUPPORTED",
+      "description": "Tron only: writes the offered firmware of one board, only with confirm. It waits for the gate of a kernel update (on the contacts, charging, 50 %), stops MowBite OS, writes for about a minute and starts it again; after the gate update.abort answers BUSY. Then the mower stays locked until the new firmware has proven itself: every board tells its version, the link is clean for 60 s, STOP was pressed and released once at the mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with FIRMWARE_CONFIRM_NEEDED, FIRMWARE_NEWEST, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes first), OS_TOO_OLD, BASE_TOO_OLD (the base system brings a host that does not know the lock), BUSY or UNSUPPORTED",
       "home_only": true,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -35237,7 +35237,7 @@
       "result": "#/$defs/update.set_channel.result"
     },
     "update.start": {
-      "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery. base (a Tron with base in update.status): the same with BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those hardware checks that were ok before. When MowBite OS halted because it needs a newer base system, base goes in all the same, without the gate asking for the contacts, the charge or the job, and MowBite OS starts held in it. Only one of kernel, base and the components at a time",
+      "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery. base (a Tron with base in update.status): the same with BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those hardware checks that were ok before. When MowBite OS halted because it needs a newer base system, base goes in all the same, without the gate asking for the contacts, the charge or the job, also while the firmware of a board is not finished, and MowBite OS starts held in it. Only one of kernel, base and the components at a time",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -44789,6 +44789,25 @@
             "fix": "Take back that update or the kernel first, then the base system.",
             "help": "An installed update or the running kernel needs the newer base system.",
             "name": "Base system still needed"
+          }
+        }
+      },
+      "BASE_TOO_OLD": {
+        "class": "cause",
+        "description": "The update needs a newer base system of the mower",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Erneuere zuerst das Grundsystem des Mähers und installiere dann das Update.",
+            "help": "Dieses Update braucht ein neueres Grundsystem des Mähers und wird nicht von selbst installiert.",
+            "name": "Grundsystem zu alt"
+          },
+          "en": {
+            "fix": "Renew the base system of the mower first, then install the update.",
+            "help": "This update needs a newer base system of the mower and is not installed automatically.",
+            "name": "Base system too old"
           }
         }
       },

@@ -133,7 +133,7 @@ class BaseUpdates:
     # update.start of the base system: only with confirm, which the app sends from its dialog.
     def start_base(self, revision=None, confirm=False):
         with self._lock:
-            seen = self._base_ready(confirm)
+            seen = self._base_ready(confirm, halted=self._halted_for_base())
             candidate = self._pick(BASE, revision)
             self._run("update", lambda: self._install_base(candidate, base.revision(seen.get("running"))))
 
@@ -150,7 +150,12 @@ class BaseUpdates:
             self._run("rollback", lambda: self._roll_back_base(base.revision(back.get("id")),
                                                                base.revision(seen.get("running"))))
 
-    def _base_ready(self, confirm):
+    # Whether MowBite OS halted for want of a newer base system. Then that one goes in without the hold of the OS, and
+    # under the firmware hold as well: only an OS that runs can end it.
+    def _halted_for_base(self):
+        return not self._os_answers() and gate.halt_reason(self.paths) == gate.NEEDS_BASE
+
+    def _base_ready(self, confirm, halted=False):
         seen = self._base_look(fresh=True) if base.takes_updates(self.paths) else None
         if seen is None:
             raise Refused("UNSUPPORTED", "this mower takes no base system over the app")
@@ -161,7 +166,8 @@ class BaseUpdates:
         if self._kernel_probe() or isinstance(selection, dict) and selection.get("confirmed") is False:
             raise Refused("BUSY", "a kernel is on trial")
         self._refuse_open_switches(kernels)
-        self._refuse_firmware_hold()
+        if not halted:
+            self._refuse_firmware_hold()
         if confirm is not True:
             raise Refused("BASE_CONFIRM_NEEDED", "a change of the base system restarts the mower: only with confirm")
         return seen
@@ -189,7 +195,7 @@ class BaseUpdates:
     # The gate of a new base system. An OS that halted for want of it drives nothing, but tells no charge and grants no
     # hold either: the host writes the hold for the OS that starts next. Otherwise only a cable would help.
     def _base_closed(self):
-        if self._os_answers() or gate.halt_reason(self.paths) != gate.NEEDS_BASE:
+        if not self._halted_for_base():
             return self._restart_closed() or self._ask_hold(True)
         why = self._closed(False, True, still=True)
         if why is not None:

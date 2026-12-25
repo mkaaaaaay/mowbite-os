@@ -3784,6 +3784,7 @@ std::vector<ReasonEntry> UpdateRefusals() {
                     {"Board not answering", "This board doesn't report its firmware, so there's no update for it.",
                      "Restart the mower. If that doesn't help, keep the log for a report."}),
           R("OS_TOO_OLD", "warning", "user"),
+          R("BASE_TOO_OLD", "error", "user"),
           R("BASE_STILL_NEEDED", "info", "user"),
           R("UNFINISHED", "warning", "user"),
           R("KERNEL_CRASH", "warning", "user"),

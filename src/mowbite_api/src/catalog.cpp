@@ -2407,8 +2407,8 @@ const std::vector<Method>& Methods() {
        "of the installer waits in recovery. base (a Tron with base in update.status): the same with "
        "BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those "
        "hardware checks that were ok before. When MowBite OS halted because it needs a newer base system, base goes in "
-       "all the same, without the gate asking for the contacts, the charge or the job, and MowBite OS starts held in "
-       "it. Only one of kernel, base and the components at a time",
+       "all the same, without the gate asking for the contacts, the charge or the job, also while the firmware of a "
+       "board is not finished, and MowBite OS starts held in it. Only one of kernel, base and the components at a time",
        UpdateParams({UpdateTarget(),
                      Text("revision", "A revision of available or found by update.check; the newest without", false),
                      ResetJobs(), RestartConfirm()},
@@ -2662,7 +2662,8 @@ const std::vector<Method>& Methods() {
        "mower, and after rtk positions come instead of STOP; both where it was not clear which board was not whole. "
        "While it is locked every start is refused with FIRMWARE_LOCKED. Refused right away with "
        "FIRMWARE_CONFIRM_NEEDED, FIRMWARE_NEWEST, NO_FIRMWARE, BOARD_SILENT, FIRMWARE_LOCKED (another board comes "
-       "first), OS_TOO_OLD, BUSY or UNSUPPORTED",
+       "first), OS_TOO_OLD, BASE_TOO_OLD (the base system brings a host that does not know the lock), BUSY or "
+       "UNSUPPORTED",
        Object("params", "Which board",
               {Text("board", "As in boards of firmware.get", true, {"rtk", "chassis", "cutter"}),
                Bool("confirm", "true: the owner saw that the mower stands meanwhile and must not lose power", true)}),

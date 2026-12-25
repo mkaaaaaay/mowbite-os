@@ -107,6 +107,9 @@ class FirmwareBase(KernelBase):
         super().setUp()
         self.os_api(API)
         self.os_drives(f'["{OLD}", "{NEW}"]')
+        self.seed_knows = os.path.join(self.paths.host_seed, "mowbite_host", "firmware_hold.py")
+        os.makedirs(os.path.dirname(self.seed_knows), exist_ok=True)
+        self.write(self.seed_knows, "")
         self.heard = True
         self.boards = FakeBoards(self.tron, self)
         self.updater = self.host()
@@ -592,6 +595,12 @@ class RefusedTest(FirmwareBase):
         self.assertEqual(self.boards.flashed, [])
         self.assertFalse(self.held())
 
+    # The host that runs when the installed one does not start has to know the hold.
+    def test_a_base_system_whose_host_does_not_know_the_hold(self):
+        os.remove(self.seed_knows)
+        self.refused("BASE_TOO_OLD", self.updater.update_firmware, "chassis", True)
+        self.assertEqual((self.boards.flashed, self.held()), ([], False))
+
     def test_another_mower_has_none_of_it(self):
         self.write(self.paths.env_files[-1], "MOWBITE_PLATFORM=nx60i\n")
         self.assertIsNone(self.updater.firmware())
@@ -892,6 +901,14 @@ class HeldTest(FirmwareBase):
         self.due(self.host())
         self.assertTrue(self.held())
 
+    # The mower fell back to a base system from before the hold: the board is still written again.
+    def test_a_board_is_finished_whatever_the_base_system(self):
+        self.silent()
+        os.remove(self.seed_knows)
+        flashed = len(self.boards.flashed)
+        self.flash()
+        self.assertEqual(len(self.boards.flashed), flashed + 1)
+
     def test_kernel_and_base_wait_for_the_board(self):
         self.silent()
         self.refused("FIRMWARE_LOCKED", self.updater.start_kernel, confirm=True)
@@ -1001,13 +1018,12 @@ class OsTest(FirmwareBase):
         self.assertTrue(self.fake.running)
 
     def test_no_way_back_to_a_host_without_the_hold(self):
-        seed = os.path.join(self.paths.host_seed, "mowbite_host")
-        os.makedirs(seed)
+        os.remove(self.seed_knows)
         os.makedirs(self.paths.host.of(B))
         files.set_link(self.paths.host.current, B)
         self.lock()
         self.refused("FIRMWARE_LOCKED", self.updater.rollback, "host")
-        self.write(os.path.join(seed, "firmware_hold.py"), "")
+        self.write(self.seed_knows, "")
         self.updater._refuse_blind("host", None)
 
     def test_a_silent_board_fails_no_new_os(self):
@@ -1104,8 +1120,8 @@ class ServiceTest(FirmwareBase):
                 ("firmware.stop_test", {}, "FIRMWARE_NOT_LOCKED")):
             self.assertEqual(self.ask(method, params)["reason"], reason, (method, params))
             self.assertIn(reason, known)
-        self.assertLessEqual({"NO_FIRMWARE", "BOARD_SILENT", "FIRMWARE_LOCKED", "OS_TOO_OLD", "BUSY", "UNSUPPORTED"},
-                             set(known))
+        self.assertLessEqual({"NO_FIRMWARE", "BOARD_SILENT", "FIRMWARE_LOCKED", "OS_TOO_OLD", "BASE_TOO_OLD", "BUSY",
+                              "UNSUPPORTED"}, set(known))
         self.assertEqual(self.boards.flashed, [])
 
     def test_a_mower_without_it_clears_the_topic(self):

@@ -659,7 +659,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return
         place = self.paths.host
         folder = place.of(revision) if revision else self.paths.host_seed
-        if not os.path.exists(os.path.join(folder, "mowbite_host", "firmware_hold.py")):
+        if not firmware_hold.known_to(folder):
             raise Refused("FIRMWARE_LOCKED", "the firmware of a board is not finished, and that host does not know it")
 
     # Nothing that starts the mower anew while a board is not finished: only its firmware and MowBite OS go on.

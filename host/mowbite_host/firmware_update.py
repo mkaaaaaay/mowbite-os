@@ -227,6 +227,10 @@ class FirmwareUpdates:
                 raise Refused("BUSY", "an update runs")
             if not compat.knows_firmware_hold(self._running_meta()):
                 raise Refused("OS_TOO_OLD", "MowBite OS does not know the firmware hold")
+            # The host of the base system runs when the installed one does not start. A board not finished yet is
+            # written all the same.
+            if not firmware_hold.closed(self.paths) and not firmware_hold.known_to(self.paths.host_seed):
+                raise Refused("BASE_TOO_OLD", "the host of the base system does not know the firmware hold")
             self._refuse_open_switches(self._kernel_look(fresh=True) or {})
             if self._kernel_probe() or self._base_on_trial() or self.kernel_on_trial():
                 raise Refused("BUSY", "a kernel or a base system is on trial")

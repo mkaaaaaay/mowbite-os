@@ -65,6 +65,11 @@ def proof_of(paths, hold_id):
     return proof if hold_id and proof.get("id") == hold_id else {}
 
 
+# Whether the host in this folder knows the hold. One that does not lets an older OS come back while it stands.
+def known_to(folder):
+    return os.path.exists(os.path.join(folder, "mowbite_host", "firmware_hold.py"))
+
+
 # Whether an OS with this bundle.json may not run now.
 def refuses(paths, meta):
     return closed(paths) and not compat.knows_firmware_hold(meta or {})
