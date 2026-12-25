@@ -14,6 +14,9 @@ import re
 KERNEL_API = 117
 # From this api on the OS looks at the firmware hold (firmware_hold.py).
 FIRMWARE_API = 133
+# The number of the oldest base system this host runs in, which its bundle names. Not that of its commit: a mower that
+# fell back to an older base system gets the newer one from a host installed there.
+HOST_BASE = 1
 # The owner of the holds the host asks for.
 HOLD_OWNER = "host"
 

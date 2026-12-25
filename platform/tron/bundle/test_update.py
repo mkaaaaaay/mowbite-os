@@ -25,6 +25,7 @@ TOOL = os.path.join(HERE, "..", "rootfs", "files", "usr", "sbin", "mowbite-updat
 HOST_LIB = os.path.join(HERE, "..", "..", "..", "host")
 SIGN = os.path.join(HERE, "sign-bundle.sh")
 MAKE_APP = os.path.join(HERE, "make-app-bundle.sh")
+MAKE_HOST = os.path.join("platform", "tron", "bundle", "make-host-bundle.sh")
 PUBLISH = os.path.join(HERE, "publish.py")
 sys.path.insert(0, os.path.join(HOST_LIB, "bundle"))
 import app_export  # noqa: E402
@@ -1336,6 +1337,33 @@ class PublishTest(Base):
                           "platforms": ["tron"], "url": f"base-{revision}/{name}", "file": name})
         result, taken = self.taken("preview")
         self.assertEqual((result["result"], taken), ("ok", [("base", revision)]))
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class HostBundleTest(unittest.TestCase):
+    # A mower in an older base system than that of the commit takes the host as well: that one brings the newer one in.
+    def test_it_names_the_oldest_base_system_the_host_runs_in(self):
+        root, repo = os.path.join(HERE, "..", "..", ".."), tempfile.mkdtemp(prefix="mowbite-host-bundle-")
+        self.addCleanup(shutil.rmtree, repo)
+        for path in ("LICENSE", "host/mowbite_host", MAKE_HOST, "platform/tron/bundle/pack.sh",
+                     *(f"platform/tron/kernel/{name}.json" for name in ("checks", "features", "update"))):
+            to = os.path.join(repo, path)
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            copy = shutil.copytree if os.path.isdir(os.path.join(root, path)) else shutil.copy
+            copy(os.path.join(root, path), to)
+        base = os.path.join(repo, "platform/tron/rootfs/files/usr/lib/mowbite/base")
+        os.makedirs(os.path.dirname(base))
+        with open(base, "w") as f:
+            f.write("7\n")
+        env = {**os.environ, "HOME": repo, "GIT_CONFIG_NOSYSTEM": "1"}
+        for args in (("init", "-q"), ("add", "-A"),
+                     ("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "t")):
+            subprocess.run(["git", "-C", repo, *args], env=env, check=True)
+        out = tempfile.mkdtemp(dir=repo)
+        subprocess.run(["bash", os.path.join(repo, MAKE_HOST), "HEAD", out], env=env, check=True, capture_output=True)
+        with tarfile.open(os.path.join(out, os.listdir(out)[0])) as tar:
+            name = next(one for one in tar.getnames() if one.endswith("/bundle.json"))
+            self.assertEqual(json.load(tar.extractfile(name))["base"], 1)
 
 
 A, B, C, D, E = "aaaaaaa", "bbbbbbb", "ccccccc", "ddddddd", "eeeeeee"

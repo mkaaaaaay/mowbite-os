@@ -1,7 +1,7 @@
 #!/bin/bash
 # A bundle of mowbite-host from a commit of this repo: <out dir>/mowbite-host-<revision>.tar.gz with
-# <revision>/mowbite_host, LICENSE and bundle.json (serial the commit time, base the rootfs version of then, which
-# brings the mowbite_boot it runs under). Unsigned; sign it with sign-bundle.sh.
+# <revision>/mowbite_host, LICENSE and bundle.json (serial the commit time, base the oldest rootfs version that brings
+# the mowbite_boot it runs under). Unsigned; sign it with sign-bundle.sh.
 set -euo pipefail
 if [ $# -ne 2 ]; then
     echo "usage: $0 <commit> <out dir>" >&2

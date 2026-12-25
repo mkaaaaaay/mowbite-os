@@ -664,9 +664,8 @@ class HaltedTest(BaseBase):
         self.assertEqual((last["result"], last["reason"]), ("refused", "BASE_TOO_OLD"))
         self.assertEqual(os.readlink(self.paths.os.current), A)
 
-    # The bundle of a host names the base system of its commit and runs in an older one too, also when the OS of the same
-    # commit is installed and does not.
-    def test_the_host_goes_back_whatever_base_system_it_names(self):
+    # The bundle of a host names the oldest base system it runs in; the OS of the same commit may need a newer one.
+    def test_the_host_goes_back_whatever_base_system_its_os_needs(self):
         seen = []
         os.makedirs(self.paths.os.of(B), exist_ok=True)
         self.write(os.path.join(self.paths.os.of(B), "bundle.json"),
@@ -674,7 +673,7 @@ class HaltedTest(BaseBase):
         place = self.paths.host
         for revision, link in ((A, place.current), (B, place.previous)):
             os.makedirs(place.of(revision))
-            self.write(os.path.join(place.of(revision), "bundle.json"), json.dumps({"base": 13}))
+            self.write(os.path.join(place.of(revision), "bundle.json"), json.dumps({"base": 12}))
             os.symlink(revision, link)
         switch = mock.patch.object(self.updater, "_switch", lambda _, to, **__: seen.append(to) or (True, ""))
         with switch:

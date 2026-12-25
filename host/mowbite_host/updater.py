@@ -1028,9 +1028,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         passed = [one for one in (installer.previous(), installer.before_previous())
                   if one and one != previous and compat.serial(installer.meta_of(one) or {}) > to]
         try:
-            if component == "os":
-                self._refuse_halting(previous)
             if component in ("os", "host"):
+                self._refuse_older_base(component, previous)
                 place = self.installers[component].place
                 self._refuse_without_login(component, place.of(previous) if previous else self.paths.host_seed)
             self._set_phase("waiting_gate", component=component, revision=previous)
@@ -1059,10 +1058,11 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         finally:
             self._release_hold()
 
-    # An OS that needs a newer base system than the one that runs would only halt. Not for the host: its bundle names
-    # the base system of its commit and runs in older ones as well, and it is what brings the newer one in.
-    def _refuse_halting(self, revision):
-        need, have = (self.installer.meta_of(revision) or {}).get("base"), bundle.base_version(self.paths.base)
+    # An OS or a host that needs a newer base system than the one that runs would only halt or not start. The host of
+    # the base system itself has no revision.
+    def _refuse_older_base(self, component, revision):
+        need = (self.installers[component].meta_of(revision) or {}).get("base") if revision else None
+        have = bundle.base_version(self.paths.base)
         if compat.whole(need) and need > have:
             raise Refused("BASE_TOO_OLD", f"{revision} needs base {need}, this mower has {have}")
 
