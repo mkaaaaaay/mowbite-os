@@ -8,6 +8,8 @@ import os
 import shutil
 import sys
 import tempfile
+import time
+import types
 import unittest
 
 sys.dont_write_bytecode = True
@@ -16,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import mowbite_boot  # noqa: E402
 from mowbite_host import files, updater  # noqa: E402
+from mowbite_host import main as host_main  # noqa: E402
 from test_updater import A, B, Base  # noqa: E402
 
 LIBRARY = {"mowbite_host/__init__.py": b"VERSION = 1\n"}
@@ -225,6 +228,56 @@ class HostUpdateTest(Base):
         self.assertTrue(self.new_host(B))
         self.assertEqual(os.readlink(self.paths.host.previous), A)
         self.assertEqual(sorted(os.listdir(self.paths.host.opt)), [A, B, "current", "previous"])
+
+    # As long as the new host is on trial it tells checking, as it refuses every update; how far comes from its loop.
+    def test_a_host_on_trial_tells_it(self):
+        self.switch_to(A)
+        updater.RUNNING_HOST = self.paths.host.of(A)
+        self.updater = updater.Updater(self.paths, self.fake, self.updater.installer.health, self.updater.inbox,
+                                       self.fake)
+        self.updater.host_went_back()
+        self.updater.recover(start_stopped=True)
+
+        def state():
+            status = self.updater.status()
+            return status["phase"], status["component"], status["revision"], status["percent"]
+        self.assertEqual(state(), ("checking", "host", A, None))
+        now = [1000.0]
+        for module, name, stand_in in ((time, "monotonic", lambda: now[0]), (mowbite_boot, "settled", lambda: None),
+                                       (mowbite_boot, "confirmed", lambda: None)):
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, stand_in)
+        files.write_json(self.paths.host.pending, {**files.read_json(self.paths.host.pending), "broker": True})
+        changes = []
+        self.updater.on_change = lambda status: changes.append(
+            (status["phase"], status["percent"], (status["last"] or {}).get("result")))
+        settle = host_main.Settle(self.updater, types.SimpleNamespace(connected=False))
+        for at, percent in ((0, 0), (0.7, 0), (30, 50), (30.7, 50), (59, 98), (61, 99), (90, 99)):
+            now[0] = 1000.0 + at
+            settle()
+            self.assertEqual(state(), ("checking", "host", A, percent), at)
+        self.assertEqual(changes, [("checking", percent, None) for percent in (0, 50, 98, 99)])
+        # Over the time, but the broker is missing: still on trial, and still refused.
+        self.bundle(B)
+        self.updater.check()
+        with self.assertRaises(updater.Refused):
+            self.updater.start("os", B)
+        changes.clear()
+        settle.client.connected = True
+        settle()
+        self.assertEqual(state(), ("idle", None, None, None))
+        # Never idle without the result.
+        self.assertEqual(changes, [("checking", 99, "installed"), ("idle", None, "installed")])
+
+    # The loop of a host that is not on trial tells nothing, neither in idle nor in the check of something else.
+    def test_no_trial_no_progress(self):
+        told = []
+        self.updater.on_change = told.append
+        for phase in (updater.IDLE, {**updater.IDLE, "phase": "checking", "component": "kernel"},
+                      {**updater.IDLE, "phase": "unpacking", "component": "host"}):
+            self.updater._phase = dict(phase)
+            self.updater.check_progress("host", 30, 60)
+            self.assertEqual((self.updater._phase, told), (phase, []))
 
     def test_no_confirmation_by_another_library(self):
         self.switch_to(A)

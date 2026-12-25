@@ -780,8 +780,10 @@ Field UpdateStatus() {
        Nullable(Text("reason", "Why the gate waits in waiting_gate: a reason of UPDATE in x-reasons")),
        GateCharge(), GateLimit(),
        Time("at", "With reason SCHEDULED_START: when the plan starts; else null"),
-       Nullable(Integer("percent", "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else "
-                        "null")),
+       Nullable(Integer("percent", "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In "
+                        "checking of the host, the OS and the planner: how much of the time it has to stay healthy is "
+                        "over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 "
+                        "and does not tell the result, that comes in last. Else null")),
        Nullable(Integer("bytes", "In verifying and unpacking: the bytes copied or unpacked so far; else null")),
        Rows("components", "Each component the updater keeps",
             {Component("id"), Text("name", "Its name to show"),

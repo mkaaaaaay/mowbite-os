@@ -24939,7 +24939,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -26165,7 +26165,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -27525,7 +27525,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -28763,7 +28763,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -29999,7 +29999,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -31251,7 +31251,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -32477,7 +32477,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100; else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -33138,11 +33138,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:137",
+  "$id": "urn:mowbite-os:api:138",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 137,
+  "x-api": 138,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {

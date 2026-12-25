@@ -136,7 +136,8 @@ class Health:
         ok, line = self.probe(since)
         return (True, line) if ok else (None, line)
 
-    def wait_healthy(self, since):
+    # progress(done, total): how many s of the stable time are over, from the first healthy answer on.
+    def wait_healthy(self, since, progress=lambda done, total: None):
         start = time.monotonic()
         deadline = start + self.wait
         first_ok = None
@@ -164,6 +165,8 @@ class Health:
             if ok and now - first_ok >= self.stable:
                 settled, why = self.probe.settled()
                 return (True, line) if settled else (False, why)
+            if first_ok is not None:
+                progress(now - first_ok, self.stable)
             if first_ok is None and now >= deadline:
                 return False, line or "no answer"
             time.sleep(self.every)
@@ -178,8 +181,8 @@ class WithPlanner:
     def begin(self):
         self.health.begin()
 
-    def wait_healthy(self, since):
-        ok, line = self.health.wait_healthy(since)
+    def wait_healthy(self, since, progress=lambda done, total: None):
+        ok, line = self.health.wait_healthy(since, progress)
         if ok:
             answers, why = self.health.probe.planner()
             if not answers:
@@ -198,7 +201,7 @@ class AppFiles:
     def begin(self):
         pass
 
-    def wait_healthy(self, since):
+    def wait_healthy(self, since, progress=lambda done, total: None):
         revision = files.link_target(self.place.current)
         if revision is None:
             return True, "the app of the OS"
@@ -399,7 +402,8 @@ class Installer:
 
     # current -> revision, previous -> the one before. (True, line) when the OS came up healthy; else it goes back to
     # the one before and gives (False, why). An error on the way goes back as well and is raised after that.
-    def switch(self, revision, on_started=lambda: None):
+    # progress(done, total): as of wait_healthy, for the new installation only; (None, None) once it goes back.
+    def switch(self, revision, on_started=lambda: None, progress=lambda done, total: None):
         self.refuse_blind(revision)
         before = self.current()
         if before == revision:
@@ -427,7 +431,7 @@ class Installer:
             ok, line = self._start()
             if ok is None:
                 on_started()
-                ok, line = self.health.wait_healthy(since)
+                ok, line = self.health.wait_healthy(since, progress)
             if ok:
                 log(f"healthy: {line}")
                 self._keep_third(revision, before)
@@ -440,9 +444,11 @@ class Installer:
                 return True, line
         except Exception as error:
             log(f"error in the switch: {type(error).__name__}: {error}")
+            progress(None, None)
             self._back(before)
             raise
         log(f"not healthy: {line}")
+        progress(None, None)
         back = self._back(before)
         return False, line if back is None else f"{line}; {back}"
 

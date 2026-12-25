@@ -70,7 +70,7 @@ FRESH = {"reason": None, "at": None, "percent": None, "bytes": None}
 # Beside reason BATTERY_LOW only: the charge and what the gate asks for, in %.
 BATTERY_FIELDS = ("battery_percentage", "limit")
 IDLE = {"phase": "idle", "component": None, "revision": None, **FRESH}
-# percent and bytes of verifying and unpacking are told at most this often.
+# percent and bytes of verifying and unpacking and percent of checking are told at most this often.
 PROGRESS_EVERY = 1.0
 # s after a download that broke off until the next one.
 PART_AGAIN = (60.0, 300.0, 900.0)
@@ -143,6 +143,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         # From the start of a worker until it gave back its hold, before it tells idle.
         self._working = False
         self._phase = dict(IDLE)
+        # When check_progress told last (time.monotonic).
+        self._progress_at = -PROGRESS_EVERY
         self._candidates = []
         # Bundles that came only in part: the attempts in a row that brought nothing more, the most bytes of each so
         # far and when they are asked for again (time.monotonic), None for the next look of every few hours.
@@ -175,6 +177,10 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         elif self._base_waits is not None:
             self._phase = {**IDLE, "phase": "checking", "component": BASE,
                            "revision": self._base_waits.get("revision")}
+        # This host is on trial: until confirm_host nothing else begins.
+        elif os.path.lexists(self.paths.host.pending):
+            self._phase = {**IDLE, "phase": "checking", "component": "host",
+                           "revision": (self.installers["host"].pending() or {}).get("to") or None}
         self._tell_os_channel()
 
     # update.json: {auto, origin {channel, index_serial, last}, app_version, last, components {id: {serial,
@@ -816,7 +822,9 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         if self._stops_os(component):
             self._holding = True
         try:
-            ok, line = self.installers[component].switch(revision, on_started=lambda: self._set_phase("checking"))
+            ok, line = self.installers[component].switch(
+                revision, on_started=lambda: self._set_phase("checking"),
+                progress=lambda done, total: self.check_progress(component, done, total))
         except Exception:
             self._switched(entry, revision, False)
             raise
@@ -860,6 +868,11 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         if pending.get("by_hand_from"):
             self._block("host", pending["by_hand_from"], "ROLLED_BACK_BY_HAND", "rolled_back")
         self._finish("installed", None, "the new host confirmed itself", "host", revision)
+        # Idle only after the result, as in _work.
+        with self._lock:
+            if self._phase["component"] == "host":
+                self._phase = dict(IDLE)
+        self._changed()
         installer.prune()
         return True
 
@@ -927,6 +940,25 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             raise Refused("BAD_BUNDLE", f"{revision} is installed with another bundle.json than this bundle")
         shutil.rmtree(installer.place.of(revision))
         print(f"{installer.place.component}: removed {revision}, it did not match its bundle", flush=True)
+
+    # done of the total s that component has to stay healthy are over: percent of checking, told at most every
+    # PROGRESS_EVERY s. At most 99, only the result ends the check; done None: nothing to tell (any more).
+    def check_progress(self, component, done, total):
+        percent = None if done is None else min(99, int(done * 100 / total)) if total > 0 else 99
+        now = time.monotonic()
+        with self._lock:
+            if (self._phase["phase"], self._phase["component"]) != ("checking", component):
+                return
+            if percent == self._phase["percent"]:
+                return
+            if percent is not None and now - self._progress_at < PROGRESS_EVERY:
+                return
+            self._progress_at = now
+            self._phase = {**self._phase, "percent": percent}
+        try:
+            self._changed()
+        except Exception as error:  # noqa: BLE001 - no switch and no trial fails because it cannot be told
+            print(f"progress of {component}: {type(error).__name__}: {error}", flush=True)
 
     # progress(done, total) for the phase that runs: percent and bytes, told at most every PROGRESS_EVERY s and at the
     # end.

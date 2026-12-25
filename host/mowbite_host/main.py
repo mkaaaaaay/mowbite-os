@@ -38,16 +38,22 @@ def notify(text):
 
 
 class Settle:
-    """Called from the main loop: after SETTLE s this start counts as good and a new host confirms itself."""
+    """Called from the main loop: after SETTLE s this start counts as good and a new host confirms itself. Until then
+    update.status tells how far its trial is."""
 
     def __init__(self, tool, client):
         self.tool, self.client = tool, client
         # MOWBITE_HOST_SETTLE (s) shortens it for tests.
-        self.at = time.monotonic() + float(os.environ.get("MOWBITE_HOST_SETTLE", mowbite_boot.SETTLE))
+        self.after = float(os.environ.get("MOWBITE_HOST_SETTLE", mowbite_boot.SETTLE))
+        self.began = time.monotonic()
         self.done = False
 
     def __call__(self):
-        if self.done or time.monotonic() < self.at:
+        if self.done:
+            return
+        ran = time.monotonic() - self.began
+        self.tool.check_progress("host", ran, self.after)
+        if ran < self.after:
             return
         if self.tool.host_needs_broker() and not self.client.connected:
             return

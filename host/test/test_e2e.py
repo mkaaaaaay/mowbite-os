@@ -579,6 +579,11 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.component("host")["running"]["revision"], B)
         self.assertEqual(self.current("opt/mowbite-host"), B)
         self.assertFalse(os.path.lexists(os.path.join(self.P, "opt/mowbite-host/pending")))
+        # Until its result the new host told that it is on trial.
+        for told in self.app.updates:
+            running = next(one for one in told["components"] if one["id"] == "host")["running"]
+            if running["revision"] == B and told["last"]["component"] != "host":
+                self.assertEqual((told["phase"], told["component"], told["revision"]), ("checking", "host", B))
 
         self.bundle(C, component="host", broken=True)
         self.check()

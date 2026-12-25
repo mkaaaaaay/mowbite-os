@@ -643,7 +643,7 @@ class UpdateTest(Base):
 
     # Killed (or power cut) while it waits for the health of the new installation.
     def killed_during_health(self, rev, path=None):
-        def killed(health, since):
+        def killed(health, since, progress):
             raise SystemExit("killed")
         real = self.tool.installer.Health.wait_healthy
         self.tool.installer.Health.wait_healthy = killed

@@ -959,8 +959,68 @@ class FlowTest(Base):
                 self.assertTrue(told)
                 self.assertEqual(told[-1][0], 100)
                 self.assertGreater(told[-1][1], 0)
-        self.assertTrue(all(percent is None for name, percent, _ in seen if name not in ("verifying", "unpacking")))
+        self.assertTrue(all(percent is None for name, percent, _ in seen
+                            if name not in ("verifying", "unpacking", "checking")))
         self.assertIsNone(self.updater.status()["percent"])
+
+    # The health of a switch told as (component, percent): on_change of an update whose health answers in steps.
+    def told_while(self, health, component="os"):
+        seen = []
+        self.updater.on_change = lambda status: seen.append(
+            (status["phase"], status["component"], status["percent"], status["bytes"]))
+        self.updater.installers[component].health.wait_healthy = health
+        every, updater.PROGRESS_EVERY = updater.PROGRESS_EVERY, 0
+        try:
+            last = self.install(B)
+        finally:
+            updater.PROGRESS_EVERY = every
+        self.assertTrue(all(done is None for phase, _, _, done in seen if phase == "checking"))
+        told = [percent for phase, name, percent, _ in seen if (phase, name) == ("checking", component)]
+        # The result goes out once more in checking.
+        return last, [percent for percent, _ in itertools.groupby(told)]
+
+    # percent of checking is the time that is over: none before the first healthy answer, never 100.
+    def test_progress_of_checking(self):
+        self.install(A)
+
+        def health(since, progress):
+            for done in (0, 15, 15.1, 30, 60, 75):
+                progress(done, 60)
+            return True, "ok"
+        last, told = self.told_while(health)
+        self.assertEqual(last["result"], "installed")
+        self.assertEqual(told, [None, 0, 25, 50, 99])
+        self.assertEqual((self.updater.phase(), self.updater.status()["percent"]), ("idle", None))
+
+    # On the way back nothing is told: neither how far the new one came nor how far the one before is.
+    def test_no_progress_on_the_way_back(self):
+        self.install(A)
+        calls = []
+
+        def health(since, progress=None):
+            calls.append(progress)
+            if progress is None:
+                self.assertIsNone(self.updater.status()["percent"])
+                return True, "the one before"
+            progress(30, 60)
+            return False, "no longer healthy"
+        last, told = self.told_while(health)
+        self.assertEqual((last["result"], len(calls)), ("rolled_back", 2))
+        self.assertEqual(told, [None, 50, None])
+
+    # An update does not fail because its progress cannot be told.
+    def test_progress_that_cannot_be_told_ends_no_switch(self):
+        self.install(A)
+
+        def health(since, progress):
+            def broken(status):
+                raise OSError("no broker")
+            told, self.updater.on_change = self.updater.on_change, broken
+            progress(30, 60)
+            self.updater.on_change = told
+            return True, "ok"
+        self.assertEqual(self.told_while(health)[0]["result"], "installed")
+        self.assertEqual(os.readlink(self.paths.os.current), B)
 
     # The OS does not stop: nothing switched and no unfinished update left behind.
     def test_stop_refused_leaves_no_pending(self):
@@ -1980,6 +2040,21 @@ class HealthTest(unittest.TestCase):
         check = self.health(itertools.cycle([ok, late]))
         check.stable = 1.0
         self.assertEqual(check.wait_healthy(time.time()), (False, "no longer healthy: rpc.methods does not answer"))
+
+    # The stable time is told from the first healthy answer on.
+    def test_progress_from_the_first_healthy_answer(self):
+        told = []
+        answers = itertools.chain([(None, "the logic has not started")] * 3, itertools.repeat((True, "ok")))
+        check = self.health(answers)
+        self.assertEqual(check.wait_healthy(time.time(), lambda *step: told.append(step)), (True, "ok"))
+        self.assertEqual(told[0], (0, 0.05))
+        self.assertEqual(told, sorted(told))
+        self.assertLess(told[-1][0], 0.05)
+        told.clear()
+        check = self.health(itertools.repeat((None, "the logic has not started")))
+        check.wait = 0.05
+        self.assertFalse(check.wait_healthy(time.time(), lambda *step: told.append(step))[0])
+        self.assertEqual(told, [])
 
     # A clock set back while it waits moves the start along with it.
     def test_clock_set_back(self):
