@@ -2406,7 +2406,9 @@ const std::vector<Method>& Methods() {
        "KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial "
        "of the installer waits in recovery. base (a Tron with base in update.status): the same with "
        "BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those "
-       "hardware checks that were ok before. Only one of kernel, base and the components at a time",
+       "hardware checks that were ok before. When MowBite OS halted because it needs a newer base system, base goes in "
+       "all the same, without the gate asking for the contacts, the charge or the job, and MowBite OS starts held in "
+       "it. Only one of kernel, base and the components at a time",
        UpdateParams({UpdateTarget(),
                      Text("revision", "A revision of available or found by update.check; the newest without", false),
                      ResetJobs(), RestartConfirm()},
@@ -2419,7 +2421,8 @@ const std::vector<Method>& Methods() {
        "the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way "
        "are then not installed by themselves. The app sends revision whenever the component has before_previous in "
        "update.status, null included: without it a second call goes forward again. "
-       "NO_PREVIOUS with no installation kept to go to, the seed of the host among them. kernel: only with confirm, "
+       "NO_PREVIOUS with no installation kept to go to, the seed of the host among them. os: BASE_TOO_OLD when that "
+       "one needs a newer base system than the one that runs. kernel: only with confirm, "
        "through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; "
        "NO_PREVIOUS while the fixed kernel runs. base: the same, back to previous of base; BASE_STILL_NEEDED while "
        "something installed or the kernel that runs needs the newer one",
