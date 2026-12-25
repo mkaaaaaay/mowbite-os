@@ -4848,12 +4848,12 @@
             },
             "LOCKED_AFTER_CRASH": {
               "de": {
-                "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+                "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
                 "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
                 "name": "Kamera gesperrt"
               },
               "en": {
-                "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+                "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
                 "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
                 "name": "Camera locked"
               }
@@ -5399,12 +5399,12 @@
             },
             "LOCKED_AFTER_CRASH": {
               "de": {
-                "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+                "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
                 "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
                 "name": "Kamera gesperrt"
               },
               "en": {
-                "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+                "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
                 "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
                 "name": "Camera locked"
               }
@@ -5993,12 +5993,12 @@
             },
             "LOCKED_AFTER_CRASH": {
               "de": {
-                "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+                "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
                 "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
                 "name": "Kamera gesperrt"
               },
               "en": {
-                "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+                "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
                 "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
                 "name": "Camera locked"
               }
@@ -35692,12 +35692,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung.",
+            "fix": "Erstelle ein Support-Paket.",
             "help": "Das neue Grundsystem ist nicht richtig gestartet, deshalb läuft wieder das bisherige.",
             "name": "Grundsystem startete nicht"
           },
           "en": {
-            "fix": "Keep the log for a report.",
+            "fix": "Create a support package.",
             "help": "The new base system didn't start properly, so the previous one runs again.",
             "name": "Base system didn't start"
           }
@@ -35711,12 +35711,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung.",
+            "fix": "Erstelle ein Support-Paket.",
             "help": "Mit dem neuen Grundsystem lief der Mäher nicht richtig, deshalb ist er zum bisherigen zurückgekehrt.",
             "name": "Grundsystem lief nicht richtig"
           },
           "en": {
-            "fix": "Keep the log for a report.",
+            "fix": "Create a support package.",
             "help": "The mower didn't run properly with the new base system, so it went back to the previous one.",
             "name": "Base system didn't run properly"
           }
@@ -36182,12 +36182,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Sichere dann das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Erstelle dann ein Support-Paket.",
             "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
             "name": "Speicher nicht beschreibbar"
           },
           "en": {
-            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "fix": "Restart the mower. If it stays, the storage is full or broken: create a support package.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
           }
@@ -36260,12 +36260,12 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+            "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
             "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
             "name": "Kamera gesperrt"
           },
           "en": {
-            "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+            "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
             "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
             "name": "Camera locked"
           }
@@ -36433,12 +36433,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+            "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
             "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
             "name": "Kamera gesperrt"
           },
           "en": {
-            "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+            "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
             "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
             "name": "Camera locked"
           }
@@ -36532,12 +36532,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Versuche es erneut. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es erneut. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Die Sperre der Kamera ließ sich nicht löschen.",
             "name": "Entsperren fehlgeschlagen"
           },
           "en": {
-            "fix": "Try again. If it stays, keep the log for a report.",
+            "fix": "Try again. If this continues, create a support package.",
             "help": "The lock of the camera couldn't be deleted.",
             "name": "Unlock failed"
           }
@@ -37382,12 +37382,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Sichere dann das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Erstelle dann ein Support-Paket.",
             "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
             "name": "Speicher nicht beschreibbar"
           },
           "en": {
-            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "fix": "Restart the mower. If it stays, the storage is full or broken: create a support package.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
           }
@@ -37747,12 +37747,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Sichere dann das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Erstelle dann ein Support-Paket.",
             "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
             "name": "Speicher nicht beschreibbar"
           },
           "en": {
-            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "fix": "Restart the mower. If it stays, the storage is full or broken: create a support package.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
           }
@@ -37971,12 +37971,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, erstelle ein Support-Paket.",
             "help": "Eine Platine des Mähers meldet ihre Firmware nicht.",
             "name": "Platine meldet sich nicht"
           },
           "en": {
-            "fix": "Write its firmware again. If that doesn't help, keep the log for a report.",
+            "fix": "Write its firmware again. If that doesn't help, create a support package.",
             "help": "A board of the mower doesn't report its firmware.",
             "name": "Board not answering"
           }
@@ -38049,12 +38049,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Versuche es erneut. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es erneut. Hilft das nicht, erstelle ein Support-Paket.",
             "help": "Im Updater von MowBite OS ist ein Fehler aufgetreten.",
             "name": "Fehler im Updater"
           },
           "en": {
-            "fix": "Try again. If that does not help, keep the log for a report.",
+            "fix": "Try again. If that does not help, create a support package.",
             "help": "An error happened in the updater of MowBite OS.",
             "name": "Error in the updater"
           }
@@ -38279,12 +38279,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Schreibe sie noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Schreibe sie noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Die Firmware wurde nicht richtig geschrieben, oder die Platine arbeitet damit nicht richtig.",
             "name": "Firmware nicht geschrieben"
           },
           "en": {
-            "fix": "Write it again. If it stays so, keep the log for a report.",
+            "fix": "Write it again. If this continues, create a support package.",
             "help": "The firmware wasn't written properly, or the board doesn't work properly with it.",
             "name": "Firmware not written"
           }
@@ -38300,12 +38300,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "fix": "Schreibe ihre Firmware noch einmal. Hilft das nicht, erstelle ein Support-Paket.",
             "help": "Eine Platine des Mähers meldet ihre Firmware nicht.",
             "name": "Platine meldet sich nicht"
           },
           "en": {
-            "fix": "Write its firmware again. If that doesn't help, keep the log for a report.",
+            "fix": "Write its firmware again. If that doesn't help, create a support package.",
             "help": "A board of the mower doesn't report its firmware.",
             "name": "Board not answering"
           }
@@ -38338,12 +38338,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Versuche es erneut. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es erneut. Hilft das nicht, erstelle ein Support-Paket.",
             "help": "Im Updater von MowBite OS ist ein Fehler aufgetreten.",
             "name": "Fehler im Updater"
           },
           "en": {
-            "fix": "Try again. If that does not help, keep the log for a report.",
+            "fix": "Try again. If that does not help, create a support package.",
             "help": "An error happened in the updater of MowBite OS.",
             "name": "Error in the updater"
           }
@@ -38414,12 +38414,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Schreibe sie noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Schreibe sie noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Die Firmware wurde nicht richtig geschrieben, oder die Platine arbeitet damit nicht richtig.",
             "name": "Firmware nicht geschrieben"
           },
           "en": {
-            "fix": "Write it again. If it stays so, keep the log for a report.",
+            "fix": "Write it again. If this continues, create a support package.",
             "help": "The firmware wasn't written properly, or the board doesn't work properly with it.",
             "name": "Firmware not written"
           }
@@ -38523,12 +38523,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte MowBite OS neu. Hilft das nicht, geh zur vorigen Version zurück und sichere das Protokoll für eine Meldung.",
+            "fix": "Starte MowBite OS neu. Hilft das nicht, geh zur vorigen Version zurück und erstelle ein Support-Paket.",
             "help": "MowBite OS kann seine Daten nicht lesen oder vorbereiten und startet nicht.",
             "name": "Datenfehler"
           },
           "en": {
-            "fix": "Restart. If that does not help, go back to the version before and keep the log for a report.",
+            "fix": "Restart. If that does not help, go back to the version before and create a support package.",
             "help": "MowBite OS cannot read or prepare its data and does not start.",
             "name": "Data error"
           }
@@ -38542,12 +38542,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung; der Speicher des Mähers muss von Hand aufgeräumt werden.",
+            "fix": "Erstelle ein Support-Paket; der Speicher des Mähers muss von Hand aufgeräumt werden.",
             "help": "Vor dem Start sichert MowBite OS seine Daten, dafür ist auf dem Mäher nicht genug Platz.",
             "name": "Kein Platz für die Sicherung"
           },
           "en": {
-            "fix": "Keep the log for a report; the storage of the mower has to be cleaned up by hand.",
+            "fix": "Create a support package; the storage of the mower has to be cleaned up by hand.",
             "help": "Before it starts MowBite OS backs up its data, and the mower doesn't have enough space for that.",
             "name": "No space for the backup"
           }
@@ -38580,12 +38580,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Geh zur vorigen Version zurück und sichere das Protokoll für eine Meldung.",
+            "fix": "Geh zur vorigen Version zurück und erstelle ein Support-Paket.",
             "help": "In den Werten dieses Mähermodells fehlen Pflichtangaben, MowBite OS startet nicht.",
             "name": "Plattformwerte fehlen"
           },
           "en": {
-            "fix": "Go back to the version before and keep the log for a report.",
+            "fix": "Go back to the version before and create a support package.",
             "help": "Required values of this mower model are missing, MowBite OS does not start.",
             "name": "Platform values missing"
           }
@@ -38924,12 +38924,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung.",
+            "fix": "Erstelle ein Support-Paket.",
             "help": "Der neue Kernel ist nicht richtig gestartet, deshalb läuft wieder der bisherige Kernel.",
             "name": "Kernel startete nicht"
           },
           "en": {
-            "fix": "Keep the log for a report.",
+            "fix": "Create a support package.",
             "help": "The new kernel didn't start properly, so the previous kernel runs again.",
             "name": "Kernel didn't start"
           }
@@ -39019,12 +39019,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Der Mäher hat den Speicher des neuen Kernels nicht gefunden und den bisherigen Kernel gestartet.",
             "name": "Speicher nicht gefunden"
           },
           "en": {
-            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "fix": "Install the kernel update again. If this continues, create a support package.",
             "help": "The mower didn't find the storage of the new kernel and started the previous kernel.",
             "name": "Storage not found"
           }
@@ -39038,12 +39038,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Beim Start des neuen Kernels ist ein Fehler aufgetreten, deshalb läuft wieder der bisherige Kernel.",
             "name": "Kernel nicht gestartet"
           },
           "en": {
-            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "fix": "Install the kernel update again. If this continues, create a support package.",
             "help": "Something went wrong when the new kernel was started, so the previous kernel runs again.",
             "name": "Kernel not started"
           }
@@ -39057,12 +39057,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Der Mäher konnte den neuen Kernel nicht lesen und hat den bisherigen gestartet.",
             "name": "Kernel nicht lesbar"
           },
           "en": {
-            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "fix": "Install the kernel update again. If this continues, create a support package.",
             "help": "The mower couldn't read the new kernel and started the previous one.",
             "name": "Kernel not readable"
           }
@@ -39076,12 +39076,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung.",
+            "fix": "Erstelle ein Support-Paket.",
             "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
             "name": "Kernel lief nicht richtig"
           },
           "en": {
-            "fix": "Keep the log for a report.",
+            "fix": "Create a support package.",
             "help": "The mower didn't run properly with the new kernel, so it went back to the previous kernel.",
             "name": "Kernel didn't run properly"
           }
@@ -39097,12 +39097,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung.",
+            "fix": "Erstelle ein Support-Paket.",
             "help": "Der neue Kernel ist nicht richtig gestartet, deshalb läuft wieder der bisherige Kernel.",
             "name": "Kernel startete nicht"
           },
           "en": {
-            "fix": "Keep the log for a report.",
+            "fix": "Create a support package.",
             "help": "The new kernel didn't start properly, so the previous kernel runs again.",
             "name": "Kernel didn't start"
           }
@@ -39192,12 +39192,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Der Mäher hat den Speicher des neuen Kernels nicht gefunden und den bisherigen Kernel gestartet.",
             "name": "Speicher nicht gefunden"
           },
           "en": {
-            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "fix": "Install the kernel update again. If this continues, create a support package.",
             "help": "The mower didn't find the storage of the new kernel and started the previous kernel.",
             "name": "Storage not found"
           }
@@ -39211,12 +39211,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Beim Start des neuen Kernels ist ein Fehler aufgetreten, deshalb läuft wieder der bisherige Kernel.",
             "name": "Kernel nicht gestartet"
           },
           "en": {
-            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "fix": "Install the kernel update again. If this continues, create a support package.",
             "help": "Something went wrong when the new kernel was started, so the previous kernel runs again.",
             "name": "Kernel not started"
           }
@@ -39230,12 +39230,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Installiere das Kernel-Update noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Der Mäher konnte den neuen Kernel nicht lesen und hat den bisherigen gestartet.",
             "name": "Kernel nicht lesbar"
           },
           "en": {
-            "fix": "Install the kernel update again. If it stays so, keep the log for a report.",
+            "fix": "Install the kernel update again. If this continues, create a support package.",
             "help": "The mower couldn't read the new kernel and started the previous one.",
             "name": "Kernel not readable"
           }
@@ -39249,12 +39249,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung.",
+            "fix": "Erstelle ein Support-Paket.",
             "help": "Mit dem neuen Kernel lief der Mäher nicht richtig, deshalb ist er zum bisherigen Kernel zurückgekehrt.",
             "name": "Kernel lief nicht richtig"
           },
           "en": {
-            "fix": "Keep the log for a report.",
+            "fix": "Create a support package.",
             "help": "The mower didn't run properly with the new kernel, so it went back to the previous kernel.",
             "name": "Kernel didn't run properly"
           }
@@ -39381,12 +39381,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Drück STOP am Mäher und warte, bis das Messer komplett stillsteht. Prüfe erst dann, ob es sich frei drehen lässt, setz den Notaus zurück und schalte das Messer wieder ein. Klappt es weiterhin nicht, sichere das Protokoll.",
+            "fix": "Drück STOP am Mäher und warte, bis das Messer komplett stillsteht. Prüfe erst dann, ob es sich frei drehen lässt, setz den Notaus zurück und schalte das Messer wieder ein. Klappt es weiterhin nicht, erstelle ein Support-Paket.",
             "help": "Die Platine hat das Messer abgelehnt oder einen Fehler des Messermotors gemeldet.",
             "name": "Messer abgelehnt"
           },
           "en": {
-            "fix": "Press STOP at the mower and wait until the blade has stopped completely. Only then check that it turns freely, reset the emergency and switch the blade on again. If it still does not work, save the log.",
+            "fix": "Press STOP at the mower and wait until the blade has stopped completely. Only then check that it turns freely, reset the emergency and switch the blade on again. If it still does not work, create a support package.",
             "help": "The board refused the blade or reported a fault of the blade motor.",
             "name": "Blade refused"
           }
@@ -39628,12 +39628,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Sichere dann das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Erstelle dann ein Support-Paket.",
             "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
             "name": "Speicher nicht beschreibbar"
           },
           "en": {
-            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "fix": "Restart the mower. If it stays, the storage is full or broken: create a support package.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
           }
@@ -40186,12 +40186,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Sichere dann das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Erstelle dann ein Support-Paket.",
             "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
             "name": "Speicher nicht beschreibbar"
           },
           "en": {
-            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "fix": "Restart the mower. If it stays, the storage is full or broken: create a support package.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
           }
@@ -40299,12 +40299,12 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+            "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
             "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
             "name": "Kamera gesperrt"
           },
           "en": {
-            "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+            "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
             "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
             "name": "Camera locked"
           }
@@ -40945,12 +40945,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Sichere dann das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Erstelle dann ein Support-Paket.",
             "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
             "name": "Speicher nicht beschreibbar"
           },
           "en": {
-            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "fix": "Restart the mower. If it stays, the storage is full or broken: create a support package.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
           }
@@ -41139,12 +41139,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+            "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
             "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
             "name": "Kamera gesperrt"
           },
           "en": {
-            "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+            "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
             "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
             "name": "Camera locked"
           }
@@ -43673,12 +43673,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Sichere dann das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Bleibt es dabei, ist der Speicher voll oder defekt. Erstelle dann ein Support-Paket.",
             "help": "Der Speicher des Mähers lässt sich nicht beschreiben. Starten ist gesperrt, bis das Schreiben wieder gelingt.",
             "name": "Speicher nicht beschreibbar"
           },
           "en": {
-            "fix": "Restart the mower. If it stays, the storage is full or broken: keep the log for a report.",
+            "fix": "Restart the mower. If it stays, the storage is full or broken: create a support package.",
             "help": "The storage of the mower cannot be written. Starting is blocked until writing works again.",
             "name": "Storage not writable"
           }
@@ -44006,12 +44006,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, sichere die Protokolle für eine Meldung.",
+            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, erstelle ein Support-Paket.",
             "help": "Das Betriebssystem des Mähers ist abgestürzt und neu gestartet. Der Mäher fährt und mäht nicht, bis er freigegeben wird, egal was er vorher getan hat.",
             "name": "Kernel-Absturz"
           },
           "en": {
-            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, keep the logs for a report.",
+            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, create a support package.",
             "help": "The operating system of the mower crashed and started again. The mower does not drive or mow until it is released, whatever it did before.",
             "name": "Kernel crash"
           }
@@ -44025,12 +44025,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, sichere das Protokoll für eine Meldung; das Ereignis nennt den Teil, der hing.",
+            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, erstelle ein Support-Paket; das Ereignis nennt den Teil, der hing.",
             "help": "Ein Teil von MowBite OS hat nicht mehr reagiert, deshalb wurde MowBite OS beendet und neu gestartet. Lief gerade eine Arbeit, wartet der Mäher auf die Freigabe; im Leerlauf geht es von selbst weiter.",
             "name": "MowBite OS hing"
           },
           "en": {
-            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, keep the log for a report; the event names the part that hung.",
+            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, create a support package; the event names the part that hung.",
             "help": "A part of MowBite OS stopped responding, so MowBite OS was ended and started again. If it was working, the mower waits for a release; in IDLE it goes on by itself.",
             "name": "MowBite OS hung"
           }
@@ -44051,12 +44051,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, sichere das Protokoll für eine Meldung.",
+            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, erstelle ein Support-Paket.",
             "help": "MowBite OS wurde ohne eigenen Stopp beendet und neu gestartet (Absturz, beendet, Speicher voll). Lief gerade eine Arbeit, wartet der Mäher auf die Freigabe; im Leerlauf geht es von selbst weiter.",
             "name": "MowBite OS abgestürzt"
           },
           "en": {
-            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, keep the log for a report.",
+            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, create a support package.",
             "help": "MowBite OS ended without its own stop and started again (crash, killed, out of memory). If it was working, the mower waits for a release; in IDLE it goes on by itself.",
             "name": "MowBite OS crashed"
           }
@@ -44238,12 +44238,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Versuche es später noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es später noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Der Wechsel des Grundsystems konnte nicht vorbereitet werden. Der Mäher läuft unverändert weiter.",
             "name": "Grundsystem nicht gewechselt"
           },
           "en": {
-            "fix": "Try again later. If it stays so, keep the log for a report.",
+            "fix": "Try again later. If this continues, create a support package.",
             "help": "The change of the base system couldn't be prepared. The mower keeps running unchanged.",
             "name": "Base system not changed"
           }
@@ -44376,12 +44376,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Versuche es erneut. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es erneut. Hilft das nicht, erstelle ein Support-Paket.",
             "help": "Im Updater von MowBite OS ist ein Fehler aufgetreten.",
             "name": "Fehler im Updater"
           },
           "en": {
-            "fix": "Try again. If that does not help, keep the log for a report.",
+            "fix": "Try again. If that does not help, create a support package.",
             "help": "An error happened in the updater of MowBite OS.",
             "name": "Error in the updater"
           }
@@ -44471,12 +44471,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Versuche es später noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es später noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Der neue Kernel konnte nicht gespeichert werden. Der Mäher läuft unverändert weiter.",
             "name": "Kernel nicht geschrieben"
           },
           "en": {
-            "fix": "Try again later. If it stays so, keep the log for a report.",
+            "fix": "Try again later. If this continues, create a support package.",
             "help": "The new kernel couldn't be stored. The mower keeps running unchanged.",
             "name": "Kernel not written"
           }
@@ -44720,12 +44720,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für einen Fehlerbericht.",
+            "fix": "Erstelle ein Support-Paket.",
             "help": "Nach dem Update lief der Mäher nicht richtig.",
             "name": "Problem nach dem Update"
           },
           "en": {
-            "fix": "Save the log for a bug report.",
+            "fix": "Create a support package.",
             "help": "The mower didn't run properly after the update.",
             "name": "Problem after the update"
           }
@@ -44739,12 +44739,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Versuche es später noch einmal. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es später noch einmal. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Auf dem Mäher ist nicht genug Platz, um das Update zu entpacken.",
             "name": "Kein Platz für das Update"
           },
           "en": {
-            "fix": "Try again later. If it stays so, keep the log for a report.",
+            "fix": "Try again later. If this continues, create a support package.",
             "help": "The mower doesn't have enough space to unpack the update.",
             "name": "No space for the update"
           }
@@ -44819,12 +44819,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Starte den Mäher neu. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "fix": "Starte den Mäher neu. Hilft das nicht, erstelle ein Support-Paket.",
             "help": "Diese Platine meldet ihre Firmware nicht, deshalb gibt es für sie kein Update.",
             "name": "Platine meldet sich nicht"
           },
           "en": {
-            "fix": "Restart the mower. If that doesn't help, keep the log for a report.",
+            "fix": "Restart the mower. If that doesn't help, create a support package.",
             "help": "This board doesn't report its firmware, so there's no update for it.",
             "name": "Board not answering"
           }
@@ -44897,12 +44897,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Versuche es erneut. Bleibt es dabei, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es erneut. Bleibt es dabei, erstelle ein Support-Paket.",
             "help": "Der Mäher konnte die Einstellung nicht übernehmen.",
             "name": "Fehlgeschlagen"
           },
           "en": {
-            "fix": "Try again. If it stays, keep the log for a report.",
+            "fix": "Try again. If this continues, create a support package.",
             "help": "The mower couldn't apply the setting.",
             "name": "Failed"
           }
@@ -45011,12 +45011,12 @@
         "severity": "error",
         "texts": {
           "de": {
-            "fix": "Versuche es erneut. Hilft das nicht, sichere das Protokoll für eine Meldung.",
+            "fix": "Versuche es erneut. Hilft das nicht, erstelle ein Support-Paket.",
             "help": "Im Updater von MowBite OS ist ein Fehler aufgetreten.",
             "name": "Fehler im Updater"
           },
           "en": {
-            "fix": "Try again. If that does not help, keep the log for a report.",
+            "fix": "Try again. If that does not help, create a support package.",
             "help": "An error happened in the updater of MowBite OS.",
             "name": "Error in the updater"
           }
@@ -45068,12 +45068,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, sichere die Protokolle für eine Meldung.",
+            "fix": "Sieh dir den Mäher und seine Umgebung an und setze dann den Notaus zurück. Kommt es öfter vor, erstelle ein Support-Paket.",
             "help": "Das Betriebssystem des Mähers ist abgestürzt und neu gestartet. Der Mäher fährt und mäht nicht, bis er freigegeben wird, egal was er vorher getan hat.",
             "name": "Kernel-Absturz"
           },
           "en": {
-            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, keep the logs for a report.",
+            "fix": "Look at the mower and around it, then reset the emergency. If it happens again, create a support package.",
             "help": "The operating system of the mower crashed and started again. The mower does not drive or mow until it is released, whatever it did before.",
             "name": "Kernel crash"
           }
@@ -45556,12 +45556,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Sichere das Protokoll für eine Meldung. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
+            "fix": "Erstelle ein Support-Paket. Entsperre die Kamera in der App erst, wenn klar ist, dass der Absturz nicht von ihr kam.",
             "help": "Das Betriebssystem des Mähers ist abgestürzt, während diese Kamera lief. Sie bleibt aus, bis die Sperre auf dem Mäher gelöscht ist.",
             "name": "Kamera gesperrt"
           },
           "en": {
-            "fix": "Keep the log for a report. Unlock it in the app only once it is clear the crash didn't come from the camera.",
+            "fix": "Create a support package. Unlock it in the app only once it is clear the crash didn't come from the camera.",
             "help": "The operating system of the mower crashed while this camera ran. It stays off until the lock on the mower is deleted.",
             "name": "Camera locked"
           }
