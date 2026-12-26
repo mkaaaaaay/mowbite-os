@@ -767,6 +767,46 @@ TEST(HardEdge, TheBodyOverAHardEdgeOfAnAreaAndOnlyThere) {
   EXPECT_EQ(both.HardDepth({9.5, 3, 0}), 0.0);
 }
 
+// Between two areas the next edge is never farther than half the strip: how far over it the body is counts.
+TEST(HardEdge, AStripBetweenTwoAreasCountsAsAWhole) {
+  for (const double width : {0.05, 0.12, 0.15, 0.3}) {
+    const Ring south = {{0, 0}, {10, 0}, {10, 6}, {0, 6}};
+    const Ring north = {{0, 6 + width}, {10, 6 + width}, {10, 12}, {0, 12}};
+    const BodyRoom room(HardFence({south, north}, {true, true}), kTron, 0.05);
+    const BodyRoom soft(HardFence({south, north}, {false, true}), kTron, 0.05);
+    EXPECT_EQ(room.HardDepth({5, 5.3, M_PI / 2}), 0.0) << width;
+    // Facing it: the nose 0.03 m over the edge, then beyond the strip, there also with the body turned.
+    EXPECT_NEAR(room.HardDepth({5, 5.425, M_PI / 2}), 0.03, 1e-9) << width;
+    EXPECT_NEAR(room.HardDepth({5, 5.8, M_PI / 2}), width, 1e-9) << width;
+    EXPECT_NEAR(room.HardDepth({5, 5.8, M_PI / 3}), width, 1e-9) << width;
+    EXPECT_LE(soft.HardDepth({5, 5.8, M_PI / 2}), width / 2 + 1e-9) << width;
+    // Across it by mistake: at the tolerance of 0.1 m it stops, over a narrower strip it goes on.
+    HardEdgeWatch watch(0.1);
+    double stopped_at = 0;
+    for (int n = 0; n < 400 && stopped_at == 0; n++) {
+      const double nose = 5.8 + n * 0.02 * 0.3;
+      if (watch.Step(room.HardDepth({5, nose - 0.605, M_PI / 2}), 0.0, n * 0.02)) stopped_at = nose;
+    }
+    if (width < 0.1) {
+      EXPECT_EQ(stopped_at, 0) << width;
+    } else {
+      EXPECT_GT(stopped_at, 6.1) << width;
+      EXPECT_LT(stopped_at, 6.3) << width;
+    }
+    // A path planned across it goes on.
+    HardEdgeWatch planned(0.1);
+    for (int n = 0; n < 400; n++) {
+      const double depth = room.HardDepth({5, 5.2 + n * 0.02 * 0.3, M_PI / 2});
+      EXPECT_FALSE(planned.Step(depth, depth, n * 0.02)) << width;
+    }
+  }
+  // Through a neighbour and beyond its far edge: from that one, not from the area base_link is in.
+  const Ring lawn = {{0, 0}, {10, 0}, {10, 6}, {0, 6}};
+  const Ring path = {{0, 6}, {10, 6}, {10, 6.4}, {0, 6.4}};
+  const BodyRoom beyond(HardFence({lawn, path}, {true, true}), kTron, 0.05);
+  EXPECT_NEAR(beyond.HardDepth({5, 5.835, M_PI / 2}), 0.04, 1e-9);
+}
+
 TEST(HardEdge, TheBodyInAHardObstacleNotInALine) {
   const BodyRoom hard(HardFence({kField}, {}, {kBed}), kTron, 0.05);
   const BodyRoom line(HardFence({kField}, {}, {}, {kBed}), kTron, 0.05);

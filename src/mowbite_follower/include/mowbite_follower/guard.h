@@ -130,9 +130,9 @@ class BodyRoom {
   // freer first (left when equal); metres of each is stuck_m with its sign.
   std::vector<FreeWay> StuckWays(const Pose2& at, double stuck_m) const;
   // m the body at pose is beyond the hard edges: the deepest point of its outline in a hard obstacle, or out of the
-  // allowed areas where the nearest of them has a hard edge; one the body reaches over or through (a wall, a fence, a
-  // stone) by the least way that takes the body off it. 0 within. grow: of the body with its edges moved out that far
-  // (m), so above 0 where the body is closer than that to a hard edge.
+  // allowed areas where the nearest of them, or the one the body reaches out of, has a hard edge; one the body reaches
+  // over or through (a wall, a fence, a stone) by the least way that takes the body off it. 0 within. grow: of the body
+  // with its edges moved out that far (m), so above 0 where the body is closer than that to a hard edge.
   double HardDepth(const Pose2& pose, double grow = 0.0) const;
 
  private:

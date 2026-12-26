@@ -246,6 +246,54 @@ class EdgeReach {
   std::vector<Normal> normals_;
 };
 
+// The straight way from a to b against the areas: where it leaves the last of them it was in, how far from that one it
+// gets before the next or b; 0 where that one has no hard edge.
+double PastTheAreaLeft(const Point2& a, const Point2& b, const std::vector<Ring>& areas,
+                       const std::vector<size_t>& near, const std::function<bool(size_t)>& hard) {
+  const auto at = [&](double t) { return Point2{a.x + t * (b.x - a.x), a.y + t * (b.y - a.y)}; };
+  std::vector<double> crossings{0.0, 1.0};
+  for (const size_t k : near) {
+    const Ring& ring = areas[k];
+    const size_t n = OpenSize(ring);
+    for (size_t i = 0; i < n; i++) {
+      const Point2& c = ring[i];
+      const Point2& d = ring[(i + 1) % n];
+      const double across = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x);
+      if (across == 0) continue;
+      const double t = ((c.x - a.x) * (d.y - c.y) - (c.y - a.y) * (d.x - c.x)) / across;
+      const double u = ((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / across;
+      if (t > 0 && t < 1 && u >= 0 && u <= 1) crossings.push_back(t);
+    }
+  }
+  std::sort(crossings.begin(), crossings.end());
+  double most = 0;
+  std::vector<size_t> left;
+  for (size_t i = 0; i + 1 < crossings.size(); i++) {
+    if (crossings[i + 1] - crossings[i] < 1e-9) continue;
+    const Point2 middle = at(0.5 * (crossings[i] + crossings[i + 1]));
+    std::vector<size_t> in;
+    for (const size_t k : near) {
+      if (InsideRing(areas[k], middle.x, middle.y)) in.push_back(k);
+    }
+    if (!in.empty()) {
+      left = std::move(in);
+      continue;
+    }
+    const Point2 end = at(crossings[i + 1]);
+    double nearest = std::numeric_limits<double>::infinity();
+    bool counts = false;
+    for (const size_t k : left) {
+      const double d = DistanceToRing(areas[k], end.x, end.y);
+      if (d < nearest) {
+        nearest = d;
+        counts = hard(k);
+      }
+    }
+    if (counts) most = std::max(most, nearest);
+  }
+  return most;
+}
+
 // The ring with each edge moved out by d, its corners mitred, at most 2 d out.
 Ring Grown(const Ring& ring, double d) {
   const size_t n = OpenSize(ring);
@@ -776,6 +824,13 @@ double BodyRoom::HardDepth(const Pose2& pose, double grow) const {
     any_hard = any_hard || fence_.HardEdge(i);
   }
   if (!any_hard) return depth;
+  // A strip between two areas: the next one is always near, so how far over it the body is counts from the one it left.
+  if (near.size() > 1) {
+    const auto hard = [this](size_t k) { return fence_.HardEdge(k); };
+    for (const Point2& q : outline) {
+      depth = std::max(depth, PastTheAreaLeft({pose.x, pose.y}, q, allowed, near, hard));
+    }
+  }
   for (const Point2& q : outline) {
     double nearest = std::numeric_limits<double>::infinity();
     bool hard = false;
