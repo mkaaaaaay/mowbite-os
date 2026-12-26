@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <functional>
 #include <vector>
 
 #include "mowbite_logic/obstacle_part.h"
@@ -461,6 +462,103 @@ TEST(ObstaclePart, AThingThatMovesStandsAnew) {
   EXPECT_TRUE(part.AvoidDue(4.9).empty());
   Feed(part, Seen({At(1, "OBJECT", 5.3, 0)}), 5.0, 5.2);
   EXPECT_EQ(part.AvoidDue(5.2).size(), 1u);
+}
+
+// Seen standing on the way to it, a thing is driven around as soon as it holds the mower; what the sensors did not see
+// on end does not count.
+TEST(ObstaclePart, TheTimeAnObjectStoodAheadCountsForTheHold) {
+  ObstaclePart part = Avoiding();
+  Feed(part, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 3.0);
+  ASSERT_FALSE(part.Holding());
+  part.OnStatus(Seen({At(1, "OBJECT", 5.1, 0)}), 3.1, true);
+  ASSERT_TRUE(part.Holding());
+  EXPECT_EQ(part.AvoidDue(3.1).size(), 1u);
+
+  const auto due_after = [](const std::function<void(ObstaclePart&)>& before) {
+    ObstaclePart other = Avoiding();
+    Feed(other, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 3.0);
+    before(other);
+    other.OnStatus(Seen({At(1, "OBJECT", 5, 0)}), 3.6, true);
+    EXPECT_TRUE(other.Holding());
+    return !other.AvoidDue(3.6).empty();
+  };
+  EXPECT_TRUE(due_after([](ObstaclePart&) {}));
+  EXPECT_FALSE(due_after([](ObstaclePart& p) { p.OnStatus(Seen({At(1, "OBJECT", 5.3, 0, kNone)}), 3.1, true); }));
+  EXPECT_FALSE(due_after([](ObstaclePart& p) { p.OnStatus(Seen({At(1, "UNKNOWN", 5, 0, kNone)}), 3.1, true); }));
+  EXPECT_FALSE(due_after([](ObstaclePart& p) { p.OnStatus(Seen({}), 3.1, true); }));
+  EXPECT_FALSE(due_after([](ObstaclePart& p) {
+    ObstacleSample hidden = Seen({At(1, "OBJECT", 5, 0, kNone)});
+    hidden.tracks[0].in_view = false;
+    p.OnStatus(hidden, 3.1, true);
+  }));
+  EXPECT_FALSE(due_after([](ObstaclePart& p) {
+    ObstacleSample candidate = Seen({At(1, "OBJECT", 5, 0, kNone)});
+    candidate.tracks[0].confirmed = false;
+    p.OnStatus(candidate, 3.1, true);
+  }));
+  EXPECT_FALSE(due_after([](ObstaclePart& p) {
+    ObstacleSample blind = Seen({At(1, "OBJECT", 5, 0, kNone)});
+    blind.sight = false;
+    p.OnStatus(blind, 3.1, true);
+  }));
+  EXPECT_FALSE(due_after([](ObstaclePart& p) { p.Forget(); }));
+  // A gap in the statuses.
+  ObstaclePart gap = Avoiding();
+  Feed(gap, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 3.0);
+  gap.OnStatus(Seen({At(1, "OBJECT", 5, 0)}), 4.2, true);
+  EXPECT_TRUE(gap.AvoidDue(4.2).empty());
+}
+
+// While the mower drives, a way is planned only around objects that nothing else is near, and taken once they stood.
+TEST(ObstaclePart, ObjectsAheadAreOnlyThoseADriveAroundMayBePlannedFor) {
+  ObstaclePart part = Avoiding();
+  Feed(part, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 2.0);
+  auto objects = part.ObjectsAhead(2.0);
+  ASSERT_EQ(objects.size(), 1u);
+  EXPECT_NEAR(objects[0].stood, 2.0, 1e-9);
+  EXPECT_NEAR(objects[0].circle.r, 0.1 + 2 * 0.05 + 0.3, 1e-9);
+  const std::vector<AvoidCircle> circles = {objects[0].circle};
+  EXPECT_FALSE(part.StoodAhead(circles, 2.0));
+  Feed(part, Seen({At(1, "OBJECT", 5.1, 0, kNone)}), 2.1, 3.0);
+  EXPECT_TRUE(part.StoodAhead(circles, 3.0));
+  // Another one than the circle is for, or farther off.
+  EXPECT_FALSE(part.StoodAhead({{2, 2, 5, 0, 0.5, 0.2, 0}}, 3.0));
+  EXPECT_FALSE(part.StoodAhead({{1, 1, 5.4, 0, 0.5, 0.2, 0}}, 3.0));
+
+  const auto none = [&circles](const ObstacleSample& sample, double now) {
+    ObstaclePart other = Avoiding();
+    Feed(other, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 4.0);
+    EXPECT_TRUE(other.StoodAhead(circles, 4.0));
+    other.OnStatus(sample, 4.1, true);
+    other.Tick(now);
+    EXPECT_FALSE(other.StoodAhead(circles, now));
+    return other.ObjectsAhead(now).empty();
+  };
+  const ObstacleTrackSample ball = At(1, "OBJECT", 5, 0, kNone);
+  for (const char* kind : {"PERSON", "ANIMAL", "UNKNOWN"}) {
+    ObstacleTrackSample other = At(2, kind, 9, 9, kNone);
+    other.confirmed = false;
+    EXPECT_TRUE(none(Seen({ball, other}), 4.1)) << kind;
+  }
+  ObstacleTrackSample odd = At(2, "OBJECT", 9, 9, kNone);
+  odd.sigma = std::nan("");
+  EXPECT_TRUE(none(Seen({ball, odd}), 4.1));
+  ObstacleSample slow = Seen({ball});
+  slow.slow = true;
+  EXPECT_TRUE(none(slow, 4.1));
+  ObstacleSample blind = Seen({ball});
+  blind.sight = false;
+  EXPECT_TRUE(none(blind, 4.1));
+  EXPECT_TRUE(none(Seen({ball}), 5.2)) << "stale";
+  EXPECT_TRUE(none(Seen({At(1, "OBJECT", 5, 0)}), 4.1)) << "held";
+  // Not below avoid, and none inside a circle kept.
+  ObstaclePart stop;
+  stop.SetMode(3, 2);
+  Feed(stop, Seen({ball}), 0, 4.0);
+  EXPECT_TRUE(stop.ObjectsAhead(4.0).empty());
+  part.Avoid(circles);
+  Feed(part, Seen({ball}), 3.1, 3.2);
+  EXPECT_TRUE(part.ObjectsAhead(3.2).empty());
 }
 
 TEST(ObstaclePart, BelowAvoidOrWithoutAFreshStatusNothingIsDrivenAround) {

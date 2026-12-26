@@ -117,6 +117,13 @@ Ring KeepOutRing(const AvoidCircle& circle, bool inner = false);
 // s, wall_offset being the s from the clock of the circles to the wall clock.
 json KeepOutMessage(const std::vector<AvoidCircle>& circles, double wall_offset);
 
+// A confirmed object no circle holds yet, as a way around it is planned while the mower drives: the circle it would
+// get, and the s sensors saw it stand there on end (0 while none sees it).
+struct ObjectAhead {
+  AvoidCircle circle;
+  double stood = 0.0;
+};
+
 // What the mower did about a track, for its entry in vision.obstacles.list.
 struct ObstacleNote {
   uint32_t track_id = 0;
@@ -251,6 +258,16 @@ class ObstaclePart {
   // Whether circles AvoidDue gave earlier are due still as they were, at the time of the last status: the same
   // objects alone, each no farther than avoid_still from the middle of its circle.
   bool StillDue(const std::vector<AvoidCircle>& circles) const;
+  // The objects a way around may be planned for while the mower drives; none of them while the mower holds, a sensor
+  // ahead does not see, the status is stale, a person or animal is near (slow), or any track is something else than an
+  // object or cannot be read: then only the hold decides.
+  std::vector<ObjectAhead> ObjectsAhead(double now_s) const;
+  // Whether each of the circles is still one of ObjectsAhead, its object no farther than avoid_still from the middle
+  // and seen standing for avoid_wait s.
+  bool StoodAhead(const std::vector<AvoidCircle>& circles, double now_s) const;
+  double still() const {
+    return config_.avoid_still;
+  }
   // The circles are driven around: the hold ends, they count until they go.
   void Avoid(const std::vector<AvoidCircle>& circles);
   // No way around them: this hold waits like one of obstacle_mode stop.
@@ -279,6 +296,9 @@ class ObstaclePart {
   double width() const {
     return width_;
   }
+  double reach() const {
+    return reach_;
+  }
   // A pose of the mower with a good position and heading, for the direction it travels in; TrailLost without one or
   // after a jump of the position.
   void OnGoodPose(double x, double y, double heading);
@@ -300,6 +320,9 @@ class ObstaclePart {
   // The holders a start counts (WaiveForStart).
   std::vector<const ObstacleTrackSample*> StartHolders(bool objects) const;
   void Note(uint32_t id, const std::string& action);
+  // Takes the last status into seen_.
+  void SeeStanding(bool after_gap, double now_s);
+  AvoidCircle CircleFor(const ObstacleTrackSample& track, double now_s) const;
   // A confirmed object inside a circle, with avoid_still to spare.
   bool Inside(const ObstacleTrackSample& track, const AvoidCircle& circle) const;
   const AvoidCircle* CircleOf(const ObstacleTrackSample& track) const;
@@ -344,6 +367,9 @@ class ObstaclePart {
     double since = 0.0;
   };
   std::map<uint32_t, Standing> standing_;
+  // The same for every confirmed object a sensor sees, held or not, in statuses with sight and without a gap; the
+  // time counts for a hold that begins with it.
+  std::map<uint32_t, Standing> seen_;
   bool avoid_refused_ = false;
   std::vector<AvoidCircle> circles_;
   bool circles_changed_ = false;

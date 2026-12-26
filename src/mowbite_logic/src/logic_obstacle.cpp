@@ -80,6 +80,7 @@ void ObstaclePart::SetMode(int setting, int mode_max) {
     free_since_.reset();
     waived_.clear();
     standing_.clear();
+    seen_.clear();
   }
   if (mode() < kModeAvoid) ClearSeen();
 }
@@ -271,6 +272,7 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
     }
   }
   if (!Armed()) return;
+  SeeStanding(after_gap, now_s);
   if (!holders.empty()) {
     if (!hold_) {
       hold_ = true;
@@ -287,7 +289,10 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
       const auto was = standing_.find(track->id);
       const bool still = was != standing_.end() &&
                          std::hypot(track->x - was->second.x, track->y - was->second.y) <= config_.avoid_still;
-      standing[track->id] = still ? was->second : Standing{track->x, track->y, now_s};
+      const auto seen = was == standing_.end() ? seen_.find(track->id) : seen_.end();
+      standing[track->id] = still                 ? was->second
+                            : seen != seen_.end() ? seen->second
+                                                  : Standing{track->x, track->y, now_s};
     }
     standing_ = std::move(standing);
     return;
@@ -302,8 +307,23 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   if (now_s - *free_since_ >= (near_ ? config_.near_wait : config_.free_wait)) EndHold();
 }
 
+void ObstaclePart::SeeStanding(bool after_gap, double now_s) {
+  if (after_gap || !last_.sight) seen_.clear();
+  if (!last_.sight) return;
+  std::map<uint32_t, Standing> seen;
+  for (const auto& track : last_.tracks) {
+    if (track.kind != "OBJECT" || !track.confirmed || !track.in_view) continue;
+    const auto was = seen_.find(track.id);
+    const bool still =
+        was != seen_.end() && std::hypot(track.x - was->second.x, track.y - was->second.y) <= config_.avoid_still;
+    seen[track.id] = still ? was->second : Standing{track.x, track.y, now_s};
+  }
+  seen_ = std::move(seen);
+}
+
 void ObstaclePart::Forget() {
   if (!last_at_) return;
+  seen_.clear();
   last_ = ObstacleSample();
   last_at_.reset();
   fresh_ = slow_ = blind_ = false;
@@ -423,12 +443,38 @@ std::vector<AvoidCircle> ObstaclePart::AvoidDue(double now_s) const {
     if (track->kind != "OBJECT" || !Finite(*track)) return {};
     const auto standing = standing_.find(track->id);
     if (standing == standing_.end() || now_s - standing->second.since < config_.avoid_wait) return {};
-    // The way around keeps the clearance beyond the spread, a lane passing it the pass clearance with the spread in.
-    const double around = track->radius + config_.avoid_sigma * track->sigma + config_.avoid_clearance;
-    const double pass = track->radius + config_.avoid_pass_clearance;
-    circles.push_back({track->id, track->id, track->x, track->y, around, std::min(pass, around), now_s});
+    circles.push_back(CircleFor(*track, now_s));
   }
   return circles;
+}
+
+AvoidCircle ObstaclePart::CircleFor(const ObstacleTrackSample& track, double now_s) const {
+  // The way around keeps the clearance beyond the spread, a lane passing it the pass clearance with the spread in.
+  const double around = track.radius + config_.avoid_sigma * track.sigma + config_.avoid_clearance;
+  const double pass = track.radius + config_.avoid_pass_clearance;
+  return {track.id, track.id, track.x, track.y, around, std::min(pass, around), now_s};
+}
+
+std::vector<ObjectAhead> ObstaclePart::ObjectsAhead(double now_s) const {
+  if (mode() < kModeAvoid || hold_ || !fresh_ || !last_.sight || slow_ || blind_) return {};
+  std::vector<ObjectAhead> objects;
+  for (const auto& track : last_.tracks) {
+    if (track.kind != "OBJECT" || !Finite(track)) return {};
+    if (!track.confirmed || CircleOf(track)) continue;
+    const auto seen = seen_.find(track.id);
+    objects.push_back({CircleFor(track, now_s), seen == seen_.end() ? 0.0 : now_s - seen->second.since});
+  }
+  return objects;
+}
+
+bool ObstaclePart::StoodAhead(const std::vector<AvoidCircle>& circles, double now_s) const {
+  const auto objects = ObjectsAhead(now_s);
+  return std::all_of(circles.begin(), circles.end(), [&](const AvoidCircle& circle) {
+    return std::any_of(objects.begin(), objects.end(), [&](const ObjectAhead& now) {
+      return now.circle.track_id == circle.track_id && now.stood >= config_.avoid_wait &&
+             std::hypot(now.circle.x - circle.x, now.circle.y - circle.y) <= config_.avoid_still;
+    });
+  });
 }
 
 bool ObstaclePart::StillDue(const std::vector<AvoidCircle>& circles) const {
