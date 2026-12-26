@@ -64,6 +64,8 @@ IN_BOX_OS = (*CONFIRM_OS, "notify.get", "notify.test")
 CONFIRM_NEEDED = -32001
 # How long the broker and the OS may take to come back after a restart of arming or disarming.
 SWITCH_S = 30.0
+# s an answer has to reach the client before the broker drops it or restarts.
+ANSWER_OUT_S = 0.2
 # The OS answers a confirmed call within this time.
 OS_ANSWER_S = 10.0
 # A drop falls this often while a request waits for the press, and this often while the window is open (s). The
@@ -462,7 +464,7 @@ class Auth:
                      False)
         if self.login.due():
             # The caller of auth.rekey gets its answer before the broker drops it.
-            time.sleep(0.2)
+            time.sleep(ANSWER_OUT_S)
             self.login.settle()
         self._after()
 
@@ -623,6 +625,8 @@ class Auth:
         why = ""
         try:
             self._external(after, [] if after == "open" else self.login.accounts())
+            # The caller of auth.arm or auth.disarm gets its answer first.
+            time.sleep(ANSWER_OUT_S)
             since = self.clock()
             self.files.restart()
             deadline = time.monotonic() + SWITCH_S

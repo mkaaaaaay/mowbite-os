@@ -379,6 +379,22 @@ class Flow(Base):
         self.assertIn("topic read mowbite/auth/status", acl)
         self.assertNotIn("clients", self.status())
 
+    # The broker restarts only once the answer to auth.arm had time to reach the client.
+    def test_the_answer_to_arming_is_out_before_the_restart(self):
+        _, commit = new_secret()
+        self.ask("auth.request_window", {"commit": commit})
+        self.auth.press()
+        restarted = []
+        self.run.start = lambda: restarted.append(time.monotonic())
+        answered = []
+        self.auth.publish = lambda topic, text, retain: (
+            answered.append(time.monotonic()) if topic == auth.RESPONSE + "c1" else None,
+            self.sent.append((topic, text, retain))) and True
+        self.assertEqual(self.ask("auth.arm")["result"]["busy"], "arming")
+        self.wait_switch()
+        self.assertEqual(self.status()["state"], "unset")
+        self.assertGreaterEqual(restarted[0] - answered[-1], auth.ANSWER_OUT_S)
+
     def test_arming_that_fails_goes_back(self):
         s, commit = new_secret()
         self.ask("auth.request_window", {"commit": commit})
