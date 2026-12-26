@@ -43,8 +43,8 @@ void Settle(TestCore& core) {
   core.TakeStopRequest();
 }
 
-TestCore Idle(bool manual = true) {
-  TestCore core{Tron(manual)};
+TestCore Idle(const LogicConfig& config = Tron()) {
+  TestCore core{config};
   core.OnMapStatus(MapDatum::kMatch, "");
   core.OnHardwareStatus(Healthy());
   core.OnCapabilities(true);
@@ -60,8 +60,8 @@ CommandOutcome Send(TestCore& core, const std::string& name, json params = json:
   return core.Command(name, params);
 }
 
-TestCore Manual() {
-  TestCore core = Idle();
+TestCore Manual(const LogicConfig& config = Tron()) {
+  TestCore core = Idle(config);
   EXPECT_TRUE(Send(core, "manual_mowing.start").accepted);
   Settle(core);
   return core;
@@ -93,7 +93,7 @@ std::string OffReason(TestCore& core) {
 }  // namespace
 
 TEST(LogicManual, StartsOnlyWhereThePlatformOffersIt) {
-  TestCore none = Idle(false);
+  TestCore none = Idle(Tron(false));
   const CommandOutcome refused = Send(none, "manual_mowing.start");
   EXPECT_FALSE(refused.accepted);
   EXPECT_EQ(refused.why.code, "NOT_OFFERED");
@@ -309,13 +309,7 @@ TEST(LogicManual, BatteryAndTemperatureEndTheBladeAsInMowing) {
                {motor, 1.0, "MOTOR_HOT"},
                {unreported, config.battery_low_window, "BATTERY_LOW"}};
   for (const auto& one : cases) {
-    TestCore core{config};
-    core.OnMapStatus(MapDatum::kMatch, "");
-    core.OnHardwareStatus(Healthy());
-    core.OnCapabilities(true);
-    core.OnBladeAllowed(true);
-    core.OnTick(0);
-    ASSERT_TRUE(Send(core, "manual_mowing.start").accepted);
+    TestCore core = Manual(config);
     const std::string token = BladeOn(core, 0);
     core.OnHardwareStatus(one.hw);
     double off_at = 0;
@@ -362,20 +356,13 @@ TEST(LogicManual, BatteryAndTemperatureEndTheBladeAsInMowing) {
 
 // A motor that was too hot cools down first, whatever ended the blade and however often it begins anew.
 TEST(LogicManual, AMotorThatWasTooHotCoolsDownFirst) {
-  const LogicConfig config = Tron();
   HardwareSnapshot hot = Healthy();
   hot.blade.ok = true;
   hot.blade.temperature = 71;
   HardwareSnapshot both = hot;
   both.battery_voltage = 19.0f;
   for (const auto& hw : {hot, both}) {
-    TestCore core{config};
-    core.OnMapStatus(MapDatum::kMatch, "");
-    core.OnHardwareStatus(Healthy());
-    core.OnCapabilities(true);
-    core.OnBladeAllowed(true);
-    core.OnTick(0);
-    ASSERT_TRUE(Send(core, "manual_mowing.start").accepted);
+    TestCore core = Manual();
     BladeOn(core, 0);
     core.OnHardwareStatus(hw);
     for (double t = 0.1; t < 10; t += 0.1) core.TickManual(t);

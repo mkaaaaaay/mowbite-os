@@ -5821,19 +5821,26 @@ TEST(LogicAhead, AnotherEndOfThePieceIsFollowedOnTo) {
   EXPECT_EQ(DriveTo(core, 31, 115.1, ObstacleSample{true, {}}).kind, JobStep::Kind::kNone);
 }
 
-// A late cut never leads along the lane through the object: without the piece the mower is on it changes nothing there.
-TEST(LogicAhead, ACutWithoutThePieceTheMowerIsOnChangesNothingOnIt) {
+namespace {
+
+// On the second lane up to pose 15 as the logic cut it, the cut of the planner still on its way.
+TestCore OnTheNextLane() {
   TestCore core = OnTheWay();
   Taken(core);
-  ASSERT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+  EXPECT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
   core.OnAroundStage(AroundStage::kBehind);
   core.OnPose(PoseAt(16, 2));
   core.OnLegEnded(LegEnd::kDone, 60, Reason("DONE", ""));
-  // The answer comes on the next lane, up to pose 15 as the logic cut it.
   core.OnPose(PoseAt(1, 2.3));
-  JobStep lane = core.NextJobStep(140);
-  ASSERT_EQ(lane.kind, JobStep::Kind::kFollow);
-  EXPECT_EQ(lane.path.poses.size(), 16u);
+  EXPECT_EQ(core.NextJobStep(140).path.poses.size(), 16u);
+  return core;
+}
+
+}  // namespace
+
+// A late cut never leads along the lane through the object: without the piece the mower is on it changes nothing there.
+TEST(LogicAhead, ACutWithoutThePieceTheMowerIsOnChangesNothingOnIt) {
+  TestCore core = OnTheNextLane();
   core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 30, 60}}));
   for (int i = 1; i < 15; ++i) {
     const JobStep step = DriveTo(core, i, 141 + i, ObstacleSample{true, {}}, 2.3);
@@ -5878,23 +5885,6 @@ TEST(LogicAhead, WithoutAWayToAPieceOfItsOwnCutThePlannerCuts) {
   EXPECT_EQ(DriveTo(core, 31, 118, Beyond(12, 2, 8)).kind, JobStep::Kind::kNone);
   EXPECT_FALSE(core.GateSlow());
 }
-
-namespace {
-
-// On the second lane up to pose 15 as the logic cut it, the cut of the planner still on its way.
-TestCore OnTheNextLane() {
-  TestCore core = OnTheWay();
-  Taken(core);
-  EXPECT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
-  core.OnAroundStage(AroundStage::kBehind);
-  core.OnPose(PoseAt(16, 2));
-  core.OnLegEnded(LegEnd::kDone, 60, Reason("DONE", ""));
-  core.OnPose(PoseAt(1, 2.3));
-  EXPECT_EQ(core.NextJobStep(140).path.poses.size(), 16u);
-  return core;
-}
-
-}  // namespace
 
 // The cut comes at the very end of a piece and leaves more of it: none of it is lost.
 TEST(LogicAhead, AtItsEndAPieceTheCutMadeLongerGoesOn) {
