@@ -5804,7 +5804,7 @@ TEST(LogicAhead, ACutThatMissesTheWayTakenMeanwhileIsAskedForAgain) {
 TEST(LogicAhead, AFollowerThatRefusesIsNotAskedAgainOnThePath) {
   TestCore core = OnTheWay();
   Taken(core);
-  core.OnLegEnded(LegEnd::kCanceled, 10, Reason("FOLLOWER_KEEPS_PATH", ""));
+  core.OnLegEnded(LegEnd::kCanceled, 10, Reason("FOLLOWER_REFUSED", ""));
   EXPECT_EQ(core.RobotState().state, "MOWING");
   const JobStep rest = core.NextJobStep(106);
   ASSERT_EQ(rest.kind, JobStep::Kind::kFollow);

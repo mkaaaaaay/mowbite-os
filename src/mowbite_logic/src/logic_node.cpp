@@ -1028,7 +1028,7 @@ void LogicNode::CancelDrive(const Reason& why) {
 }
 
 Reason LogicNode::KeepsPath() {
-  return Reason("FOLLOWER_KEEPS_PATH", "The follower did not take the path that goes on from this one");
+  return Reason("FOLLOWER_REFUSED", "The follower did not take the path that goes on from this one");
 }
 
 // The follower did not take the path that was to replace the one before: that one ends too, so that the job goes on
@@ -1091,7 +1091,9 @@ void LogicNode::EndDrive(bool arrived, const Reason& ended_why, uint8_t reason, 
   // In a job the way to the start of a path failed, or the follower did not take a path of the plan; a planner
   // that gave no answer goes to the core as it is.
   Reason leg = why;
-  const bool way = why.code == "TRANSIT_FAILED" || why.code == "FOLLOWER_REFUSED";
+  // One kept in place of the path that was to go on from it was canceled (KeepsPath).
+  const bool refused = why.code == "FOLLOWER_REFUSED" && reason != FollowPath::Result::REASON_CANCELED;
+  const bool way = why.code == "TRANSIT_FAILED" || refused;
   if (way) leg.code = ended.purpose == Purpose::kApproach ? "APPROACH_FAILED" : "INVALID";
   // Only an approach asks the planner: its "no way from here" lets the core drive on along a skipped path.
   core_.Call<&LogicCore::OnLegEnded>(ended.no_way ? LegEnd::kNoWay : ToLegEnd(reason), ended.PathIndex(index), leg);

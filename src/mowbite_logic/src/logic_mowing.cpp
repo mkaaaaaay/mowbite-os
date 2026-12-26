@@ -1010,7 +1010,8 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   const bool in_area = std::exchange(way_in_area_, false);
   leg_ = Leg::kNone;
   // What the follower did not take is not tried again on this path.
-  if (std::exchange(around_, std::nullopt) && reason.code == "FOLLOWER_KEEPS_PATH") ahead_off_ = job_.progress().path;
+  const bool not_taken = end == LegEnd::kCanceled && reason.code == "FOLLOWER_REFUSED";
+  if (std::exchange(around_, std::nullopt) && not_taken) ahead_off_ = job_.progress().path;
   ahead_.reset();
   if (back) {
     if (skip_area_ || skip_path_) {
