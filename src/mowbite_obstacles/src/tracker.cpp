@@ -32,6 +32,11 @@ bool Toward(const ViewSector& view, const Bearing& bearing, double x, double y, 
   return std::abs(off) <= half + std::asin(radius / distance);
 }
 
+// Whether (x, y) lies nearer to the sensor than its view begins: a person right at the nose.
+bool TooNear(const ViewSector& view, double x, double y) {
+  return std::hypot(x - view.x, y - view.y) < view.range_min;
+}
+
 // Whether the bearing of (x, y) lies in the sector, no farther than it reaches.
 bool Facing(const ViewSector& view, double x, double y) {
   const double dx = x - view.x, dy = y - view.y;
@@ -426,13 +431,20 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   const auto holds = [&](const Track& track, const Mapped& mapped) {
     return mapped.weak && std::hypot(track.x - mapped.x, track.y - mapped.y) <= config_.match_distance;
   };
-  // A person or animal seen as a weak find at its place: a sure find farther off is another one.
+  // A person or animal seen as a weak find at its place, or toward it without a place: a sure find farther off is
+  // another one.
   const auto stays = [&](const Track& track, const Mapped& sure) {
     if (!track.confirmed || !Living(track.kind)) return false;
     if (std::hypot(track.x - sure.x, track.y - sure.y) <= config_.match_distance) return false;
-    return std::any_of(finds.begin(), finds.end(), [&](const Mapped& mapped) {
-      return mapped.fresh && holds(track, mapped) && Compatible(track.kind, mapped.find->kind);
-    });
+    const double tx = track.x - pose.x, ty = track.y - pose.y;
+    return std::any_of(finds.begin(), finds.end(),
+                       [&](const Mapped& mapped) {
+                         return mapped.fresh && holds(track, mapped) && Compatible(track.kind, mapped.find->kind);
+                       }) ||
+           std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [&](const Bearing& bearing) {
+             return Compatible(track.kind, bearing.kind) &&
+                    Toward(frame.view, bearing, c * tx + s * ty, -s * tx + c * ty, track.radius);
+           });
   };
 
   std::vector<uint32_t> matched;
@@ -443,25 +455,31 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     Track* best = nullptr;
     bool best_same = false;
     double best_distance = std::numeric_limits<double>::infinity();
+    // Persons and animals beside the view this find may have been.
+    std::vector<Track*> passed;
     for (auto& [id, track] : tracks_) {
       if (!Compatible(track.kind, mapped.find->kind)) continue;
       if (std::find(matched.begin(), matched.end(), id) != matched.end()) continue;
       const bool same = track.kind == mapped.find->kind;
-      // A person or animal beside the view is still there, whatever else the sensor finds near it: another one too,
-      // only a find at its very place is the same.
+      // A person or animal beside the view or too near for it is still there, whatever else the sensor finds near it:
+      // another one too, only a find at its very place is the same.
       const double tx = track.x - pose.x, ty = track.y - pose.y;
       const bool there = same && std::hypot(track.x - mapped.x, track.y - mapped.y) <= config_.match_distance;
-      if (!there && Living(track.kind) && !Facing(frame.view, c * tx + s * ty, -s * tx + c * ty)) {
-        if (same && std::isfinite(apart(track, mapped))) track.passed_at = now;
-        continue;
+      const double bx = c * tx + s * ty, by = -s * tx + c * ty;
+      const double distance = apart(track, mapped);
+      if (Living(track.kind) && (!Facing(frame.view, bx, by) || TooNear(frame.view, bx, by))) {
+        if (same && std::isfinite(distance)) passed.push_back(&track);
+        if (!there) continue;
       }
       if (stays(track, mapped)) continue;
-      const double distance = apart(track, mapped);
       if (std::isfinite(distance) && ((same && !best_same) || (same == best_same && distance < best_distance))) {
         best = &track;
         best_same = same;
         best_distance = distance;
       }
+    }
+    for (Track* track : passed) {
+      if (track != best) track->passed_at = now;
     }
     if (!best) {
       Track track;
@@ -556,7 +574,12 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
                                   std::hypot(track.find_sigma, config_.pose_spread_free));
     const double spare = config_.view_margin + 2.0 * sigma;
     const ViewSector& looked = track.kind == Kind::kUnknown ? by_shape : frame.view;
-    if (!Inside(looked, c * dx + s * dy, -s * dx + c * dy, track.radius + spare)) {
+    const double bx = c * dx + s * dy, by = -s * dx + c * dy;
+    const bool toward = std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [&](const Bearing& bearing) {
+      return Compatible(track.kind, bearing.kind) && Toward(frame.view, bearing, bx, by, track.radius + spare);
+    });
+    if (toward) track.passed_at = -1.0;
+    if (!Inside(looked, bx, by, track.radius + spare)) {
       if (track.viewed_by.empty() || track.viewed_by == frame.source) {
         track.in_view = false;
         track.free_since = -1.0;
@@ -569,12 +592,8 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
     track.viewed_by = frame.source;
     track.viewed_at = now;
     // Seen there without a place or as a weak find, as far as the sensor can tell: no find and no miss.
-    const double bx = c * dx + s * dy, by = -s * dx + c * dy;
-    if (std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [&](const Bearing& bearing) {
-          return Compatible(track.kind, bearing.kind) && Toward(frame.view, bearing, bx, by, track.radius + spare);
-        }) ||
-        std::any_of(finds.begin(), finds.end(),
-                    [&](const Mapped& mapped) { return holds(track, mapped); })) {
+    if (toward ||
+        std::any_of(finds.begin(), finds.end(), [&](const Mapped& mapped) { return holds(track, mapped); })) {
       track.free_since = -1.0;
       ++it;
       continue;

@@ -439,6 +439,74 @@ TEST_F(TrackerTest, APersonBesideTheMowerWhoMayHaveLeftHoldsItAWhile) {
   }
 }
 
+// Nor does another person take the one at the nose, too near for the view.
+TEST_F(TrackerTest, AnotherPersonDoesNotTakeThePersonAtTheNose) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.0, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.0, 0.0)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  const uint32_t id = tracker.tracks().begin()->first;
+  const Frame frame = At(1.4, {});
+  // The mower stands nearer now: the place lies just below where the view begins.
+  const double near = frame.view.x + 0.9 * frame.view.range_min;
+  Stand(tracker.TrackOf(id)->x - near, 0.0, 0.0);
+  ASSERT_GT(frame.view.range_min, 0.0);
+  for (double t = 1.6; t < 4.0; t += 0.2) Feed(t, {Thing(Kind::kPerson, near + 0.6 + 0.2 * (t - 1.6), 0.0)});
+  for (double t = 4.0; t < 9.0; t += 0.2) Feed(t);
+  ASSERT_NE(tracker.TrackOf(id), nullptr);
+  EXPECT_TRUE(tracker.StatusAt(9.0).stop);
+}
+
+// Nor one seen toward its place without a place of its own.
+TEST_F(TrackerTest, AnotherPersonDoesNotTakeThePersonSeenWithoutAPlace) {
+  for (const bool seen : {false, true}) {
+    SetUpAgain();
+    Stand(0.0, 0.0, 0.0);
+    Feed(1.0, {Thing(Kind::kPerson, 1.5, 0.0)});
+    Feed(1.2, {Thing(Kind::kPerson, 1.5, 0.0)});
+    const uint32_t id = tracker.tracks().begin()->first;
+    for (double t = 1.4; t < 4.0; t += 0.2) {
+      pose.stamp = t;
+      tracker.OnPose(pose, t);
+      Frame frame = At(t, {Thing(Kind::kPerson, 1.9 + 0.3 * (t - 1.4), 0.5)});
+      if (seen) frame.unplaced.push_back({Kind::kPerson, 0.05, -0.05});
+      tracker.OnFrame(frame, t + 0.05);
+    }
+    const Track* track = tracker.TrackOf(id);
+    ASSERT_NE(track, nullptr);
+    EXPECT_EQ(std::abs(track->x - 1.5) < 0.05, seen) << track->x;
+  }
+}
+
+// The time of one who may have left does not run while another one stands right beside, nor once they are seen again.
+TEST_F(TrackerTest, ThePersonWhoMayHaveLeftIsHeldWhileOneStandsBesideOrTheyAreSeen) {
+  for (const bool seen : {false, true}) {
+    SetUpAgain();
+    Stand(0.0, 0.0, 0.0);
+    Feed(1.0, {Thing(Kind::kPerson, 1.232, 0.643)});
+    Feed(1.2, {Thing(Kind::kPerson, 1.232, 0.643)});
+    const uint32_t id = tracker.tracks().begin()->first;
+    // Just beside the view now; another one comes up to them within it.
+    Stand(0.0, 0.0, -6.0 * kDeg);
+    double t = 1.4;
+    for (double y = -0.6; y < 0.57; y += 0.1, t += 0.2) Feed(t, {Thing(Kind::kPerson, 1.308, y)});
+    ASSERT_EQ(tracker.tracks().size(), 2u);
+    ASSERT_GE(tracker.TrackOf(id)->passed_at, 0.0);
+    for (; t < 80.0; t += 0.2) {
+      if (!seen) {
+        Feed(t, {Thing(Kind::kPerson, 1.308, 0.568)});
+      } else {
+        pose.stamp = t;
+        tracker.OnPose(pose, t);
+        Frame frame = At(t);
+        frame.unplaced.push_back({Kind::kPerson, 43.0 * kDeg, 35.0 * kDeg});
+        tracker.OnFrame(frame, t + 0.05);
+      }
+      tracker.Tick(t);
+    }
+    EXPECT_NE(tracker.TrackOf(id), nullptr) << seen;
+  }
+}
+
 // A person at the edge of the view keeps one track, also where the find lies in it and the track just beside.
 TEST_F(TrackerTest, APersonAtTheEdgeOfTheViewKeepsOneTrack) {
   Feed(1.0, {Thing(Kind::kPerson, 1.2, 0.5)});
