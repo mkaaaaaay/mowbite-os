@@ -40,9 +40,10 @@ float32 max_speed
 float32[] max_speeds
 # Takes the place of the path followed now without a stop: from the next step the mower is not turning on the spot on,
 # at the speed it has. Until then this goal waits and gives feedback with its start_index, and the path before goes on.
-# That one ends canceled ("replaced"); where it ends by itself first, or this goal is canceled, both end, this one with
-# the same reason and its start_index. Without a path followed now a goal like any other. Never while one waits already,
-# while the path before is being canceled, in another frame or on a path backwards or straight.
+# That one ends canceled ("replaced"); is it done before, this goal begins from the stand. Where it ends otherwise, or
+# this goal is canceled, both end, this one with the same reason and its start_index. Without a path followed now a goal
+# like any other. Never while one waits already, while the path before is being canceled, in another frame or on a path
+# backwards or straight.
 bool replace
 # s the mower may stand while the follower drives it, then the path ends as stuck (REASON_TIMEOUT); 0: no such check.
 float32 stall_time

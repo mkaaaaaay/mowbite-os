@@ -309,6 +309,32 @@ TEST(LogicJournal, KeepsHowAWayOffTheStationDrives) {
   EXPECT_EQ(back.max_cross_track, path.max_cross_track);
 }
 
+// The way around objects ahead; a step without one keeps the text it had.
+TEST(LogicJournal, KeepsTheWayAroundOfAStep) {
+  mowbite_logic::JobStep step;
+  step.kind = mowbite_logic::JobStep::Kind::kFollow;
+  step.start_index = 3;
+  nlohmann::json line = step;
+  EXPECT_EQ(line.size(), 7u) << line;
+  EXPECT_FALSE(line.get<mowbite_logic::JobStep>().from);
+  step.from = mowbite_logic::JobPose{1, 2, 0.5};
+  step.id = 4;
+  step.leave = 14;
+  step.join = 26;
+  step.way = {{1, 2, 0.5}, {2, 3, 0.7}};
+  line = step;
+  const auto back = line.get<mowbite_logic::JobStep>();
+  EXPECT_EQ(back.kind, step.kind);
+  EXPECT_EQ(back.start_index, 3u);
+  ASSERT_TRUE(back.from);
+  EXPECT_EQ(back.from->heading, 0.5);
+  EXPECT_EQ(back.id, 4);
+  EXPECT_EQ(back.leave, 14u);
+  EXPECT_EQ(back.join, 26u);
+  ASSERT_EQ(back.way.size(), 2u);
+  EXPECT_EQ(back.way[1].y, 3);
+}
+
 // slow of a status and missing_after of the config are part of what a journal replays; one from before them reads
 // with their defaults.
 TEST(LogicJournal, KeepsSlowOfAStatusAndMissingAfter) {

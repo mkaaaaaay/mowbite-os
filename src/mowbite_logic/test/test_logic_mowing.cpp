@@ -4960,3 +4960,719 @@ TEST(LogicBladeLoad, DenseGrassSlowsTheMowerWhileTheBladeRuns) {
   run(1200, 2);
   EXPECT_FALSE(core.GateSlow());
 }
+
+namespace {
+
+// An object 0.1 m round at (x, y), seen beyond the stop zone.
+ObstacleSample Beyond(double x, double y, uint32_t id = 7, const char* kind = "OBJECT") {
+  ObstacleSample sample = ObjectAt(x, y, id, kind);
+  sample.tracks[0].zone = 0;
+  return sample;
+}
+
+// Mowing two lanes of 15 m along y = 2 and y = 2.3 with obstacle_mode avoid, the body 0.4 m wide.
+TestCore OnTheWay(const std::vector<JobPath>& plan = {LongLane(2, 61), LongLane(2.3, 61)}) {
+  LogicConfig config;
+  config.mow_with_blade = true;
+  TestCore core = Ready(config);
+  core.SetBodyWidth(0.4);
+  core.SetTurningRadius(0.5);
+  core.SetObstacleMode(3, 3);
+  EXPECT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned(plan, "fp");
+  EXPECT_EQ(core.NextJobStep(0).kind, JobStep::Kind::kFollow);
+  return core;
+}
+
+// The mower at pose index of the lane at y at t, the sensors with sample; the step beside the leg, which there is
+// exactly where AheadDue says so.
+JobStep DriveTo(TestCore& core, int index, double t, const ObstacleSample& sample, double y = 2, bool cut_free = true) {
+  core.OnPose(PoseAt(1 + 0.25 * index, y));
+  core.OnJobProgress(static_cast<size_t>(index));
+  core.OnObstacleStatus(sample, t);
+  const bool due = core.AheadDue(t, cut_free);
+  const JobStep step = core.NextAheadStep(t, cut_free);
+  EXPECT_EQ(due, step.kind != JobStep::Kind::kNone) << t;
+  return step;
+}
+
+JobPose At(double x, double y, double heading) {
+  JobPose pose;
+  pose.x = x;
+  pose.y = y;
+  pose.heading = heading;
+  return pose;
+}
+
+// A way to the left around what lies in the middle of the question.
+AheadWayAnswer WayFor(const JobStep& ask) {
+  const JobPose from = ask.from.value_or(JobPose());
+  const double middle = (from.x + ask.goal.x) / 2;
+  AheadWayAnswer answer;
+  answer.id = ask.id;
+  answer.ok = true;
+  answer.way = {from, At(middle - 0.75, from.y + 0.75, 0.7), At(middle, from.y + 0.9, 0),
+                At(middle + 0.75, from.y + 0.75, -0.7), ask.goal};
+  return answer;
+}
+
+// The object at (6, 2) seen from pose 4 on at t = 100, the way asked for and answered.
+JobStep Asked(TestCore& core, const ObstacleSample& sample = Beyond(6, 2)) {
+  const JobStep ask = DriveTo(core, 8, 100, sample);
+  EXPECT_EQ(ask.kind, JobStep::Kind::kAheadWay);
+  if (ask.kind == JobStep::Kind::kAheadWay) core.OnAheadWay(WayFor(ask));
+  return ask;
+}
+
+// The object stands on until 103 s, the mower at pose 10 then.
+JobStep Taken(TestCore& core) {
+  Asked(core);
+  for (double t = 100.1; t < 102.95; t += 0.1) {
+    EXPECT_EQ(DriveTo(core, 9, t, Beyond(6, 2)).kind, JobStep::Kind::kNone) << t;
+  }
+  return DriveTo(core, 10, 103.05, Beyond(6, 2));
+}
+
+}  // namespace
+
+// No wait before an object that stands: the way around it is planned on the way there.
+TEST(LogicAhead, AnObjectSeenEarlyIsDrivenAroundWithoutAStop) {
+  TestCore core = OnTheWay();
+  EXPECT_EQ(DriveTo(core, 4, 99, ObstacleSample{true, {}}).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(core.GateSlow());
+  core.TakeObstacleNotes();
+  const JobStep ask = Asked(core);
+  // From well before the object to well behind it, wider than its circle, in the area mowed.
+  EXPECT_NEAR(ask.from->x, 4.5, 1e-9);
+  EXPECT_NEAR(ask.goal.x, 7.5, 1e-9);
+  EXPECT_FALSE(ask.area_id.empty());
+  ASSERT_EQ(ask.circles.size(), 1u);
+  EXPECT_NEAR(ask.circles[0].r, 0.6, 1e-9);
+  // Slow until nothing is in the way any more, the leg goes on.
+  EXPECT_TRUE(core.GateSlow());
+  EXPECT_TRUE(core.GateGo());
+  EXPECT_TRUE(core.Circles().empty());
+  for (double t = 100.1; t < 102.95; t += 0.1) {
+    EXPECT_EQ(DriveTo(core, 9, t, Beyond(6, 2)).kind, JobStep::Kind::kNone) << t;
+  }
+  const JobStep on = DriveTo(core, 10, 103.05, Beyond(6, 2));
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollowOn);
+  EXPECT_EQ(on.start_index, 10u);
+  EXPECT_EQ(on.leave, 14u);
+  EXPECT_EQ(on.join, 26u);
+  EXPECT_EQ(on.path.poses.size(), 61u);
+  // The poses that are those of the path are not there twice.
+  ASSERT_EQ(on.way.size(), 3u);
+  EXPECT_NEAR(on.way.front().x, 5.25, 1e-9);
+  // From now on it is kept out of, as it is and as from the hold.
+  ASSERT_EQ(core.Circles().size(), 1u);
+  EXPECT_NEAR(core.Circles()[0].r, 0.5, 1e-9);
+  const auto notes = core.TakeObstacleNotes();
+  ASSERT_EQ(notes.size(), 1u);
+  EXPECT_EQ(notes[0].action, "avoided");
+  // 3 m of this lane, 2.5 m of the next one.
+  EXPECT_NEAR(notes[0].left_out, 5.5, 1e-6);
+  EXPECT_FALSE(core.GateSlow());
+  EXPECT_TRUE(core.BladeWanted());
+  // The rest of the plan is cut while the mower drives on, from where the way joins the path.
+  EXPECT_EQ(DriveTo(core, 11, 103.1, Beyond(6, 2), 2, false).kind, JobStep::Kind::kNone);
+  const JobStep cut = DriveTo(core, 11, 103.2, Beyond(6, 2));
+  ASSERT_EQ(cut.kind, JobStep::Kind::kCut);
+  EXPECT_EQ(cut.start_index, 26u);
+  ASSERT_TRUE(cut.from);
+  EXPECT_NEAR(cut.from->x, 7.5, 1e-9);
+  EXPECT_EQ(DriveTo(core, 12, 103.3, Beyond(6, 2)).kind, JobStep::Kind::kNone);
+  // On the way the job stands at the pose behind the object, the blade on.
+  core.OnJobProgress(14);
+  core.OnAroundStage(AroundStage::kOnWay);
+  EXPECT_EQ(core.RobotState().current_path_index, 26);
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_TRUE(core.FollowerActive());
+  core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 0, 13}, {1, 27, 60}}));
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnAroundStage(AroundStage::kBehind);
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_EQ(DriveTo(core, 30, 115, ObstacleSample{true, {}}).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.RobotState().current_path_index, 30);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  core.OnPose(PoseAt(16, 2));
+  core.OnLegEnded(LegEnd::kDone, 60, Reason("DONE", ""));
+  // The next lane ends where the planner cut it.
+  core.OnPose(PoseAt(1, 2.3));
+  const JobStep next = core.NextJobStep(140);
+  ASSERT_EQ(next.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(next.path.poses.size(), 14u);
+}
+
+// The way to the next piece of a cut is asked for before the piece ends, and taken as soon as it is there.
+TEST(LogicAhead, FromPieceToPieceItGoesOnWithoutAStop) {
+  TestCore core = OnTheWay();
+  Taken(core);
+  ASSERT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+  core.OnAroundStage(AroundStage::kBehind);
+  core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 0, 13}, {1, 27, 60}}));
+  core.OnPose(PoseAt(16, 2));
+  core.OnLegEnded(LegEnd::kDone, 60, Reason("DONE", ""));
+  core.OnPose(PoseAt(1, 2.3));
+  ASSERT_EQ(core.NextJobStep(140).kind, JobStep::Kind::kFollow);
+  const JobStep ask = DriveTo(core, 4, 141, Beyond(6, 2), 2.3);
+  ASSERT_EQ(ask.kind, JobStep::Kind::kAheadWay);
+  EXPECT_NEAR(ask.from->x, 4.25, 1e-9);
+  EXPECT_NEAR(ask.goal.x, 7.75, 1e-9);
+  ASSERT_EQ(ask.circles.size(), 1u);
+  EXPECT_EQ(DriveTo(core, 5, 141.1, Beyond(6, 2), 2.3).kind, JobStep::Kind::kNone);
+  core.OnAheadWay(WayFor(ask));
+  const JobStep on = DriveTo(core, 5, 141.2, Beyond(6, 2), 2.3);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollowOn);
+  EXPECT_EQ(on.leave, 13u);
+  EXPECT_EQ(on.join, 27u);
+  EXPECT_EQ(core.Circles().size(), 1u);
+  // No other cut for it.
+  EXPECT_EQ(DriveTo(core, 6, 141.3, Beyond(6, 2), 2.3).kind, JobStep::Kind::kNone);
+}
+
+// Persons and animals are never driven around, nor what nobody knows: the hold alone decides.
+TEST(LogicAhead, NothingIsPlannedOrTakenWithAnythingButObjectsAround) {
+  for (const char* kind : {"PERSON", "ANIMAL", "UNKNOWN"}) {
+    TestCore core = OnTheWay();
+    EXPECT_EQ(DriveTo(core, 8, 100, Beyond(6, 2, 7, kind)).kind, JobStep::Kind::kNone) << kind;
+    ObstacleSample both = Beyond(6, 2);
+    both.tracks.push_back(Beyond(12, 5, 8, kind).tracks[0]);
+    EXPECT_EQ(DriveTo(core, 8, 100.1, both).kind, JobStep::Kind::kNone) << kind;
+    // It comes once the way is there.
+    TestCore later = OnTheWay();
+    Asked(later);
+    for (double t = 100.1; t < 103.5; t += 0.1) {
+      EXPECT_EQ(DriveTo(later, 9, t, t < 102 ? Beyond(6, 2) : both).kind, JobStep::Kind::kNone) << kind << t;
+    }
+    EXPECT_TRUE(later.Circles().empty());
+    // The object turns out to be one.
+    TestCore turned = OnTheWay();
+    Asked(turned);
+    for (double t = 100.1; t < 103.5; t += 0.1) {
+      EXPECT_EQ(DriveTo(turned, 9, t, Beyond(6, 2, 7, t < 102 ? "OBJECT" : kind)).kind, JobStep::Kind::kNone) << kind;
+    }
+    EXPECT_TRUE(turned.Circles().empty());
+  }
+  // A track that cannot be read.
+  TestCore core = OnTheWay();
+  Asked(core);
+  ObstacleSample odd = Beyond(6, 2);
+  odd.tracks.push_back(Beyond(std::nan(""), 5, 8).tracks[0]);
+  for (double t = 100.1; t < 103.5; t += 0.1) {
+    EXPECT_EQ(DriveTo(core, 9, t, odd).kind, JobStep::Kind::kNone) << t;
+  }
+}
+
+TEST(LogicAhead, WithoutSightOrBelowAvoidNothingIsPlanned) {
+  TestCore core = OnTheWay();
+  ObstacleSample blind = Beyond(6, 2);
+  blind.sight = false;
+  EXPECT_EQ(DriveTo(core, 8, 100, blind).kind, JobStep::Kind::kNone);
+  TestCore stop = OnTheWay();
+  stop.SetObstacleMode(2, 3);
+  EXPECT_EQ(DriveTo(stop, 8, 100, Beyond(6, 2)).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(stop.GateSlow());
+  // The status stays away when the way is there.
+  TestCore gone = OnTheWay();
+  Asked(gone);
+  for (double t = 100.1; t < 102.95; t += 0.1) DriveTo(gone, 9, t, Beyond(6, 2));
+  gone.OnTick(104.5);
+  EXPECT_FALSE(gone.AheadDue(104.5, true));
+}
+
+// What moves is not taken: the time counts anew, and the way is asked for again where it is now.
+TEST(LogicAhead, AnObjectThatMovesIsAskedForAgain) {
+  TestCore core = OnTheWay();
+  const JobStep first = DriveTo(core, 6, 100, Beyond(6, 2));
+  ASSERT_EQ(first.kind, JobStep::Kind::kAheadWay);
+  // Not twice within a second, whatever it does.
+  EXPECT_EQ(DriveTo(core, 6, 100.5, Beyond(6.5, 2)).kind, JobStep::Kind::kNone);
+  const JobStep second = DriveTo(core, 6, 101.1, Beyond(6.5, 2));
+  ASSERT_EQ(second.kind, JobStep::Kind::kAheadWay);
+  EXPECT_NE(second.id, first.id);
+  // The late answer to the first question counts for nothing.
+  core.OnAheadWay(WayFor(first));
+  for (double t = 101.2; t < 103.45; t += 0.1) {
+    EXPECT_EQ(DriveTo(core, 7, t, Beyond(6.5, 2)).kind, JobStep::Kind::kNone) << t;
+  }
+  core.OnAheadWay(WayFor(second));
+  EXPECT_EQ(DriveTo(core, 7, 103.45, Beyond(6.5, 2)).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(DriveTo(core, 7, 103.6, Beyond(6.5, 2)).kind, JobStep::Kind::kFollowOn);
+}
+
+// An object that turns out bigger than the way was asked for is never passed on that way.
+TEST(LogicAhead, AWayIsTakenOnlyWhileTheObjectLiesWithinTheCircleAskedFor) {
+  TestCore core = OnTheWay();
+  Asked(core);
+  ObstacleSample big = Beyond(6, 2);
+  big.tracks[0].radius = 0.15;
+  for (double t = 100.1; t < 100.95; t += 0.1) DriveTo(core, 8, t, big);
+  // 0.05 m bigger and 0.04 m on: still within. 0.06 m on: asked for again.
+  big.tracks[0].x = 6.04;
+  EXPECT_EQ(DriveTo(core, 8, 101.1, big).kind, JobStep::Kind::kNone);
+  big.tracks[0].x = 6.06;
+  EXPECT_EQ(DriveTo(core, 8, 101.2, big).kind, JobStep::Kind::kAheadWay);
+}
+
+// Without a way nothing is asked again there: the mower waits before the object as ever, only without a second wait.
+TEST(LogicAhead, WithoutAWayItIsLeftToTheHold) {
+  TestCore core = OnTheWay();
+  const JobStep ask = DriveTo(core, 8, 100, Beyond(6, 2));
+  AheadWayAnswer no;
+  no.id = ask.id;
+  no.code = "NO_WAY";
+  core.OnAheadWay(no);
+  for (double t = 100.1; t < 104; t += 0.1) {
+    EXPECT_EQ(DriveTo(core, 9, t, Beyond(6, 2)).kind, JobStep::Kind::kNone) << t;
+  }
+  EXPECT_TRUE(core.GateSlow());
+  EXPECT_TRUE(core.Circles().empty());
+  core.OnObstacleStatus(ObjectAt(6, 2), 104.1);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  core.OnLegEnded(LegEnd::kCanceled, 12, Reason("CANCELED", ""));
+  const JobStep cut = core.NextJobStep(104.2);
+  ASSERT_EQ(cut.kind, JobStep::Kind::kCut);
+  EXPECT_FALSE(cut.from);
+}
+
+// The answer of the planner is looked at once more before the mower drives it with the blade on.
+TEST(LogicAhead, AWayThatDoesNotFitIsNotDriven) {
+  const auto driven = [](const std::function<void(std::vector<JobPose>&)>& change) {
+    TestCore core = OnTheWay();
+    const JobStep ask = DriveTo(core, 8, 100, Beyond(6, 2));
+    AheadWayAnswer answer = WayFor(ask);
+    change(answer.way);
+    core.OnAheadWay(answer);
+    for (double t = 100.1; t < 103.5; t += 0.1) {
+      if (DriveTo(core, 9, t, Beyond(6, 2)).kind == JobStep::Kind::kFollowOn) return true;
+    }
+    return false;
+  };
+  using Way = std::vector<JobPose>;
+  EXPECT_TRUE(driven([](Way&) {}));
+  EXPECT_FALSE(driven([](Way& way) { way.clear(); }));
+  EXPECT_FALSE(driven([](Way& way) { way.front().x -= 0.2; }));
+  EXPECT_FALSE(driven([](Way& way) { way.back().y += 0.2; }));
+  EXPECT_FALSE(driven([](Way& way) { way.back().heading = 3.0; }));
+  EXPECT_FALSE(driven([](Way& way) { way[2].x = std::nan(""); }));
+  EXPECT_FALSE(driven([](Way& way) { way[2].y = std::nan(""); }));
+  EXPECT_FALSE(driven([](Way& way) { way[2].heading = std::nan(""); }));
+  EXPECT_FALSE(driven([](Way& way) { way[2].y = 2.55; })) << "through the circle";
+  EXPECT_FALSE(driven([](Way& way) {
+    way[1].heading = way[2].heading = M_PI;
+  })) << "backwards";
+}
+
+// The circles kept are looked at too, not only the new one.
+TEST(LogicAhead, AWayThroughAnObjectPassedBeforeIsNotDriven) {
+  for (const double y : {3.2, 2.0}) {
+    TestCore core = OnTheWay();
+    Taken(core);
+    ASSERT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+    core.OnAroundStage(AroundStage::kBehind);
+    core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 0, 13}, {1, 27, 60}}));
+    ObstacleSample both = Beyond(6, 2);
+    both.tracks.push_back(Beyond(12, 2, 8).tracks[0]);
+    const JobStep ask = DriveTo(core, 30, 120, both);
+    ASSERT_EQ(ask.kind, JobStep::Kind::kAheadWay);
+    EXPECT_EQ(ask.circles.size(), 2u);
+    AheadWayAnswer answer = WayFor(ask);
+    answer.way.front().heading = M_PI;
+    answer.way.insert(answer.way.begin() + 1, At(6.1, y, M_PI));
+    core.OnAheadWay(answer);
+    bool driven = false;
+    for (double t = 120.1; t < 123.5; t += 0.1) {
+      driven = driven || DriveTo(core, 31, t, both).kind == JobStep::Kind::kFollowOn;
+    }
+    EXPECT_EQ(driven, y > 3) << y;
+  }
+}
+
+// Beside the lane: nothing to drive around, the mower goes by with the object kept in mind.
+TEST(LogicAhead, AnObjectBesideTheLaneIsPassedWithoutAQuestion) {
+  TestCore core = OnTheWay();
+  const ObstacleSample beside = Beyond(6, 1.55);
+  for (double t = 100; t < 102.95; t += 0.1) {
+    EXPECT_EQ(DriveTo(core, 8, t, beside).kind, JobStep::Kind::kNone) << t;
+  }
+  EXPECT_TRUE(core.GateSlow());
+  const JobStep on = DriveTo(core, 9, 103.05, beside);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollowOn);
+  EXPECT_TRUE(on.way.empty());
+  EXPECT_EQ(on.path.poses.size(), 61u);
+  EXPECT_EQ(core.Circles().size(), 1u);
+  // Farther beside it is none of its business.
+  TestCore far = OnTheWay();
+  for (double t = 100; t < 104; t += 0.1) {
+    EXPECT_EQ(DriveTo(far, 8, t, Beyond(6, 1.3)).kind, JobStep::Kind::kNone) << t;
+  }
+  EXPECT_FALSE(far.GateSlow());
+}
+
+// Passed by from what was seen far off, and nearer by it lies closer to the lane: held for or planned anew.
+TEST(LogicAhead, AnObjectThatLiesCloserThanItLookedIsNotPassed) {
+  TestCore core = OnTheWay();
+  for (double t = 100; t < 102.95; t += 0.1) DriveTo(core, 8, t, Beyond(6, 1.55));
+  ASSERT_EQ(DriveTo(core, 9, 103.05, Beyond(6, 1.55)).kind, JobStep::Kind::kFollowOn);
+  TestCore near = OnTheWay();
+  for (double t = 100; t < 102.95; t += 0.1) DriveTo(near, 8, t, Beyond(6, 1.55));
+  ASSERT_EQ(DriveTo(near, 9, 103.05, Beyond(6, 1.55)).kind, JobStep::Kind::kFollowOn);
+  // 0.1 m closer to the lane, beyond the stop zone still: the way around it is asked for.
+  JobStep step;
+  for (double t = 103.1; t < 104.5 && step.kind != JobStep::Kind::kAheadWay; t += 0.1) {
+    step = DriveTo(core, 10, t, Beyond(6, 1.65), 2, false);
+  }
+  EXPECT_EQ(step.kind, JobStep::Kind::kAheadWay);
+  EXPECT_EQ(step.circles.size(), 1u);
+  // In the stop zone: held as ever.
+  near.OnObstacleStatus(ObjectAt(6, 1.65), 103.2);
+  EXPECT_EQ(near.RobotState().state, "PAUSED");
+}
+
+// Far off its place settles from image to image: a new path at most once a second, nearby at once.
+TEST(LogicAhead, FarOffTheObjectPassedGetsANewPathOnceASecond) {
+  for (const int index : {9, 16}) {
+    TestCore core = OnTheWay();
+    for (double t = 100; t < 102.95; t += 0.1) DriveTo(core, index - 1, t, Beyond(6, 1.55));
+    ASSERT_EQ(DriveTo(core, index, 103.05, Beyond(6, 1.55)).kind, JobStep::Kind::kFollowOn);
+    double t = 103.1;
+    while (t < 105 && DriveTo(core, index, t, Beyond(6.06, 1.55), 2, false).kind != JobStep::Kind::kFollowOn) t += 0.1;
+    EXPECT_NEAR(t, index == 9 ? 104.1 : 103.1, 0.06) << index;
+    EXPECT_EQ(core.Circles().size(), 1u);
+  }
+}
+
+// Where the lane turns on the spot the body needs its turning circle, not only its place before and after the turn.
+TEST(LogicAhead, AnObjectInTheTurnOfACornerIsDrivenAround) {
+  for (const bool corner : {true, false}) {
+    JobPath path;
+    for (int i = 0; i <= 16; ++i) path.poses.push_back(At(1 + 0.25 * i, 2, 0));
+    for (int i = 0; i <= 40; ++i) {
+      path.poses.push_back(corner ? At(5, 2 + 0.25 * i, M_PI / 2) : At(5 + 0.25 * i, 2, 0));
+    }
+    for (JobPose& pose : path.poses) pose.kind = kSegmentLane;
+    TestCore core = OnTheWay({path});
+    JobStep step;
+    for (double t = 100; t < 103.2 && step.kind == JobStep::Kind::kNone; t += 0.1) {
+      step = DriveTo(core, 5, t, Beyond(5.48, 1.52));
+    }
+    EXPECT_EQ(step.kind, corner ? JobStep::Kind::kAheadWay : JobStep::Kind::kFollowOn) << corner;
+  }
+}
+
+// More circles than the planner takes: the objects hold the mower.
+TEST(LogicAhead, NoMoreObjectsThanThePlannerTakes) {
+  for (const int count : {15, 16}) {
+    TestCore core = OnTheWay();
+    ObstacleSample sample{true, {}};
+    for (int i = 0; i < count; ++i) sample.tracks.push_back(Beyond(6 + 0.01 * i, 2, 20 + i).tracks[0]);
+    EXPECT_EQ(DriveTo(core, 6, 100, sample).kind, count == 15 ? JobStep::Kind::kAheadWay : JobStep::Kind::kNone);
+  }
+}
+
+TEST(LogicAhead, TooNearItIsLeftToTheHold) {
+  // Already where the way would have to begin.
+  TestCore core = OnTheWay();
+  EXPECT_EQ(DriveTo(core, 15, 100, Beyond(6, 2)).kind, JobStep::Kind::kNone);
+  // There when the object stood long enough.
+  TestCore late = OnTheWay();
+  Asked(late);
+  for (double t = 100.1; t < 104; t += 0.1) {
+    EXPECT_EQ(DriveTo(late, t < 102 ? 9 : 14, t, Beyond(6, 2)).kind, JobStep::Kind::kNone) << t;
+  }
+  EXPECT_TRUE(late.Circles().empty());
+  // So near that the follower would get it behind where it begins, 4.5 m along the lane.
+  for (const double x : {4.3, 4.4}) {
+    TestCore close = OnTheWay();
+    Asked(close);
+    for (double t = 100.1; t < 102.95; t += 0.1) DriveTo(close, 9, t, Beyond(6, 2));
+    close.OnPose(PoseAt(x, 2));
+    close.OnJobProgress(13);
+    close.OnObstacleStatus(Beyond(6, 2), 103.05);
+    EXPECT_EQ(close.AheadDue(103.05, true), x < 4.35) << x;
+  }
+}
+
+// Nothing is asked for or taken once anything else decides about the mower.
+TEST(LogicAhead, WhateverStopsTheMowerEndsTheQuestion) {
+  const std::vector<std::pair<const char*, std::function<void(TestCore&)>>> causes = {
+      {"pause", [](TestCore& core) { core.OnAction("mowing.pause"); }},
+      {"emergency",
+       [](TestCore& core) {
+         HardwareSnapshot hw = Healthy();
+         hw.emergency = true;
+         core.OnHardwareStatus(hw);
+       }},
+      {"position", [](TestCore& core) { core.OnPose(PoseAt(3, 2, 0.5f)); }},
+      {"skip path", [](TestCore& core) { core.OnAction("mowing.skip_path"); }},
+      {"skip area", [](TestCore& core) { core.OnAction("mowing.skip_area"); }},
+      {"stop", [](TestCore& core) { core.OnAction("mowing.abort"); }},
+      {"turn slid", [](TestCore& core) { core.OnTurnBack(true); }},
+      {"outside",
+       [](TestCore& core) {
+         core.OnDrivableAreas({{{0, 2.3}, {20, 2.3}, {20, 8}, {0, 8}}}, {});
+         core.OnPose(PoseAt(3.25, 2));
+       }},
+  };
+  for (const auto& [name, stop] : causes) {
+    TestCore core = OnTheWay();
+    Asked(core);
+    for (double t = 100.1; t < 102.95; t += 0.1) DriveTo(core, 9, t, Beyond(6, 2));
+    core.OnObstacleStatus(Beyond(6, 2), 103.05);
+    ASSERT_TRUE(core.AheadDue(103.05, true)) << name;
+    stop(core);
+    EXPECT_FALSE(core.AheadDue(103.06, true)) << name;
+    EXPECT_EQ(core.NextAheadStep(103.06, true).kind, JobStep::Kind::kNone) << name;
+    EXPECT_TRUE(core.Circles().empty()) << name;
+  }
+}
+
+// Stopped on the way around, the mower goes on around the object to where the way joined the path, the blade on.
+TEST(LogicAhead, StoppedOnTheWayItGoesOnAsADetour) {
+  TestCore core = OnTheWay();
+  ASSERT_EQ(Taken(core).kind, JobStep::Kind::kFollowOn);
+  core.OnAroundStage(AroundStage::kOnWay);
+  core.OnPose(PoseAt(5.5, 2.8));
+  ObstacleSample person = Beyond(6, 2);
+  person.tracks.push_back(ObjectAt(6.5, 2.8, 9, "PERSON").tracks[0]);
+  core.OnObstacleStatus(person, 108);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  EXPECT_FALSE(core.GateGo());
+  EXPECT_FALSE(core.BladeWanted());
+  core.OnLegEnded(LegEnd::kCanceled, 14, Reason("CANCELED", ""));
+  for (double t = 108.1; t < 125; t += 0.1) core.OnObstacleStatus(Beyond(6, 2), t);
+  ASSERT_EQ(core.RobotState().state, "MOWING");
+  const JobStep detour = core.NextJobStep(126);
+  ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_NEAR(detour.goal.x, 7.5, 1e-9);
+  EXPECT_FALSE(detour.area_id.empty());
+}
+
+// The way keeps more off the object than the lanes do: it was planned for a wider circle.
+TEST(LogicAhead, OnTheWayTheObjectHoldsOnceItLiesOutsideTheCircleAskedFor) {
+  TestCore core = OnTheWay();
+  ASSERT_EQ(Taken(core).kind, JobStep::Kind::kFollowOn);
+  core.OnObstacleStatus(ObjectAt(6.08, 2), 103.2);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  core.OnObstacleStatus(ObjectAt(6.12, 2), 103.3);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+}
+
+// What looked like an object from afar and turns out to be an animal holds the mower, circle or not.
+TEST(LogicAhead, AnObjectThatTurnsOutToBeAnAnimalHoldsOnTheWay) {
+  for (const char* kind : {"OBJECT", "ANIMAL", "PERSON"}) {
+    TestCore core = OnTheWay();
+    ASSERT_EQ(Taken(core).kind, JobStep::Kind::kFollowOn);
+    core.OnAroundStage(AroundStage::kOnWay);
+    core.OnPose(PoseAt(5.0, 2.6));
+    core.OnObstacleStatus(ObjectAt(6, 2, 7, kind), 106);
+    EXPECT_EQ(core.RobotState().state, std::string(kind) == "OBJECT" ? "MOWING" : "PAUSED") << kind;
+    EXPECT_EQ(core.BladeWanted(), std::string(kind) == "OBJECT") << kind;
+  }
+}
+
+// Before the way begins it stops on the lane and goes on along it.
+TEST(LogicAhead, StoppedBeforeTheWayItGoesOnAlongTheLane) {
+  TestCore core = OnTheWay();
+  ASSERT_EQ(Taken(core).kind, JobStep::Kind::kFollowOn);
+  ASSERT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 0, 13}}));
+  core.OnAction("mowing.pause");
+  core.OnLegEnded(LegEnd::kCanceled, 12, Reason("CANCELED", ""));
+  core.OnPose(PoseAt(4, 2));
+  core.OnAction("mowing.continue");
+  const JobStep on = core.NextJobStep(110);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(on.start_index, 12u);
+  // Up to where it leaves the lane.
+  EXPECT_EQ(on.path.poses.size(), 15u);
+}
+
+// A cut that fails or does not begin where it was asked for leaves the pieces the logic cut itself.
+TEST(LogicAhead, ACutThatDoesNotFitLeavesThePiecesAsTheyAre) {
+  CutAnswer failed;
+  failed.code = "SEARCH_LIMIT";
+  for (const CutAnswer& answer : {failed, Pieces({}), Pieces({{0, 30, 60}}), Pieces({{0, 20, 60}}),
+                                  Pieces({{0, 26, 90}})}) {
+    TestCore core = OnTheWay();
+    Taken(core);
+    ASSERT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+    core.OnCutAnswer(answer);
+    EXPECT_EQ(core.Circles().size(), 1u);
+    EXPECT_EQ(DriveTo(core, 12, 103.3, Beyond(6, 2)).kind, JobStep::Kind::kNone);
+    core.OnAroundStage(AroundStage::kBehind);
+    core.OnPose(PoseAt(16, 2));
+    core.OnLegEnded(LegEnd::kDone, 60, Reason("DONE", ""));
+    core.OnPose(PoseAt(1, 2.3));
+    const JobStep next = core.NextJobStep(140);
+    ASSERT_EQ(next.kind, JobStep::Kind::kFollow);
+    EXPECT_EQ(next.path.poses.size(), 16u);
+  }
+}
+
+// The cut gives the piece another end than the follower was given: it gets the rest of it on the way.
+TEST(LogicAhead, AnotherEndOfThePieceIsFollowedOnTo) {
+  TestCore core = OnTheWay();
+  Taken(core);
+  ASSERT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+  core.OnCutAnswer(Pieces({{0, 26, 50}, {1, 0, 13}}));
+  EXPECT_EQ(DriveTo(core, 12, 103.3, Beyond(6, 2)).kind, JobStep::Kind::kNone);
+  core.OnAroundStage(AroundStage::kBehind);
+  // Not while a turn on the spot slid and the mower drives back to its place, nor until the blade runs again.
+  core.OnTurnBack(true);
+  EXPECT_EQ(DriveTo(core, 30, 109, ObstacleSample{true, {}}).kind, JobStep::Kind::kNone);
+  core.OnTurnBack(false);
+  EXPECT_EQ(DriveTo(core, 30, 109.1, ObstacleSample{true, {}}).kind, JobStep::Kind::kNone);
+  core.OnHardwareStatus(Blade(0));
+  core.OnHardwareStatus(Blade(2900));
+  for (double t = 109.2; t < 115; t += 0.5) core.OnTick(t);
+  const JobStep on = DriveTo(core, 30, 115, ObstacleSample{true, {}});
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollowOn);
+  EXPECT_TRUE(on.way.empty());
+  EXPECT_EQ(on.path.poses.size(), 51u);
+  EXPECT_EQ(on.start_index, 30u);
+  EXPECT_EQ(DriveTo(core, 31, 115.1, ObstacleSample{true, {}}).kind, JobStep::Kind::kNone);
+}
+
+// A late cut never leads along the lane through the object: without the piece the mower is on it changes nothing there.
+TEST(LogicAhead, ACutWithoutThePieceTheMowerIsOnChangesNothingOnIt) {
+  TestCore core = OnTheWay();
+  Taken(core);
+  ASSERT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+  core.OnAroundStage(AroundStage::kBehind);
+  core.OnPose(PoseAt(16, 2));
+  core.OnLegEnded(LegEnd::kDone, 60, Reason("DONE", ""));
+  // The answer comes on the next lane, up to pose 15 as the logic cut it.
+  core.OnPose(PoseAt(1, 2.3));
+  JobStep lane = core.NextJobStep(140);
+  ASSERT_EQ(lane.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(lane.path.poses.size(), 16u);
+  core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 30, 60}}));
+  for (int i = 1; i < 15; ++i) {
+    const JobStep step = DriveTo(core, i, 141 + i, ObstacleSample{true, {}}, 2.3);
+    if (step.kind == JobStep::Kind::kFollowOn) {
+      EXPECT_FALSE(step.way.empty());
+      EXPECT_LE(step.leave, 15u);
+    }
+  }
+  core.OnPose(PoseAt(4.75, 2.3));
+  core.OnLegEnded(LegEnd::kDone, 15, Reason("DONE", ""));
+  const JobStep detour = core.NextJobStep(160);
+  ASSERT_EQ(detour.kind, JobStep::Kind::kDetour);
+  EXPECT_NEAR(detour.goal.x, 8.5, 1e-9);
+}
+
+// A piece the logic cut without a look at the ways that none leads to: the planner cuts the plan, nothing else is lost.
+TEST(LogicAhead, WithoutAWayToAPieceOfItsOwnCutThePlannerCuts) {
+  TestCore core = OnTheWay();
+  Taken(core);
+  core.OnAroundStage(AroundStage::kOnWay);
+  core.OnLegEnded(LegEnd::kCanceled, 14, Reason("CANCELED", ""));
+  ASSERT_EQ(core.NextJobStep(110).kind, JobStep::Kind::kDetour);
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  ASSERT_EQ(core.NextJobStep(111).kind, JobStep::Kind::kDetour);
+  core.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  EXPECT_EQ(core.NextJobStep(112).kind, JobStep::Kind::kCut);
+  EXPECT_EQ(core.Circles().size(), 1u);
+  // None to a piece of the planner's cut either: the objects hold the mower like stop from then on.
+  core.OnCutAnswer(Pieces({{0, 30, 60}, {1, 0, 13}}));
+  for (int i = 0; i < 2; ++i) {
+    ASSERT_EQ(core.NextJobStep(113 + i).kind, JobStep::Kind::kDetour);
+    core.OnLegEnded(LegEnd::kNoWay, 0, Reason("TRANSIT_FAILED", "no way"));
+  }
+  EXPECT_TRUE(core.Circles().empty());
+  core.OnPose(PoseAt(8.5, 2));
+  JobStep step = core.NextJobStep(116);
+  if (step.kind == JobStep::Kind::kApproach) {
+    core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+    step = core.NextJobStep(117);
+  }
+  ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(DriveTo(core, 31, 118, Beyond(12, 2, 8)).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(core.GateSlow());
+}
+
+namespace {
+
+// On the second lane up to pose 15 as the logic cut it, the cut of the planner still on its way.
+TestCore OnTheNextLane() {
+  TestCore core = OnTheWay();
+  Taken(core);
+  EXPECT_EQ(DriveTo(core, 11, 103.2, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+  core.OnAroundStage(AroundStage::kBehind);
+  core.OnPose(PoseAt(16, 2));
+  core.OnLegEnded(LegEnd::kDone, 60, Reason("DONE", ""));
+  core.OnPose(PoseAt(1, 2.3));
+  EXPECT_EQ(core.NextJobStep(140).path.poses.size(), 16u);
+  return core;
+}
+
+}  // namespace
+
+// The cut comes at the very end of a piece and leaves more of it: none of it is lost.
+TEST(LogicAhead, AtItsEndAPieceTheCutMadeLongerGoesOn) {
+  TestCore core = OnTheNextLane();
+  core.OnPose(PoseAt(4.75, 2.3));
+  core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 0, 20}, {1, 30, 60}}));
+  core.OnLegEnded(LegEnd::kDone, 15, Reason("DONE", ""));
+  const JobStep rest = core.NextJobStep(160);
+  ASSERT_EQ(rest.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(rest.start_index, 15u);
+  EXPECT_EQ(rest.path.poses.size(), 21u);
+}
+
+// The cut has no piece where the way the mower took meanwhile joins the path: asked for again from there.
+TEST(LogicAhead, ACutThatMissesTheWayTakenMeanwhileIsAskedForAgain) {
+  TestCore core = OnTheNextLane();
+  const ObstacleSample clear{true, {}};
+  const JobStep ask = DriveTo(core, 4, 141, clear, 2.3, false);
+  ASSERT_EQ(ask.kind, JobStep::Kind::kAheadWay);
+  core.OnAheadWay(WayFor(ask));
+  const JobStep on = DriveTo(core, 5, 141.2, clear, 2.3, false);
+  ASSERT_EQ(on.kind, JobStep::Kind::kFollowOn);
+  EXPECT_FALSE(on.way.empty());
+  core.OnCutAnswer(Pieces({{0, 26, 60}, {1, 0, 13}, {1, 30, 60}}));
+  const JobStep cut = DriveTo(core, 6, 141.3, clear, 2.3);
+  ASSERT_EQ(cut.kind, JobStep::Kind::kCut);
+  EXPECT_EQ(cut.start_index, on.join);
+}
+
+// A follower that does not take the path in place of the other one is not asked again on it.
+TEST(LogicAhead, AFollowerThatRefusesIsNotAskedAgainOnThePath) {
+  TestCore core = OnTheWay();
+  Taken(core);
+  core.OnLegEnded(LegEnd::kCanceled, 10, Reason("FOLLOWER_KEEPS_PATH", ""));
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  const JobStep rest = core.NextJobStep(106);
+  ASSERT_EQ(rest.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(rest.path.poses.size(), 15u);
+  EXPECT_EQ(DriveTo(core, 11, 107, Beyond(6, 2)).kind, JobStep::Kind::kCut);
+  EXPECT_EQ(DriveTo(core, 12, 107.1, Beyond(6, 2)).kind, JobStep::Kind::kNone);
+}
+
+// A new plan forgets the way asked for and the places without one.
+TEST(LogicAhead, ANewPlanBeginsAnew) {
+  TestCore core = OnTheWay();
+  const JobStep ask = DriveTo(core, 8, 100, Beyond(6, 2));
+  AheadWayAnswer no;
+  no.id = ask.id;
+  no.code = "NO_WAY";
+  core.OnAheadWay(no);
+  EXPECT_EQ(DriveTo(core, 8, 101.5, Beyond(6, 2)).kind, JobStep::Kind::kNone);
+  auto garden = Garden();
+  garden[0].shape = 1;
+  core.OnMowMap(garden, Reason());
+  core.OnLegEnded(LegEnd::kCanceled, 8, Reason("CANCELED", ""));
+  core.OnAction("mowing.continue");
+  ASSERT_EQ(core.NextJobStep(110).kind, JobStep::Kind::kPlan);
+  core.OnJobPlanned({LongLane(2, 61), LongLane(2.3, 61)}, "fp");
+  JobStep step = core.NextJobStep(110);
+  if (step.kind == JobStep::Kind::kApproach) {
+    core.OnLegEnded(LegEnd::kDone, 0, Reason("DONE", ""));
+    step = core.NextJobStep(111);
+  }
+  ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
+  EXPECT_EQ(DriveTo(core, 8, 112, Beyond(6, 2)).kind, JobStep::Kind::kAheadWay);
+}

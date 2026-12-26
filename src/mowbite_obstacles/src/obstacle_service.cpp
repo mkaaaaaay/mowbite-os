@@ -164,25 +164,36 @@ void ObstacleService::SetModeMax(int mode_max) {
   if (!PhotosWanted()) images_.clear();
 }
 
+bool ObstacleService::Circled(uint32_t entry) const {
+  return std::any_of(circles_.begin(), circles_.end(), [entry](const auto& circle) { return circle.second == entry; });
+}
+
 void ObstacleService::OnAction(uint32_t track, const std::string& action, double keep_out_r, double left_out,
                                const std::string& area_id, const std::string& area_name) {
   const auto circle = circles_.find(track);
   if (action == "avoided" && !(keep_out_r > 0.0)) {
     if (circle == circles_.end()) return;
-    list_.SetCircle(circle->second, std::nullopt, std::nullopt);
+    const uint32_t id = circle->second;
     circles_.erase(circle);
+    // Made anew around it under another track: that one stays.
+    if (Circled(id)) return;
+    list_.SetCircle(id, std::nullopt, std::nullopt);
     dirty_ = true;
     return;
   }
   const Entry* entry = list_.Get(list_.EntryOf(track));
   if (mode() == Mode::kOff || !entry) return;
   if (action == "avoided") {
+    // Told once: a circle made anew as the mower gets nearer changes the entry alone.
+    const bool told = Circled(entry->id);
     circles_[track] = entry->id;
     list_.SetCircle(entry->id, keep_out_r, left_out);
-    events_.push_back({"OBSTACLE_AVOIDED",
-                       {{"obstacle_id", entry->id}, {"area_id", area_id}, {"area_name", area_name}, {"x", entry->x},
-                        {"y", entry->y}, {"keep_out_r", std::round(keep_out_r * 1000.0) / 1000.0},
-                        {"left_out", std::round(left_out * 100.0) / 100.0}}});
+    if (!told) {
+      events_.push_back({"OBSTACLE_AVOIDED",
+                         {{"obstacle_id", entry->id}, {"area_id", area_id}, {"area_name", area_name}, {"x", entry->x},
+                          {"y", entry->y}, {"keep_out_r", std::round(keep_out_r * 1000.0) / 1000.0},
+                          {"left_out", std::round(left_out * 100.0) / 100.0}}});
+    }
     dirty_ = true;
   }
   // An entry keeps the most the mower did about it.

@@ -10,11 +10,7 @@
 
 namespace mowbite_logic {
 
-namespace {
-
-// The follow step from the foot of (x, y) on the stretch of its path after start_index: the first pose moves there,
-// or the step starts at the next pose when the foot lies within kBackDone of it; a foot before it changes nothing.
-void StartAtFoot(JobStep* step, double x, double y) {
+void MowingPart::StartAtFoot(JobStep* step, double x, double y) {
   std::vector<JobPose>& poses = step->path.poses;
   const size_t i = step->start_index;
   if (i + 1 >= poses.size()) return;
@@ -31,8 +27,6 @@ void StartAtFoot(JobStep* step, double x, double y) {
   a.x += (b.x - a.x) * along / length;
   a.y += (b.y - a.y) * along / length;
 }
-
-}  // namespace
 
 std::string MowingPart::ReadStartRequest(CoreFacts core, const json& params, StartRequest* request,
                                          std::string* field) const {
@@ -109,6 +103,7 @@ void MowingPart::PrepareStart(CoreAccess core) {
   cutting_added_.clear();
   recut_ = detour_ = hold_on_lane_ = avoid_failed_ = false;
   cut_retries_ = 0;
+  DropAhead();
   lost_at_.reset();
   lost_times_ = 0;
 }
@@ -144,6 +139,7 @@ void MowingPart::DropPlan() {
   resume_.reset();
   no_start_.reset();
   follow_of_.reset();
+  DropAhead();
 }
 
 void MowingPart::ApplySkips(CoreAccess core) {
@@ -541,6 +537,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   // A piece of a cut ends where it does.
   const JobPiece* piece = PieceOfCut();
   if (piece && piece->last + 1 < step.path.poses.size()) step.path.poses.resize(piece->last + 1);
+  follow_to_ = step.path.poses.size() - 1;
   step.start_index = from;
   if (resume || before) StartAtFoot(&step, pose_now->x, pose_now->y);
   follow_start_ = step.start_index;
@@ -616,16 +613,21 @@ JobStep MowingPart::CutStep(CoreAccess core, std::vector<AvoidCircle> added) {
   way_on_.reset();
   // From before the pose of the job only at once: after the cut the mower may stand elsewhere.
   if (resume_ && resume_->from < job_.progress().index) resume_.reset();
+  leg_ = Leg::kCutting;
+  cutting_ahead_ = cut_open_ = false;
+  return AskCut(core, std::move(added), static_cast<size_t>(job_.progress().index));
+}
+
+JobStep MowingPart::AskCut(CoreFacts core, std::vector<AvoidCircle> added, size_t from) {
   JobStep step;
   step.kind = JobStep::Kind::kCut;
   step.area_id = job_.CurrentArea()->id;
   for (int p = job_.progress().path; const JobPath* path = job_.Path(p); ++p) step.paths.push_back(*path);
-  step.start_index = static_cast<size_t>(job_.progress().index);
-  step.circles = core.obstacle_part().circles();
-  step.circles.insert(step.circles.end(), added.begin(), added.end());
+  step.start_index = from;
+  step.circles = core.obstacle_part().CirclesWith(added);
   cutting_added_ = std::move(added);
   cutting_at_ = job_.progress();
-  leg_ = Leg::kCutting;
+  cutting_at_.index = static_cast<int>(from);
   return step;
 }
 
@@ -643,7 +645,12 @@ void MowingPart::DropCut(CoreAccess core, const std::string& why) {
 }
 
 void MowingPart::OnCutAnswer(CoreAccess core, const CutAnswer& given) {
-  if (core.state() != State::kMowing || leg_ != Leg::kCutting) return;
+  if (core.state() != State::kMowing) return;
+  if (cutting_ahead_) {
+    OnCutAhead(core, given);
+    return;
+  }
+  if (leg_ != Leg::kCutting) return;
   leg_ = Leg::kNone;
   CutAnswer answer = given;
   for (JobPiece& piece : answer.pieces) piece.path += cutting_at_.path;
@@ -702,7 +709,10 @@ void MowingPart::OnCutAnswer(CoreAccess core, const CutAnswer& given) {
   detour_blade_off_ = false;
   approached_ = false;
   if (!around) return;
-  const double left_out = LeftOut(*cut_);
+  GoAround(core, added, LeftOut(*cut_));
+}
+
+void MowingPart::GoAround(CoreAccess core, const std::vector<AvoidCircle>& added, double left_out) {
   const JobArea* area = job_.CurrentArea();
   core.obstacle_part().Avoid(added);
   for (size_t i = 0; i < added.size(); ++i) {
@@ -734,11 +744,7 @@ bool MowingPart::PiecesFit(const std::vector<JobPiece>& pieces) const {
 void MowingPart::FollowCut() {
   // NOLINTNEXTLINE(bugprone-unchecked-optional-access): called with a cut
   std::vector<JobPiece>& pieces = *cut_;
-  const auto behind = [this](const JobPiece& piece) {
-    const JobProgress& at = job_.progress();
-    return piece.path < at.path || (piece.path == at.path && static_cast<int>(piece.last) <= at.index);
-  };
-  while (!pieces.empty() && behind(pieces.front())) pieces.erase(pieces.begin());
+  while (!pieces.empty() && PieceBehind(pieces.front())) pieces.erase(pieces.begin());
   if (pieces.empty()) {
     while (job_.HasPlan() && !job_.Retry()) job_.PathDone();
     cut_.reset();
@@ -755,6 +761,11 @@ void MowingPart::FollowCut() {
   detour_ = true;
   detour_blade_off_ = false;
   approached_ = false;
+}
+
+bool MowingPart::PieceBehind(const JobPiece& piece) const {
+  const JobProgress& at = job_.progress();
+  return piece.path < at.path || (piece.path == at.path && static_cast<int>(piece.last) <= at.index);
 }
 
 const JobPiece* MowingPart::PieceOfCut() const {
@@ -791,6 +802,7 @@ void MowingPart::OnJobPlanned(CoreAccess core, std::vector<JobPath> paths, const
   approached_ = false;
   no_start_.reset();
   follow_of_.reset();
+  DropAhead();
   // A new plan is cut by the circles kept before the first leg.
   cut_.reset();
   detour_ = false;
@@ -970,6 +982,9 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   const bool approach = leg_ == Leg::kApproach || detour;
   const bool in_area = std::exchange(way_in_area_, false);
   leg_ = Leg::kNone;
+  // What the follower did not take is not tried again on this path.
+  if (std::exchange(around_, std::nullopt) && reason.code == "FOLLOWER_KEEPS_PATH") ahead_off_ = job_.progress().path;
+  ahead_.reset();
   if (back) {
     if (skip_area_ || skip_path_) {
       ApplySkips(core);
@@ -1045,13 +1060,17 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
       } else if (follow) {
         const JobPath* path = job_.CurrentPath();
         const JobPiece* piece = PieceOfCut();
-        if (piece && path && piece->last + 1 < path->poses.size()) {
+        // A cut made meanwhile may leave more of the path than the follower had: on there, FollowCut finds the way.
+        const bool more = piece && follow_to_ < piece->last;
+        if (more) {
+          job_.OnIndex(follow_to_);
+        } else if (piece && path && piece->last + 1 < path->poses.size()) {
           // The piece ends before its path: poses left out come next.
           cut_->erase(cut_->begin());
         } else {
           job_.PathDone();
         }
-        approached_ = false;
+        approached_ = more;
         // The area done: off while the next one is planned and approached.
         if (!job_.HasPlan()) blade_carry_ = false;
         core.CheckpointNow();
@@ -1095,6 +1114,11 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
     case LegEnd::kFailed: {
       approached_ = false;
       // No way to the next piece at all: nothing more is left out, the objects hold the mower like stop.
+      if (detour && cut_open_ && (end == LegEnd::kNoWay || GoalBarred(reason))) {
+        // Cut without a look at the ways: the planner leaves out what none leads to.
+        recut_ = true;
+        break;
+      }
       if (detour && (end == LegEnd::kNoWay || GoalBarred(reason))) {
         avoid_failed_ = true;
         DropCut(core, "no way around the obstacle to the rest of the area");
@@ -1537,6 +1561,7 @@ void MowingPart::Leave(CoreAccess core) {
   cutting_added_.clear();
   recut_ = detour_ = hold_on_lane_ = avoid_failed_ = false;
   cut_retries_ = 0;
+  DropAhead();
   back_.reset();
   resume_.reset();
   way_on_.reset();

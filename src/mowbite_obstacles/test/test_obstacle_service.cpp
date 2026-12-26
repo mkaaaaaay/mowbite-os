@@ -255,6 +255,10 @@ TEST_F(ServiceTest, ACircleDrivenAroundStandsInTheEntryUntilItGoes) {
   EXPECT_EQ(events[0].second["keep_out_r"], 0.5);
   EXPECT_EQ(events[0].second["x"], entry["x"]);
   EXPECT_EQ(events[0].second["severity"], "info");
+  // A circle made anew around it: in the entry, not told again.
+  service->OnAction(track, "avoided", 0.55, 1.5, "lawn", "Lawn");
+  EXPECT_EQ(Call("vision.obstacles.list")["obstacles"][0]["keep_out_r"], 0.55);
+  EXPECT_TRUE(Types().empty());
   // The track ended; the circle goes all the same, without an event.
   service->OnEnded({track});
   service->OnAction(track, "avoided");
@@ -263,6 +267,29 @@ TEST_F(ServiceTest, ACircleDrivenAroundStandsInTheEntryUntilItGoes) {
   EXPECT_TRUE(entry["left_out"].is_null());
   EXPECT_EQ(entry["action"], "avoided");
   EXPECT_TRUE(Types().empty());
+}
+
+// The same object under a new track: told once, and its entry keeps the circle made last.
+TEST_F(ServiceTest, ACircleMadeAnewUnderAnotherTrackIsNotToldAgain) {
+  service->SetMode(1);
+  Feed(kT, {Ball()});
+  Feed(kT + 0.2, {Ball()});
+  const uint32_t track = tracker.tracks().begin()->first;
+  service->OnAction(track, "avoided", 0.5, 1.25, "lawn", "Lawn");
+  double t = kT + 0.4;
+  while (!tracker.tracks().empty() && t < kT + 60) Feed(t += 0.2);
+  Feed(t + 0.2, {Ball()});
+  Feed(t + 0.4, {Ball()});
+  const uint32_t anew = tracker.tracks().begin()->first;
+  ASSERT_NE(anew, track);
+  ASSERT_EQ(Call("vision.obstacles.list")["obstacles"].size(), 1u);
+  Types();
+  service->OnAction(anew, "avoided", 0.55, 1.5, "lawn", "Lawn");
+  EXPECT_TRUE(Types().empty());
+  service->OnAction(track, "avoided");
+  EXPECT_EQ(Call("vision.obstacles.list")["obstacles"][0]["keep_out_r"], 0.55);
+  service->OnAction(anew, "avoided");
+  EXPECT_TRUE(Call("vision.obstacles.list")["obstacles"][0]["keep_out_r"].is_null());
 }
 
 TEST_F(ServiceTest, ThePhotoOfTheFrameComesWithTheEventAndStays) {

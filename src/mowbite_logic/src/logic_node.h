@@ -163,6 +163,8 @@ class LogicNode : public rclcpp::Node {
   bool CheckFollowerLocked();
   void CheckWayLocked();
   void CancelGoal(const FollowHandle::SharedPtr& handle);
+  void KeepBeforeLocked();
+  static Reason KeepsPath();
   void CancelDrive(const Reason& why);
   void EndDrive(bool arrived, const Reason& why, uint8_t reason, uint32_t index);
   static const char* PurposeName(int purpose);
@@ -174,6 +176,14 @@ class LogicNode : public rclcpp::Node {
   void Detour(const JobStep& step);
   // Asks the planner to cut the plan by the circles (kCut).
   void CutJobPlan(const JobStep& step);
+  // The way around objects ahead while the follower drives a path of the job (LogicCore::NextAheadStep). Called with
+  // the mutex held.
+  void PumpAhead();
+  void AskAheadWay(const JobStep& step);
+  void OnAheadTransit(uint64_t seq, const PlanTransit::Response& response);
+  void FollowOn(const JobStep& step);
+  // Tells the core where the follower is on a path with a way around objects, by the pose it got to.
+  void TellAroundLocked(uint32_t index);
   void OnCutPlan(uint64_t seq, const CutPlan::Response& response);
   struct WayGoal {
     double x = 0;
@@ -199,9 +209,11 @@ class LogicNode : public rclcpp::Node {
   // station. Called with the mutex held.
   Ring StationRing(double clearance = kStationClearance) const;
   void AddKeepOuts(PlanTransit::Request* plan);
+  // The circles and, when it is there, the ring around the docking station as what the planner keeps out of.
+  static void KeepOutOf(const std::vector<AvoidCircle>& circles, const Ring& station, PlanTransit::Request* plan);
   // Why the way of the planner for the current drive must not be driven, empty if it may: the body would reach the
   // station. Called with the mutex held.
-  std::string StationProblem(const PlanTransit::Response& response) const;
+  std::string StationProblem(const PlanTransit::Response& response, const Ring& station, double start_heading) const;
   void PumpDocking();
   void SendDockingLeg(const DockingLeg& leg);
   // Docking by the dock marker (logic_node_dock.cpp).
@@ -401,6 +413,15 @@ class LogicNode : public rclcpp::Node {
     // yet) and the pose of its path it got to.
     double follower_sign = 0;
     uint32_t follower_index = 0;
+    // kFollowOn: the drive this one takes the place of, until the follower took the path; ended once its result came.
+    std::shared_ptr<Drive> before;
+    bool ended = false;
+    // The seq of that drive from then on, until its result came: only then the follower drives this path.
+    std::optional<uint64_t> replaced;
+    // One sent to take the place of another (kFollowOn): the pose it begins at.
+    std::optional<uint32_t> on;
+    // The poses of the follower's path at which a way around objects begins and the path goes on behind them.
+    std::optional<std::pair<uint32_t, uint32_t>> around;
   };
 
   // The goal of calibration/run on its way or running; its number tells late answers apart.
@@ -445,6 +466,18 @@ class LogicNode : public rclcpp::Node {
     uint64_t seq = 0;
     double sent = 0;
     int64_t request_id = 0;
+  };
+
+  // The question for a way around objects ahead (kAheadWay) on its way to the planner, while the mower drives.
+  struct AheadAsk {
+    bool active = false;
+    uint64_t seq = 0;
+    double sent = 0;
+    int64_t request_id = 0;
+    // The number of the core for it, and the station it was asked with (StationRing).
+    int id = 0;
+    Ring station;
+    double start_heading = 0;
   };
 
   // A cut of the job's plan on its way to the planner: where each path of it starts in its poses.
@@ -550,6 +583,7 @@ class LogicNode : public rclcpp::Node {
   JobPlan job_plan_;
   JobCut job_cut_;
   StuckAsk stuck_ask_;
+  AheadAsk ahead_ask_;
   std::string data_dir_;
   LogicParams logic_params_;
   double blade_lease_s_ = 1.0;

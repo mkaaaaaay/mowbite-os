@@ -173,6 +173,7 @@ class ObstacleService {
   std::vector<std::pair<std::string, Json>> events_;
   // The entries of the circles kept out of, by the track they were made for.
   std::map<uint32_t, uint32_t> circles_;
+  bool Circled(uint32_t entry) const;
   bool dirty_ = false;
   bool touched_ = false;
   double saved_at_ = -1e18;

@@ -207,3 +207,24 @@ class ObstacleSim:
         self.assertTrue(p.wait(lambda: p.obstacles is not None and p.obstacles.sight, 20), "the camera sees nothing")
         p.started(lambda: p.act("mowing.start"))
         self.assertIsNotNone(p.event(0, "BLADES", 120, enabled=True), "the blade never ran")
+
+    def mow_anew(self, waits=("STILL_STOPPING",)):
+        """Ends mowing and starts it again: the circles go with it, the job goes on. While the leg of before still
+        stops, the start is refused with STILL_STOPPING and asked again, as with the other reasons in waits."""
+        p = self.probe
+        p.act("mowing.abort")
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 30), "mowing did not end")
+        for _ in range(10):
+            since = len(p.events)
+            p.act("mowing.start")
+
+            def answered():
+                refused = next((e for e in p.events[since:] if e["type"] == "MOWING_REFUSED"), None)
+                return refused or (p.robot.current_state == "MOWING" and {"started": True})
+            answer = p.wait(answered, 60)
+            self.assertIsNotNone(answer, "mowing did not start")
+            if answer.get("started"):
+                return
+            self.assertIn(answer.get("reason"), waits, answer)
+            time.sleep(0.5)
+        self.fail("mowing stayed refused")

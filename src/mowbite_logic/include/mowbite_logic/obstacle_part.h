@@ -107,7 +107,14 @@ struct AvoidCircle {
   double pass_r = 0.0;
   // s, when it was made.
   double since = 0.0;
+  // Made from what the sensors saw far off; the way taken goes around it. For ObstaclePart alone (Covers).
+  bool ahead = false;
+  bool way = false;
 };
+
+// m the circles of a question for a way ahead are wider: the place and size of an object settle as the mower gets
+// nearer.
+inline constexpr double kAheadSpare = 0.10;
 
 // The polygon around a circle of radius r (pass_r for the inner one): corners outside it, its edges touching it.
 Ring KeepOutRing(const AvoidCircle& circle, bool inner = false);
@@ -258,18 +265,24 @@ class ObstaclePart {
   // Whether circles AvoidDue gave earlier are due still as they were, at the time of the last status: the same
   // objects alone, each no farther than avoid_still from the middle of its circle.
   bool StillDue(const std::vector<AvoidCircle>& circles) const;
-  // The objects a way around may be planned for while the mower drives; none of them while the mower holds, a sensor
-  // ahead does not see, the status is stale, a person or animal is near (slow), or any track is something else than an
-  // object or cannot be read: then only the hold decides.
-  std::vector<ObjectAhead> ObjectsAhead(double now_s) const;
-  // Whether each of the circles is still one of ObjectsAhead, its object no farther than avoid_still from the middle
-  // and seen standing for avoid_wait s.
-  bool StoodAhead(const std::vector<AvoidCircle>& circles, double now_s) const;
-  double still() const {
-    return config_.avoid_still;
+  // The objects no circle holds yet, for a way around them planned while the mower drives. Nothing while the mower
+  // holds, a sensor ahead does not see, the status is stale, a person or animal is near (slow), or any track is
+  // something else than an object or cannot be read: then only the hold decides.
+  std::optional<std::vector<ObjectAhead>> ObjectsAhead() const;
+  const ObstacleConfig& config() const {
+    return config_;
   }
   // The circles are driven around: the hold ends, they count until they go.
+  // One made ahead before around the same thing goes.
   void Avoid(const std::vector<AvoidCircle>& circles);
+  // The circles as they are once Avoid took added.
+  std::vector<AvoidCircle> CirclesWith(const std::vector<AvoidCircle>& added) const;
+  // Whether a way around circles is taken, and whether the mower is on one. Without one no circle has a way.
+  void SetOnWay(bool taken, bool on_way) {
+    on_way_ = on_way;
+    if (taken) return;
+    for (AvoidCircle& circle : circles_) circle.way = false;
+  }
   // No way around them: this hold waits like one of obstacle_mode stop.
   void AvoidRefused() {
     avoid_refused_ = true;
@@ -323,8 +336,11 @@ class ObstaclePart {
   // Takes the last status into seen_.
   void SeeStanding(bool after_gap, double now_s);
   AvoidCircle CircleFor(const ObstacleTrackSample& track, double now_s) const;
-  // A confirmed object inside a circle, with avoid_still to spare.
-  bool Inside(const ObstacleTrackSample& track, const AvoidCircle& circle) const;
+  // A confirmed object inside a circle, with avoid_still to spare: the circle is of it.
+  bool Belongs(const ObstacleTrackSample& track, const AvoidCircle& circle) const;
+  // It also lies where the mower keeps off it by the circle: it does not hold the mower. One made ahead has less to
+  // spare.
+  bool Covers(const ObstacleTrackSample& track, const AvoidCircle& circle) const;
   const AvoidCircle* CircleOf(const ObstacleTrackSample& track) const;
   void DropCircle(size_t index);
   void EndHold();
@@ -360,6 +376,7 @@ class ObstaclePart {
   // Since when the zone is seen free in this hold.
   std::optional<double> free_since_;
   std::set<uint32_t> waived_;
+  bool on_way_ = false;
   // Where the things of this hold stand and since when, whether driving around them was refused.
   struct Standing {
     double x = 0.0;

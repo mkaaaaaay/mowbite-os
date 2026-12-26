@@ -624,6 +624,26 @@ void LogicCore::OnCutAnswer(const CutAnswer& answer) {
   ApplyObstacleHold();
 }
 
+bool LogicCore::AheadDue(double now_s, bool cut_free) const {
+  return mowing_.AheadDue(CoreFacts(*this), now_s, cut_free);
+}
+
+JobStep LogicCore::NextAheadStep(double now_s, bool cut_free) {
+  return mowing_.NextAheadStep(CoreAccess(*this), now_s, cut_free);
+}
+
+void LogicCore::OnAheadWay(const AheadWayAnswer& answer) {
+  mowing_.OnAheadWay(CoreAccess(*this), answer);
+}
+
+bool LogicCore::WaitsForCut() const {
+  return mowing_.leg() == Leg::kCutting;
+}
+
+void LogicCore::OnAroundStage(AroundStage stage) {
+  mowing_.OnAroundStage(CoreAccess(*this), stage);
+}
+
 void LogicCore::OnTurnBack(bool back) {
   mowing_.OnTurnBack(CoreFacts(*this), back);
 }
@@ -669,6 +689,7 @@ void LogicCore::TakeObstacles(const ObstacleSample& sample, double now_s, bool n
   const bool leaving = state_ == State::kUndocking && (undocking_.Leaving() || back);
   obstacle_part_.SetMotion((leg && leg->reverse) || backing || (leaving && ContactsBack() == back),
                            (leg && leg->living_only) || leaving);
+  obstacle_part_.SetOnWay(mowing_.GoesAround(), mowing_.leg() == Leg::kDetour);
   const bool blind = obstacle_part_.BlindSlow();
   obstacle_part_.OnStatus(sample, now_s, note);
   TellBlindSlow(blind);
@@ -701,7 +722,7 @@ bool LogicCore::GateGo() const {
 }
 
 bool LogicCore::GateSlow() const {
-  return obstacle_part_.Slow() || blade_load_.Labours();
+  return obstacle_part_.Slow() || blade_load_.Labours() || mowing_.AheadSlow(CoreFacts(*this));
 }
 
 void LogicCore::WatchBladeLoad() {

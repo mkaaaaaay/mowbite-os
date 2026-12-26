@@ -512,6 +512,15 @@ class LogicCore {
   // as kBack, an arc ahead as kEscape with an approach back to the path after it), or without one the pause of the
   // stuck path with escape_result none.
   void OnStuckWays(const StuckWaysAnswer& answer);
+  // obstacle_mode avoid while the follower drives a path of the job (MowingPart::NextAheadStep): the steps kAheadWay,
+  // kFollowOn and kCut beside the leg on its way, so that the mower goes around objects without a stop. AheadDue tells
+  // whether there is one, without a trace in the journal.
+  bool AheadDue(double now_s, bool cut_free) const;
+  JobStep NextAheadStep(double now_s, bool cut_free);
+  void OnAheadWay(const AheadWayAnswer& answer);
+  void OnAroundStage(AroundStage stage);
+  // The mower stands until the cut asked for by kCut comes.
+  bool WaitsForCut() const;
   // back of the feedback of the follower (ask_back): MowingPart::OnTurnBack.
   void OnTurnBack(bool back);
   // The node waits longer than follower_timeout for the way of an approach or a detour, the mower standing.
@@ -545,7 +554,8 @@ class LogicCore {
   void SetObstacleMode(int setting, int mode_max);
   // logic/drive_gate for paths with gate: go while no obstacle holds the mower and it does not wait at the edge
   // (MowingPart::WaitsAtEdge), slow for a person or animal ahead, sensors ahead without sight
-  // (ObstaclePart::BlindSlow) or a blade that labours in dense grass (BladeLoad).
+  // (ObstaclePart::BlindSlow), objects in the way that nothing is kept out of yet (MowingPart::AheadSlow) or a blade
+  // that labours in dense grass (BladeLoad).
   bool GateGo() const;
   bool GateSlow() const;
   // back and on of logic/drive_gate: MowingPart::TurnBackGo, TurnOnGo.

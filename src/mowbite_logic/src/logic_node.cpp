@@ -800,31 +800,39 @@ Ring LogicNode::StationRing(double clearance) const {
 // What a way keeps out of besides the areas of the map, for the planner (temporary obstacles) and for the follower of
 // the current drive: the circles around objects and the docking station. Called with the mutex held.
 void LogicNode::AddKeepOuts(PlanTransit::Request* plan) {
-  plan->temporary_obstacles = CirclePolygons();
-  // G46: stopped right ahead of an object the way may turn away keeping the body out of the inner circles.
-  plan->temporary_passing = CirclePolygons(true);
-  // The follower stops where base_link enters the inner circles: lanes pass them closer than a way around.
-  drive_.obstacles.insert(drive_.obstacles.end(), plan->temporary_passing.begin(), plan->temporary_passing.end());
-  // G67: the areas around the docking station are drivable and the planner knows nothing of it. No way may touch the
-  // station and none passes it closer, so the same ring goes into both lists; the follower turns nowhere on the spot
-  // with the body in it.
   drive_.station = StationRing();
-  if (drive_.station.empty()) return;
-  const auto ring = ToPolygon(drive_.station);
-  plan->temporary_obstacles.insert(plan->temporary_obstacles.begin(), ring);
-  if (!plan->temporary_passing.empty()) plan->temporary_passing.insert(plan->temporary_passing.begin(), ring);
-  drive_.obstacles.push_back(ring);
+  KeepOutOf(core_.View().Circles(), drive_.station, plan);
+  // The follower stops where base_link enters the inner circles: lanes pass them closer than a way around.
+  const auto inner = CirclePolygons(true);
+  drive_.obstacles.insert(drive_.obstacles.end(), inner.begin(), inner.end());
+  // The follower turns nowhere on the spot with the body in the ring of the station.
+  if (!drive_.station.empty()) drive_.obstacles.push_back(ToPolygon(drive_.station));
 }
 
-std::string LogicNode::StationProblem(const PlanTransit::Response& response) const {
-  if (drive_.station.empty()) return "";
+void LogicNode::KeepOutOf(const std::vector<AvoidCircle>& circles, const Ring& station, PlanTransit::Request* plan) {
+  // G46: stopped right ahead of an object the way may turn away keeping the body out of the inner circles.
+  for (const auto& circle : circles) {
+    plan->temporary_obstacles.push_back(ToPolygon(KeepOutRing(circle)));
+    plan->temporary_passing.push_back(ToPolygon(KeepOutRing(circle, true)));
+  }
+  // G67: the areas around the docking station are drivable and the planner knows nothing of it. No way may touch the
+  // station and none passes it closer, so the same ring goes into both lists.
+  if (station.empty()) return;
+  const auto ring = ToPolygon(station);
+  plan->temporary_obstacles.insert(plan->temporary_obstacles.begin(), ring);
+  if (!plan->temporary_passing.empty()) plan->temporary_passing.insert(plan->temporary_passing.begin(), ring);
+}
+
+std::string LogicNode::StationProblem(const PlanTransit::Response& response, const Ring& station,
+                                      double start_heading) const {
+  if (station.empty()) return "";
   Ring body;
   for (const auto& p : geometry_.BodyOutline()) body.push_back({p[0], p[1]});
   std::vector<DockPose> way;
   for (const auto& pose : response.path.poses) {
     way.push_back({pose.pose.position.x, pose.pose.position.y, Yaw(pose.pose.orientation)});
   }
-  return StationOnWay(drive_.station, body, drive_.start_heading, way);
+  return StationOnWay(station, body, start_heading, way);
 }
 
 // The drivable areas of the map for the core, which lets undocking end and docking begin only in one of them. Called
@@ -859,11 +867,15 @@ void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what
         if (handle) CancelGoal(handle);
         return;
       }
-      if (!handle) {
+      if (!handle && drive_.before) {
+        KeepBeforeLocked();
+      } else if (!handle) {
         EndDrive(false, Reason("FOLLOWER_REFUSED", "The follower did not take the path"),
                  FollowPath::Result::REASON_INVALID, 0);
       } else {
         drive_.handle = handle;
+        if (drive_.before && !drive_.before->ended) drive_.replaced = drive_.before->seq;
+        drive_.before.reset();
         drive_.follower_sign = MonotonicSeconds();
         RCLCPP_INFO(get_logger(), "%s: %s", PurposeName(drive_.purpose), what.c_str());
         RespondDrive(drive_.header, true, what);
@@ -885,15 +897,38 @@ void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what
       if (!core_.View().BladeWanted()) UpdateBladeLocked();
     }
     if (drive_.purpose != Purpose::kMow) return;
+    TellAroundLocked(feedback->index);
     core_.Call<&LogicCore::OnJobProgress>(drive_.PathIndex(feedback->index));
   };
   options.result_callback = [this, seq](const FollowHandle::WrappedResult& wrapped) {
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      if (seq != drive_.seq) return;
       const auto& result = wrapped.result;
+      if (drive_.before && seq == drive_.before->seq) {
+        // Done or canceled, the one sent goes on from there. What else ended it counts: the one sent is not driven.
+        if (!result || result->reason == FollowPath::Result::REASON_DONE ||
+            result->reason == FollowPath::Result::REASON_CANCELED) {
+          drive_.before->ended = true;
+          return;
+        }
+        const std::optional<Reason> cancel = drive_.cancel_reason;
+        const std::shared_ptr<Drive> before = drive_.before;
+        drive_ = *before;
+        if (cancel) drive_.cancel_reason = cancel;
+      }
+      const bool replaced = drive_.replaced == seq;
+      if (replaced) {
+        drive_.replaced.reset();
+        if (!result || result->reason == FollowPath::Result::REASON_DONE ||
+            result->reason == FollowPath::Result::REASON_CANCELED) {
+          return;
+        }
+        // It failed before the one sent took its place: that one fails with it, wherever it began.
+        CancelGoal(drive_.handle);
+      }
+      if (!replaced && seq != drive_.seq) return;
       uint8_t reason = result ? result->reason : FollowPath::Result::REASON_CANCELED;
-      uint32_t index = result ? result->index : drive_.follower_index;
+      uint32_t index = result && !replaced ? result->index : drive_.follower_index;
       std::string message = result ? result->message : "No result from the follower";
       // A goal the follower dropped without ending it (gone, or another goal took its place) comes back canceled
       // with an empty result: never a path done.
@@ -901,6 +936,13 @@ void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what
         reason = FollowPath::Result::REASON_CANCELED;
         index = drive_.follower_index;
         message = "no result from the follower";
+      }
+      // One that took the place of another and cannot be followed from there: the job goes on from the stand.
+      if (reason == FollowPath::Result::REASON_INVALID && !replaced && drive_.on && index <= *drive_.on) {
+        RCLCPP_WARN(get_logger(), "Mow path not taken over: %s", message.c_str());
+        if (!drive_.cancel_reason) drive_.cancel_reason = KeepsPath();
+        reason = FollowPath::Result::REASON_CANCELED;
+        index = drive_.follower_index;
       }
       // Stopped from here: the cause, not the cancel of the follower nor its own stop for the same emergency.
       Reason why = FollowerEndReason(FollowerCode(reason), message, drive_.cancel_reason);
@@ -939,6 +981,8 @@ bool LogicNode::CheckFollowerLocked() {
   Reason why = Reason("FOLLOWER_MISSING", text).With("seconds", quiet).With("limit", follower_timeout_s_);
   if (canceled) why = Reason(*drive_.cancel_reason).WithMessage(drive_.cancel_reason->message + " (" + text + ")");
   if (drive_.handle) CancelGoal(drive_.handle);
+  // A path that was to take the place of another one and got no answer: the one before must not go on either.
+  if (drive_.before) CancelGoal(drive_.before->handle);
   EndDrive(false, why, canceled ? FollowPath::Result::REASON_CANCELED : FollowPath::Result::REASON_TIMEOUT,
            drive_.follower_index);
   return true;
@@ -976,6 +1020,27 @@ void LogicNode::CancelDrive(const Reason& why) {
     follow_client_->async_cancel_goal(drive_.handle);
   } else {
     drive_.cancel_pending = true;
+    // Until the follower has this path it drives the one before.
+    if (drive_.before) CancelGoal(drive_.before->handle);
+  }
+}
+
+Reason LogicNode::KeepsPath() {
+  return Reason("FOLLOWER_KEEPS_PATH", "The follower did not take the path that goes on from this one");
+}
+
+// The follower did not take the path that was to replace the one before: that one ends too, so that the job goes on
+// from the stand. Called with the mutex held.
+void LogicNode::KeepBeforeLocked() {
+  const Reason why = drive_.cancel_reason.value_or(KeepsPath());
+  const std::shared_ptr<Drive> before = drive_.before;
+  drive_ = *before;
+  drive_.cancel_reason = why;
+  drive_.follower_sign = MonotonicSeconds();
+  if (drive_.ended) {
+    EndDrive(false, why, FollowPath::Result::REASON_CANCELED, drive_.follower_index);
+  } else {
+    CancelGoal(drive_.handle);
   }
 }
 
@@ -1004,6 +1069,7 @@ void LogicNode::EndDrive(bool arrived, const Reason& ended_why, uint8_t reason, 
   } else {
     RCLCPP_WARN(get_logger(), "%s ended: %s (%s)", name, why.code.c_str(), why.message.c_str());
   }
+  if (drive_.purpose == Purpose::kMow) TellAroundLocked(index);
   const Drive ended = drive_;
   drive_ = Drive();
   // The last zero of the follower may come after its result, when the core no longer passes it on.
@@ -1046,7 +1112,14 @@ void LogicNode::PumpJob() {
     cut_client_->remove_pending_request(job_cut_.request_id);
     job_cut_ = JobCut();
   }
-  if (drive_.active || job_plan_.active || job_cut_.active || !core_.View().Mowing()) return;
+  if (ahead_ask_.active && !core_.View().Mowing()) {
+    transit_client_->remove_pending_request(ahead_ask_.request_id);
+    ahead_ask_ = AheadAsk();
+  }
+  PumpAhead();
+  if (drive_.active || job_plan_.active || !core_.View().Mowing()) return;
+  // One asked for while the mower drove does not hold it up.
+  if (job_cut_.active && core_.View().WaitsForCut()) return;
   JobStep step = core_.Call<&LogicCore::NextJobStep>(MonotonicSeconds());
   switch (step.kind) {
     case JobStep::Kind::kNone: return;
@@ -1059,6 +1132,9 @@ void LogicNode::PumpJob() {
     case JobStep::Kind::kStuckWays: AskStuckWays(step); return;
     case JobStep::Kind::kBack: BackOut(step.path, kBack); return;
     case JobStep::Kind::kEscape: BackOut(step.path, kEscape); return;
+    // Of PumpAhead only.
+    case JobStep::Kind::kAheadWay:
+    case JobStep::Kind::kFollowOn: return;
   }
 }
 

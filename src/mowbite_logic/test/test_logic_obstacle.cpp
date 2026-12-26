@@ -509,56 +509,163 @@ TEST(ObstaclePart, TheTimeAnObjectStoodAheadCountsForTheHold) {
   EXPECT_TRUE(gap.AvoidDue(4.2).empty());
 }
 
-// While the mower drives, a way is planned only around objects that nothing else is near, and taken once they stood.
+// While the mower drives, a way is planned only around objects that nothing else is near.
 TEST(ObstaclePart, ObjectsAheadAreOnlyThoseADriveAroundMayBePlannedFor) {
   ObstaclePart part = Avoiding();
+  EXPECT_FALSE(part.ObjectsAhead());
   Feed(part, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 2.0);
-  auto objects = part.ObjectsAhead(2.0);
-  ASSERT_EQ(objects.size(), 1u);
-  EXPECT_NEAR(objects[0].stood, 2.0, 1e-9);
-  EXPECT_NEAR(objects[0].circle.r, 0.1 + 2 * 0.05 + 0.3, 1e-9);
-  const std::vector<AvoidCircle> circles = {objects[0].circle};
-  EXPECT_FALSE(part.StoodAhead(circles, 2.0));
-  Feed(part, Seen({At(1, "OBJECT", 5.1, 0, kNone)}), 2.1, 3.0);
-  EXPECT_TRUE(part.StoodAhead(circles, 3.0));
-  // Another one than the circle is for, or farther off.
-  EXPECT_FALSE(part.StoodAhead({{2, 2, 5, 0, 0.5, 0.2, 0}}, 3.0));
-  EXPECT_FALSE(part.StoodAhead({{1, 1, 5.4, 0, 0.5, 0.2, 0}}, 3.0));
+  const auto objects = part.ObjectsAhead();
+  ASSERT_TRUE(objects);
+  ASSERT_EQ(objects->size(), 1u);
+  EXPECT_NEAR(objects->front().stood, 2.0, 1e-9);
+  EXPECT_NEAR(objects->front().circle.r, 0.1 + 2 * 0.05 + 0.3, 1e-9);
+  EXPECT_NEAR(objects->front().circle.pass_r, 0.1 + 0.1, 1e-9);
+  // It moved.
+  part.OnStatus(Seen({At(1, "OBJECT", 5.3, 0, kNone)}), 2.1, true);
+  EXPECT_NEAR(part.ObjectsAhead()->front().stood, 0.0, 1e-9);
 
-  const auto none = [&circles](const ObstacleSample& sample, double now) {
+  const auto allowed = [](const ObstacleSample& sample, double now) {
     ObstaclePart other = Avoiding();
     Feed(other, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 4.0);
-    EXPECT_TRUE(other.StoodAhead(circles, 4.0));
+    EXPECT_TRUE(other.ObjectsAhead());
     other.OnStatus(sample, 4.1, true);
     other.Tick(now);
-    EXPECT_FALSE(other.StoodAhead(circles, now));
-    return other.ObjectsAhead(now).empty();
+    return other.ObjectsAhead().has_value();
   };
   const ObstacleTrackSample ball = At(1, "OBJECT", 5, 0, kNone);
+  EXPECT_TRUE(allowed(Seen({ball}), 4.1));
+  EXPECT_TRUE(allowed(Seen({}), 4.1));
   for (const char* kind : {"PERSON", "ANIMAL", "UNKNOWN"}) {
     ObstacleTrackSample other = At(2, kind, 9, 9, kNone);
     other.confirmed = false;
-    EXPECT_TRUE(none(Seen({ball, other}), 4.1)) << kind;
+    EXPECT_FALSE(allowed(Seen({ball, other}), 4.1)) << kind;
   }
   ObstacleTrackSample odd = At(2, "OBJECT", 9, 9, kNone);
   odd.sigma = std::nan("");
-  EXPECT_TRUE(none(Seen({ball, odd}), 4.1));
+  EXPECT_FALSE(allowed(Seen({ball, odd}), 4.1));
   ObstacleSample slow = Seen({ball});
   slow.slow = true;
-  EXPECT_TRUE(none(slow, 4.1));
+  EXPECT_FALSE(allowed(slow, 4.1));
   ObstacleSample blind = Seen({ball});
   blind.sight = false;
-  EXPECT_TRUE(none(blind, 4.1));
-  EXPECT_TRUE(none(Seen({ball}), 5.2)) << "stale";
-  EXPECT_TRUE(none(Seen({At(1, "OBJECT", 5, 0)}), 4.1)) << "held";
+  EXPECT_FALSE(allowed(blind, 4.1));
+  EXPECT_FALSE(allowed(Seen({ball}), 5.2)) << "stale";
+  EXPECT_FALSE(allowed(Seen({At(1, "OBJECT", 5, 0)}), 4.1)) << "held";
+  // Sight that came back a moment ago.
+  ObstaclePart dazzled = Avoiding();
+  Feed(dazzled, blind, 0, 60.0);
+  Feed(dazzled, Seen({ball}), 60.1, 60.3);
+  EXPECT_FALSE(dazzled.ObjectsAhead());
   // Not below avoid, and none inside a circle kept.
   ObstaclePart stop;
   stop.SetMode(3, 2);
   Feed(stop, Seen({ball}), 0, 4.0);
-  EXPECT_TRUE(stop.ObjectsAhead(4.0).empty());
-  part.Avoid(circles);
-  Feed(part, Seen({ball}), 3.1, 3.2);
-  EXPECT_TRUE(part.ObjectsAhead(3.2).empty());
+  EXPECT_FALSE(stop.ObjectsAhead());
+  ObstaclePart kept = Avoiding();
+  Feed(kept, Seen({ball}), 0, 3.0);
+  kept.Avoid({kept.ObjectsAhead()->front().circle});
+  Feed(kept, Seen({ball}), 3.1, 3.2);
+  ASSERT_TRUE(kept.ObjectsAhead());
+  EXPECT_TRUE(kept.ObjectsAhead()->empty());
+}
+
+// A circle made far off holds the mower off only what still lies there as seen from nearer by.
+TEST(ObstaclePart, ACircleMadeAheadCountsOnlyWhereTheObjectStillLies) {
+  // At x 5 on the lane when the circle was made, then at x in the zone that stops the mower.
+  const auto holds = [](double x, double radius, bool ahead, bool way, bool on_way = false) {
+    ObstaclePart part = Avoiding();
+    Feed(part, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 3.0);
+    AvoidCircle circle = part.ObjectsAhead()->front().circle;
+    circle.ahead = ahead;
+    circle.way = way;
+    part.Avoid({circle});
+    part.SetOnWay(way || on_way, on_way);
+    ObstacleTrackSample track = At(1, "OBJECT", x, 0);
+    track.radius = radius;
+    part.OnStatus(Seen({track}), 3.1, true);
+    return part.Holding();
+  };
+  EXPECT_FALSE(holds(5.04, 0.1, true, false));
+  EXPECT_TRUE(holds(5.06, 0.1, true, false));
+  EXPECT_TRUE(holds(5.04, 0.12, true, false)) << "bigger";
+  // On the way around the way keeps more off it, planned with the spare.
+  EXPECT_FALSE(holds(5.09, 0.1, true, true));
+  EXPECT_TRUE(holds(5.11, 0.1, true, true));
+  // On a way around another one as well, before it not: the lane passes this one.
+  EXPECT_FALSE(holds(5.09, 0.1, true, false, true));
+  // Made in a hold, from nearby: as ever.
+  EXPECT_FALSE(holds(5.15, 0.1, false, false));
+}
+
+// The way it was made for ends: from then on lanes pass it.
+TEST(ObstaclePart, WithoutAWayACircleMadeAheadIsPassedByTheLane) {
+  ObstaclePart part = Avoiding();
+  Feed(part, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 3.0);
+  AvoidCircle circle = part.ObjectsAhead()->front().circle;
+  circle.ahead = circle.way = true;
+  part.Avoid({circle});
+  part.SetOnWay(false, false);
+  part.SetOnWay(true, false);
+  part.OnStatus(Seen({At(1, "OBJECT", 5.09, 0)}), 3.1, true);
+  EXPECT_TRUE(part.Holding());
+}
+
+namespace {
+
+// With a circle made ahead of the object at x 5, tracked as 1, the notes of it taken.
+ObstaclePart PassedAhead() {
+  ObstaclePart part = Avoiding();
+  Feed(part, Seen({At(1, "OBJECT", 5, 0, kNone)}), 0, 3.0);
+  AvoidCircle circle = part.ObjectsAhead()->front().circle;
+  circle.ahead = true;
+  part.Avoid({circle});
+  part.TakeNotes();
+  return part;
+}
+
+}  // namespace
+
+// Of a circle made ahead the next one of the same object takes the place, under whatever number it is tracked.
+TEST(ObstaclePart, ACircleMadeAheadAnewTakesThePlaceOfTheOneBefore) {
+  for (const uint32_t id : {1u, 2u}) {
+    ObstaclePart part = PassedAhead();
+    if (id == 2) {
+      ObstacleTrackSample out = At(1, "OBJECT", 5, 0, kNone);
+      out.in_view = false;
+      part.OnStatus(Seen({out}), 3.1, true);
+      part.OnStatus(Seen({}), 3.2, true);
+      ASSERT_EQ(part.circles().size(), 1u);
+    }
+    Feed(part, Seen({At(id, "OBJECT", 5.1, 0, kNone)}), 3.3, 6.5);
+    ASSERT_EQ(part.ObjectsAhead()->size(), 1u) << id;
+    AvoidCircle circle = part.ObjectsAhead()->front().circle;
+    circle.ahead = true;
+    part.Avoid({circle});
+    ASSERT_EQ(part.circles().size(), 1u) << id;
+    EXPECT_NEAR(part.circles().front().x, 5.1, 1e-9);
+    // The entry of the track before has no circle any more.
+    const auto notes = part.TakeNotes();
+    ASSERT_EQ(notes.size(), id == 2 ? 1u : 0u);
+    if (id == 2) {
+      EXPECT_EQ(notes[0].track_id, 1u);
+      EXPECT_EQ(notes[0].keep_out_r, 0.0);
+    }
+    part.OnStatus(Seen({At(id, "OBJECT", 5.1, 0)}), 6.6, true);
+    EXPECT_FALSE(part.Holding()) << id;
+  }
+}
+
+// Tracked anew a little beside it is still the object of the circle: taken away, that goes too.
+TEST(ObstaclePart, ACircleMadeAheadGoesWithItsObjectTrackedAnew) {
+  ObstaclePart part = PassedAhead();
+  ObstacleTrackSample out = At(1, "OBJECT", 5, 0, kNone);
+  out.in_view = false;
+  part.OnStatus(Seen({out}), 3.1, true);
+  part.OnStatus(Seen({}), 3.2, true);
+  part.OnStatus(Seen({At(2, "OBJECT", 5.1, 0, kNone)}), 3.3, true);
+  EXPECT_EQ(part.circles().size(), 1u);
+  part.OnStatus(Seen({}), 3.4, true);
+  EXPECT_TRUE(part.circles().empty());
 }
 
 TEST(ObstaclePart, BelowAvoidOrWithoutAFreshStatusNothingIsDrivenAround) {

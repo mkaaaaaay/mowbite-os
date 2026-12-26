@@ -390,6 +390,8 @@ class FollowerNode : public rclcpp::Node {
     std::lock_guard<std::mutex> lock(mutex_);
     if (active_) {
       next_ = handle;
+      // Its feedback counts from here on.
+      last_feedback_ = 0.0;
       return;
     }
     Begin(handle, 0.0);
@@ -679,6 +681,8 @@ class FollowerNode : public rclcpp::Node {
     if (!next_) return;
     auto waits = std::make_shared<FollowPath::Feedback>();
     waits->index = next_->get_goal()->start_index;
+    // Of the path driven now: the logic listens to the one that waits alone.
+    waits->back = back;
     next_->publish_feedback(waits);
   }
 

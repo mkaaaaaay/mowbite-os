@@ -157,8 +157,35 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CalibrationOutcome, reason, message, status, 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(UndockOutcome, undocked, for_drive, why)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(CommandOutcome, invalid, invalid_field, accepted, release, result, why, data)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ReasonChange, from, to)
+// from, id, leave, join and way only where set, so that journals of steps without them stay as they were.
+inline void to_json(nlohmann::json& j, const JobStep& step) {
+  j = nlohmann::json{{"kind", step.kind},       {"area_id", step.area_id}, {"goal", step.goal},
+                     {"paths", step.paths},     {"circles", step.circles}, {"path", step.path},
+                     {"start_index", step.start_index}};
+  if (step.from) j["from"] = *step.from;
+  if (step.id != 0) j["id"] = step.id;
+  if (step.way.empty()) return;
+  j["leave"] = step.leave;
+  j["join"] = step.join;
+  j["way"] = step.way;
+}
 // With defaults: paths and circles came later, journals from before stay readable.
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(JobStep, kind, area_id, goal, paths, circles, path, start_index)
+inline void from_json(const nlohmann::json& j, JobStep& step) {
+  const JobStep none;
+  step.kind = j.value("kind", none.kind);
+  step.area_id = j.value("area_id", none.area_id);
+  step.goal = j.value("goal", none.goal);
+  step.paths = j.value("paths", none.paths);
+  step.circles = j.value("circles", none.circles);
+  step.path = j.value("path", none.path);
+  step.start_index = j.value("start_index", none.start_index);
+  if (j.contains("from")) step.from = j.at("from").get<JobPose>();
+  step.id = j.value("id", none.id);
+  step.leave = j.value("leave", none.leave);
+  step.join = j.value("join", none.join);
+  step.way = j.value("way", none.way);
+}
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(AheadWayAnswer, id, ok, code, way)
 // With defaults: stalled came later, journals from before stay readable.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(RestartReport, cause, detail, crashed_at, state_before, job_id_before,
                                                 hold, stalled)
@@ -214,7 +241,7 @@ static_assert(sizeof(CalibrationGoal) == 16);
 static_assert(sizeof(CalibrationOutcome) == 128);
 static_assert(sizeof(UndockOutcome) == 112);
 static_assert(sizeof(CommandOutcome) == 208);
-static_assert(sizeof(JobStep) == 168);
+static_assert(sizeof(JobStep) == 256);
 static_assert(sizeof(RestartReport) == 160);
 static_assert(sizeof(DriveCancel) == 104);
 static_assert(sizeof(ReferenceCheck) == 8);
@@ -227,10 +254,11 @@ static_assert(sizeof(ObstacleTrackSample) == 112);
 static_assert(sizeof(ObstacleSample) == 112);
 static_assert(sizeof(ObstacleNote) == 120);
 static_assert(sizeof(ScheduleRun) == 112);
-static_assert(sizeof(AvoidCircle) == 48);
+static_assert(sizeof(AvoidCircle) == 56);
 static_assert(sizeof(JobPiece) == 24);
 static_assert(sizeof(CutAnswer) == 96);
 static_assert(sizeof(StuckWaysAnswer) == 64);
+static_assert(sizeof(AheadWayAnswer) == 64);
 
 // What the logic decides: state, sub_state, the reason bits of an emergency, blade wanted, follower driving.
 struct LogicView {
@@ -272,7 +300,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::OnTurnBack, &L::TellSetting, &L::SetContinueSettings, &L::SetScheduleReleased, &L::ContinueRun, &L::OnTouched,
       &L::UnattendedHome, &L::SetAlignBeyond, &L::OnLocalObstacles, &L::OnRestStop,
       &L::RemoteCommand, &L::RestoreHomeOnly, &L::OnDockPoseStarted, &L::SetDockContactX,
-      &L::SetFirmwareHold);
+      &L::SetFirmwareHold, &L::NextAheadStep, &L::OnAheadWay, &L::OnAroundStage);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

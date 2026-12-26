@@ -51,6 +51,19 @@ class MowingPart {
   // The planner's cut of the plan by the circles (JobStep kCut); the pieces carry the numbers of the plan's paths.
   void OnCutAnswer(CoreAccess core, const CutAnswer& answer);
   void OnStuckWays(CoreAccess core, const StuckWaysAnswer& answer);
+  // obstacle_mode avoid, while the follower drives a path (logic_ahead.cpp): the question for a way around objects
+  // ahead, the path with that way in it once they stood long enough, or the cut of the rest of the plan by them.
+  // cut_free: no cut is on its way. NextAheadStep gives a step exactly where AheadDue holds.
+  bool AheadDue(CoreFacts core, double now_s, bool cut_free) const {
+    return ChooseAhead(core, now_s, cut_free).kind != AheadChoice::Kind::kNone;
+  }
+  JobStep NextAheadStep(CoreAccess core, double now_s, bool cut_free);
+  void OnAheadWay(CoreAccess core, const AheadWayAnswer& answer);
+  void OnAroundStage(CoreAccess core, AroundStage stage);
+  // Objects lie in the way ahead that nothing is kept out of yet: slow.
+  bool AheadSlow(CoreFacts core) const;
+  // Whether a way around objects took the place of the lane and the mower is not behind them yet.
+  bool GoesAround() const { return around_.has_value(); }
   // The mower stands waiting for the way of the leg for too long (G22): the blade off until the next path.
   void OnWayLate(CoreAccess core);
   // The follower drives a leg of the job.
@@ -174,6 +187,15 @@ class MowingPart {
   }
 
  private:
+  // The mower seen from above as a rectangle around base_link: as long to the back as to the front.
+  struct Body {
+    double half_width = 0.0;
+    double length = 0.0;
+    double reach = 0.0;
+    // m from the body at pose to (x, y), 0 within it.
+    double Gap(const JobPose& pose, double x, double y) const;
+  };
+  static Body BodyOf(CoreFacts core);
   // What a leg along a path is for: the area, its path and the first pose of a piece mowed again, -1 without. Where
   // the job moved on before the leg ended (a lost position), the poses it tells say nothing about the job.
   struct FollowOf {
@@ -184,9 +206,47 @@ class MowingPart {
       return area == other.area && path == other.path && first == other.first;
     }
   };
+  // What NextAheadStep does now.
+  struct AheadChoice {
+    // kOn: the same path to another end. kTake: the objects are kept out of from now on, with the way where there is a
+    // gap between this piece and the next one.
+    enum class Kind { kNone, kCut, kOn, kAsk, kTake };
+    Kind kind = Kind::kNone;
+    std::vector<AvoidCircle> added;
+    // From the one the mower is on.
+    std::vector<JobPiece> pieces;
+    bool gap = false;
+    // The poses of the path the way goes from and to, and the last one driven after it.
+    size_t leave = 0;
+    size_t join = 0;
+    size_t last = 0;
+  };
+  AheadChoice ChooseAhead(CoreFacts core, double now_s, bool cut_free) const;
+  // The follower drives forwards along the plan, or around objects on it, and nothing is about to stop it.
+  bool DrivesPlan(CoreFacts core) const;
+  // A way around objects may be asked for and taken: on a mowing stretch with a good position, the blade on for good.
+  bool MayGoAround(CoreFacts core) const;
+  // Those of the objects the mower would come upon within kAheadReach.
+  std::vector<ObjectAhead> InTheWay(CoreFacts core, const std::vector<ObjectAhead>& objects) const;
+  // The pieces of the plan left to mow without the poses the circles bar, and those before and after them from where
+  // the mower may turn any way.
+  std::vector<JobPiece> PiecesAround(CoreFacts core, const std::vector<AvoidCircle>& circles) const;
+  // ahead_ is for these objects: each lies with all it is kept out of within the circle asked with.
+  bool StillAsked(const std::vector<ObjectAhead>& near) const;
+  bool AheadRefused(CoreFacts core, double x, double y) const;
+  // No way for ahead_: its place is not asked for again.
+  void RefuseAhead();
+  // The way of ahead_ goes forwards from pose to pose, outside of the circles; then without the poses at its ends that
+  // are those of the path.
+  bool AheadWayFits(CoreFacts core);
+  void OnCutAhead(CoreAccess core, const CutAnswer& answer);
+  void DropAhead();
+  // The circles count from now on, told with the m of the area left out.
+  void GoAround(CoreAccess core, const std::vector<AvoidCircle>& added, double left_out);
   // The planner gave the job no answer: it asks again where retry is set and tries are left, else the mower goes
   // home; pause: the pause where it cannot.
   void JobWithoutPlanner(CoreAccess core, const Reason& silent, const Reason& pause, bool retry);
+  bool PieceBehind(const JobPiece& piece) const;
   // The piece of the cut the job is in; nullptr without a cut.
   const JobPiece* PieceOfCut() const;
   // The poses 0 to last of path as a transit from start on, the blade off (kSkippedPath).
@@ -210,6 +270,11 @@ class MowingPart {
   void TickTurnBack(CoreAccess core, double now_s);
   // Asks the planner to cut the rest of the plan by the circles kept now and the ones added (from a hold).
   JobStep CutStep(CoreAccess core, std::vector<AvoidCircle> added);
+  // The question for that, from pose from of the current path on.
+  JobStep AskCut(CoreFacts core, std::vector<AvoidCircle> added, size_t from);
+  // The follow step from the foot of (x, y) on the stretch of its path after start_index: the first pose moves there,
+  // or the step starts at the next pose when the foot lies within kBackDone of it; a foot before it changes nothing.
+  static void StartAtFoot(JobStep* step, double x, double y);
   // The circles cannot be kept out of: they go with the cut, and objects in the way hold the mower again. With circles
   // of the bumper among them the job pauses for the user (NO_WAY_AROUND).
   void DropCut(CoreAccess core, const std::string& why);
@@ -347,6 +412,36 @@ class MowingPart {
   // The detour goes with the blade off: no way within the area with it on, or the way took long to plan.
   bool detour_blade_off_ = false;
   int cut_retries_ = 0;
+  // The cut on its way is for the rest of the plan while the mower drives on.
+  bool cutting_ahead_ = false;
+  // The logic cut the plan itself by the objects it goes around: the planner's cut is due while the mower drives on.
+  bool cut_open_ = false;
+  // The last pose of its path the follower was given.
+  size_t follow_to_ = 0;
+  // The way around objects ahead asked for: for which leg and plan, the circles it keeps out of besides the ones kept
+  // (none: from one piece of the cut to the next), the poses it goes from and to, and its poses once it came.
+  struct AheadWay {
+    int id = 0;
+    FollowOf of;
+    std::string fingerprint;
+    std::vector<AvoidCircle> added;
+    size_t leave = 0;
+    size_t join = 0;
+    std::vector<JobPose> way;
+  };
+  std::optional<AheadWay> ahead_;
+  int ahead_id_ = 0;
+  std::optional<double> ahead_asked_at_;
+  std::optional<double> ahead_taken_at_;
+  // Where no way was found, and the path on which the follower did not take one.
+  std::vector<Point2> ahead_refused_;
+  int ahead_off_ = -1;
+  // The follower has a path with such a way in it: from leave to join, until the mower is behind the objects.
+  struct Around {
+    size_t leave = 0;
+    size_t join = 0;
+  };
+  std::optional<Around> around_;
   // The hold for obstacles began on a lane or a detour (within the area): only there the mower drives around. A detour
   // without a way leaves the objects to the hold until it ends.
   bool hold_on_lane_ = false;

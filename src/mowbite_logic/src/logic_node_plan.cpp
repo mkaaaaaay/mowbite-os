@@ -166,7 +166,8 @@ void LogicNode::OnTransit(uint64_t seq, const PlanTransit::Response& response) {
       char text[96];
       std::snprintf(text, sizeof(text), "a drive-on of %.2f m that is not allowed", response.drive_on_length);
       EndDrive(false, TransitFailed("INTERNAL", text), FollowPath::Result::REASON_INVALID, 0);
-    } else if (const std::string station = StationProblem(response); !station.empty()) {
+    } else if (const std::string station = StationProblem(response, drive_.station, drive_.start_heading);
+               !station.empty()) {
       // G67, never driven: the way is checked here again, whatever the planner made of the station.
       EndDrive(false, TransitFailed("INTERNAL", "a way into the docking station, " + station),
                FollowPath::Result::REASON_INVALID, 0);
@@ -363,6 +364,14 @@ void LogicNode::ExpirePlans() {
       StuckWaysAnswer late;
       late.message = "no answer from the follower in " + std::to_string(static_cast<int>(kWaysOutTimeoutS)) + " s";
       core_.Call<&LogicCore::OnStuckWays>(late);
+    }
+    if (ahead_ask_.active && t - ahead_ask_.sent > plan_timeout_s_) {
+      transit_client_->remove_pending_request(ahead_ask_.request_id);
+      AheadWayAnswer late;
+      late.id = ahead_ask_.id;
+      late.code = "PLANNER_TIMEOUT";
+      ahead_ask_ = AheadAsk();
+      core_.Call<&LogicCore::OnAheadWay>(late);
     }
     if (job_cut_.active && t - job_cut_.sent > plan_timeout_s_) {
       cut_client_->remove_pending_request(job_cut_.request_id);

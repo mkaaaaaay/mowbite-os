@@ -281,8 +281,11 @@ void LogicNode::CutJobPlan(const JobStep& step) {
   }
   const RobotStateData state = core_.View().RobotState();
   auto request = std::make_shared<CutPlan::Request>();
-  request->start = PoseAt(state.pose_x, state.pose_y, state.pose_heading);
+  request->start = step.from ? PoseAt(step.from->x, step.from->y, step.from->heading)
+                             : PoseAt(state.pose_x, state.pose_y, state.pose_heading);
   request->path.header.frame_id = "map";
+  // One asked for before counts no more.
+  if (job_cut_.active) cut_client_->remove_pending_request(job_cut_.request_id);
   job_cut_ = JobCut();
   // Each path a section: no piece goes across the end of one.
   for (const auto& path : step.paths) {
@@ -343,6 +346,168 @@ void LogicNode::OnCutPlan(uint64_t seq, const CutPlan::Response& response) {
     core_.Call<&LogicCore::OnCutAnswer>(answer);
   }
   Step();
+}
+
+void LogicNode::PumpAhead() {
+  // Only where the follower drives a path of the job that nothing is about to end.
+  if (!drive_.active || drive_.purpose != Purpose::kMow || !drive_.handle || drive_.cancel_reason) return;
+  // The follower takes one path at a time: the one before is still driven, as in a turn on the spot.
+  if (drive_.replaced) return;
+  const double now = MonotonicSeconds();
+  const bool cut_free = !job_cut_.active;
+  if (!core_.View().AheadDue(now, cut_free)) return;
+  const JobStep step = core_.Call<&LogicCore::NextAheadStep>(now, cut_free);
+  if (step.kind == JobStep::Kind::kCut) CutJobPlan(step);
+  if (step.kind == JobStep::Kind::kAheadWay) AskAheadWay(step);
+  if (step.kind == JobStep::Kind::kFollowOn) FollowOn(step);
+}
+
+void LogicNode::AskAheadWay(const JobStep& step) {
+  if (ahead_ask_.active) transit_client_->remove_pending_request(ahead_ask_.request_id);
+  ahead_ask_ = AheadAsk();
+  std::vector<Ring> drivable;
+  std::vector<Ring> obstacles;
+  TransitRules rules;
+  rules.blade = true;
+  Reason why = planner_.TransitAreas(&drivable, &obstacles, step.area_id, nullptr, rules);
+  if (why.empty() && !transit_client_->service_is_ready()) why = PlannerMissing();
+  if (!why.empty() || !step.from) {
+    AheadWayAnswer failed;
+    failed.id = step.id;
+    failed.code = why.code;
+    core_.Call<&LogicCore::OnAheadWay>(failed);
+    return;
+  }
+  auto plan = std::make_shared<PlanTransit::Request>();
+  plan->start = PoseAt(step.from->x, step.from->y, step.from->heading);
+  plan->goal = PoseAt(step.goal.x, step.goal.y, step.goal.heading);
+  plan->use_goal_heading = true;
+  for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
+  for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
+  plan->max_outside = transit_max_outside_;
+  ahead_ask_.station = StationRing();
+  KeepOutOf(step.circles, ahead_ask_.station, plan.get());
+  ahead_ask_.active = true;
+  ahead_ask_.seq = ++drive_seq_;
+  ahead_ask_.sent = MonotonicSeconds();
+  ahead_ask_.id = step.id;
+  ahead_ask_.start_heading = step.from->heading;
+  const uint64_t seq = ahead_ask_.seq;
+  ahead_ask_.request_id = transit_client_
+                              ->async_send_request(plan,
+                                                   [this, seq](rclcpp::Client<PlanTransit>::SharedFuture f) {
+                                                     OnAheadTransit(seq, *f.get());
+                                                   })
+                              .request_id;
+  RCLCPP_INFO(get_logger(), "Mowing: asking for the way around the obstacle ahead, from (%.2f, %.2f) to (%.2f, %.2f)",
+              step.from->x, step.from->y, step.goal.x, step.goal.y);
+}
+
+void LogicNode::OnAheadTransit(uint64_t seq, const PlanTransit::Response& response) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!ahead_ask_.active || seq != ahead_ask_.seq) return;
+    const AheadAsk ask = std::exchange(ahead_ask_, AheadAsk());
+    AheadWayAnswer answer;
+    answer.id = ask.id;
+    answer.code = response.code;
+    // Checked all along: no stretch at its ends the planner lets through, none on along the lane, off the station.
+    if (response.success && (response.start_outside > 0 || response.goal_outside > 0)) {
+      answer.code = "OUTSIDE";
+    } else if (response.success && response.drive_on_length > 0) {
+      answer.code = "INTERNAL";
+    } else if (response.success && !StationProblem(response, ask.station, ask.start_heading).empty()) {
+      answer.code = "STATION";
+    } else if (response.success) {
+      answer.ok = true;
+      for (const auto& pose : response.path.poses) {
+        JobPose p;
+        p.x = pose.pose.position.x;
+        p.y = pose.pose.position.y;
+        p.heading = Yaw(pose.pose.orientation);
+        answer.way.push_back(p);
+      }
+    }
+    if (!answer.ok) {
+      RCLCPP_INFO(get_logger(), "Mowing: no way around the obstacle ahead: %s (%s)", answer.code.c_str(),
+                  response.message.c_str());
+    }
+    core_.Call<&LogicCore::OnAheadWay>(answer);
+  }
+  Step();
+}
+
+void LogicNode::FollowOn(const JobStep& step) {
+  std::vector<Ring> drivable;
+  std::vector<Ring> obstacles;
+  HardEdges hard;
+  const Reason why = planner_.TransitAreas(&drivable, &obstacles, "", &hard);
+  if (!why.empty()) {
+    CancelDrive(why);
+    return;
+  }
+  Drive drive;
+  drive.purpose = Purpose::kMow;
+  FollowPath::Goal goal;
+  goal.replace = true;
+  const auto add = [&goal, &drive](const JobPose& p, uint8_t kind, size_t index) {
+    if (!goal.poses.empty() &&
+        std::hypot(p.x - goal.poses.back().position.x, p.y - goal.poses.back().position.y) < 1e-6) {
+      return;
+    }
+    goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
+    goal.kinds.push_back(kind);
+    drive.path_index.push_back(index);
+  };
+  const std::vector<JobPose>& poses = step.path.poses;
+  const size_t leave = step.way.empty() ? poses.size() - 1 : step.leave;
+  for (size_t i = 0; i <= leave; ++i) {
+    if (i <= step.start_index) goal.start_index = static_cast<uint32_t>(goal.poses.size());
+    add(poses[i], poses[i].kind, i);
+  }
+  if (!step.way.empty()) {
+    const auto from = static_cast<uint32_t>(goal.poses.size() - 1);
+    for (const JobPose& p : step.way) add(p, FollowPath::Goal::KIND_TRANSIT, leave);
+    drive.around = std::make_pair(from, static_cast<uint32_t>(goal.poses.size()));
+    for (size_t i = step.join; i < poses.size(); ++i) add(poses[i], poses[i].kind, i);
+    // G46: at most avoid_speed until the mower is behind the objects.
+    goal.max_speeds.assign(goal.poses.size(), 0.0F);
+    const auto speed = static_cast<float>(core_.View().AvoidSpeed());
+    for (size_t i = goal.start_index; i <= drive.around->second; ++i) goal.max_speeds[i] = speed;
+  }
+  if (goal.poses.size() < 3 || goal.start_index + 1 >= goal.poses.size()) {
+    CancelDrive(KeepsPath());
+    return;
+  }
+  ToFollowAreas(drivable, obstacles, hard).PutInto(&goal);
+  const auto circles = CirclePolygons(true);
+  goal.obstacles.insert(goal.obstacles.end(), circles.begin(), circles.end());
+  drive.before = std::make_shared<Drive>(drive_);
+  drive.on = goal.start_index;
+  drive.active = true;
+  drive.seq = ++drive_seq_;
+  drive.sent = MonotonicSeconds();
+  drive_ = std::move(drive);
+  char text[96];
+  if (step.way.empty()) {
+    std::snprintf(text, sizeof(text), "on without a stop, %zu poses from %zu", poses.size(), step.start_index);
+  } else {
+    std::snprintf(text, sizeof(text), "around the obstacle without a stop, off at pose %zu, on at pose %zu", step.leave,
+                  step.join);
+  }
+  SendFollow(goal, text);
+}
+
+void LogicNode::TellAroundLocked(uint32_t index) {
+  if (!drive_.around || index < drive_.around->first) return;
+  const bool behind = index >= drive_.around->second;
+  core_.Call<&LogicCore::OnAroundStage>(behind ? AroundStage::kBehind : AroundStage::kOnWay);
+  if (behind) {
+    drive_.around.reset();
+  } else {
+    // Told once.
+    drive_.around->first = drive_.around->second;
+  }
 }
 
 }  // namespace mowbite_logic

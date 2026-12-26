@@ -39,6 +39,12 @@ bool Bumped(const AvoidCircle& circle) {
   return circle.track_id == 0;
 }
 
+// Made ahead around a thing that one of added is made for now, under whatever number it is tracked.
+bool MadeAnew(const AvoidCircle& circle, const std::vector<AvoidCircle>& added) {
+  return circle.ahead && std::any_of(added.begin(), added.end(),
+                                     [&circle](const AvoidCircle& a) { return a.track_id == circle.follows; });
+}
+
 // Whether the numbers of a track can be used.
 bool Finite(const ObstacleTrackSample& track) {
   return std::isfinite(track.ahead) && std::isfinite(track.behind) && std::isfinite(track.x) && std::isfinite(track.y) &&
@@ -105,15 +111,27 @@ void ObstaclePart::Note(uint32_t id, const std::string& action) {
   if (noted_.insert({id, action}).second) notes_.push_back(ObstacleNote{id, action, 0.0, 0.0, "", ""});
 }
 
-bool ObstaclePart::Inside(const ObstacleTrackSample& track, const AvoidCircle& circle) const {
-  const double reach = circle.r - config_.avoid_clearance + config_.avoid_still;
+bool ObstaclePart::Belongs(const ObstacleTrackSample& track, const AvoidCircle& circle) const {
   return track.kind == "OBJECT" && track.confirmed &&
-         std::hypot(track.x - circle.x, track.y - circle.y) + track.radius <= reach;
+         std::hypot(track.x - circle.x, track.y - circle.y) + track.radius <=
+             circle.r - config_.avoid_clearance + config_.avoid_still;
+}
+
+bool ObstaclePart::Covers(const ObstacleTrackSample& track, const AvoidCircle& circle) const {
+  if (!Belongs(track, circle)) return false;
+  if (!circle.ahead) return true;
+  // Placed from far off: what the sensors tell of it nearer by counts. A way around it keeps the clearance but
+  // kAheadSpare, a lane passes it with half of its own at least.
+  const double reach = std::hypot(track.x - circle.x, track.y - circle.y) + track.radius;
+  if (on_way_ || circle.way) {
+    return reach + config_.avoid_sigma * track.sigma <= circle.r - config_.avoid_clearance + kAheadSpare;
+  }
+  return reach <= circle.pass_r - config_.avoid_pass_clearance / 2.0;
 }
 
 const AvoidCircle* ObstaclePart::CircleOf(const ObstacleTrackSample& track) const {
   for (const auto& circle : circles_) {
-    if (Inside(track, circle)) return &circle;
+    if (Covers(track, circle)) return &circle;
   }
   return nullptr;
 }
@@ -225,7 +243,7 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   }
   for (const auto& track : sample.tracks) {
     for (auto& circle : circles_) {
-      if (circle.follows == 0 && !Bumped(circle) && Inside(track, circle)) circle.follows = track.id;
+      if (circle.follows == 0 && !Bumped(circle) && Belongs(track, circle)) circle.follows = track.id;
     }
   }
   last_ = sample;
@@ -455,26 +473,16 @@ AvoidCircle ObstaclePart::CircleFor(const ObstacleTrackSample& track, double now
   return {track.id, track.id, track.x, track.y, around, std::min(pass, around), now_s};
 }
 
-std::vector<ObjectAhead> ObstaclePart::ObjectsAhead(double now_s) const {
-  if (mode() < kModeAvoid || hold_ || !fresh_ || !last_.sight || slow_ || blind_) return {};
+std::optional<std::vector<ObjectAhead>> ObstaclePart::ObjectsAhead() const {
+  if (mode() < kModeAvoid || hold_ || !last_at_ || !fresh_ || !last_.sight || slow_ || blind_) return std::nullopt;
   std::vector<ObjectAhead> objects;
   for (const auto& track : last_.tracks) {
-    if (track.kind != "OBJECT" || !Finite(track)) return {};
+    if (track.kind != "OBJECT" || !Finite(track)) return std::nullopt;
     if (!track.confirmed || CircleOf(track)) continue;
     const auto seen = seen_.find(track.id);
-    objects.push_back({CircleFor(track, now_s), seen == seen_.end() ? 0.0 : now_s - seen->second.since});
+    objects.push_back({CircleFor(track, *last_at_), seen == seen_.end() ? 0.0 : *last_at_ - seen->second.since});
   }
   return objects;
-}
-
-bool ObstaclePart::StoodAhead(const std::vector<AvoidCircle>& circles, double now_s) const {
-  const auto objects = ObjectsAhead(now_s);
-  return std::all_of(circles.begin(), circles.end(), [&](const AvoidCircle& circle) {
-    return std::any_of(objects.begin(), objects.end(), [&](const ObjectAhead& now) {
-      return now.circle.track_id == circle.track_id && now.stood >= config_.avoid_wait &&
-             std::hypot(now.circle.x - circle.x, now.circle.y - circle.y) <= config_.avoid_still;
-    });
-  });
 }
 
 bool ObstaclePart::StillDue(const std::vector<AvoidCircle>& circles) const {
@@ -490,8 +498,26 @@ bool ObstaclePart::StillDue(const std::vector<AvoidCircle>& circles) const {
 }
 
 void ObstaclePart::Avoid(const std::vector<AvoidCircle>& circles) {
-  circles_.insert(circles_.end(), circles.begin(), circles.end());
+  for (auto& circle : circles_) {
+    circle.way = false;
+    // The entry of a track that is another one now loses its circle.
+    if (MadeAnew(circle, circles) && std::none_of(circles.begin(), circles.end(), [&circle](const AvoidCircle& a) {
+          return a.track_id == circle.track_id;
+        })) {
+      notes_.push_back(ObstacleNote{circle.track_id, "avoided", 0.0, 0.0, "", ""});
+    }
+  }
+  circles_ = CirclesWith(circles);
   EndHold();
+}
+
+std::vector<AvoidCircle> ObstaclePart::CirclesWith(const std::vector<AvoidCircle>& added) const {
+  std::vector<AvoidCircle> circles;
+  for (const auto& circle : circles_) {
+    if (!MadeAnew(circle, added)) circles.push_back(circle);
+  }
+  circles.insert(circles.end(), added.begin(), added.end());
+  return circles;
 }
 
 std::vector<ObstacleNote> ObstaclePart::TakeNotes() {

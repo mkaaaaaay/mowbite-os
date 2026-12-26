@@ -83,6 +83,8 @@ class World(SimProbe):
         self.slide_s = 0.0
         # back of the last feedback; back and on of logic/drive_gate, sent while they are no None.
         self.back = False
+        # back of the last feedback of each goal, by its id.
+        self.backs = {}
         self.gate = None
         # The pose comes from RTK float.
         self.rtk_float = False
@@ -209,6 +211,7 @@ class World(SimProbe):
     def _feedback(self, msg):
         with self.lock:
             self.back = msg.feedback.back
+            self.backs[bytes(msg.goal_id.uuid)] = msg.feedback.back
 
     def commands_since(self, t):
         with self.lock:
@@ -396,6 +399,34 @@ class TestFollower(unittest.TestCase):
                 with self.world.lock:
                     self.world.emergency = False
                 time.sleep(0.2)
+
+    def test_08f_a_path_that_waits_tells_the_way_back_of_the_turn_before_it(self):
+        # The logic listens to the goal that waits alone: without its go nothing drives back.
+        w = self.world
+        with w.lock:
+            w.slide_ahead = 0.12
+            w.slide_s = 1.5
+            w.gate = (False, True)
+        first = w.follow(line_poses(0, 0, math.pi / 2, 3.0), wait=False, ask_back=True)
+        second = w.follow(line_poses(0, 0, math.pi / 2, 1.0), wait=False, ask_back=True, replace=True)
+        self.assertTrue(second.accepted)
+        waits = bytes(second.goal_id.uuid)
+        self.assertTrue(w.wait(lambda: w.backs.get(waits), 10), "the goal that waits never asked to go back")
+        t = time.time()
+        time.sleep(1.5)
+        with w.lock:
+            self.assertTrue(w.backs[waits])
+        self.assertTrue(all(v == 0 for _, v, _ in w.commands_since(t)), "it did not wait")
+        with w.lock:
+            w.gate = (True, False)
+        self.assertTrue(w.wait(lambda: not w.backs[waits], 15), "it never got back")
+        with w.lock:
+            w.gate = (False, True)
+        self.assertEqual(w.result(first).message, "replaced")
+        result = w.result(second)
+        with w.lock:
+            w.gate = None
+        self.assertEqual(result.reason, Result.REASON_DONE, result.message)
 
     def test_08e_an_invalid_path_in_the_place_of_another_stops(self):
         first = self.world.follow(line_poses(0, 0, 0, 6.0), wait=False)

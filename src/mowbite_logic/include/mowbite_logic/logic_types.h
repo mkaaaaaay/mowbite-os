@@ -481,7 +481,20 @@ enum class LegEnd { kDone, kCanceled, kGps, kEmergency, kFailed, kNoWay };
 // What the node does next for the job.
 struct JobStep {
   // By number in the journal: new kinds at the end.
-  enum class Kind { kNone, kPlan, kApproach, kFollow, kSkippedPath, kCut, kDetour, kBack, kEscape, kStuckWays };
+  enum class Kind {
+    kNone,
+    kPlan,
+    kApproach,
+    kFollow,
+    kSkippedPath,
+    kCut,
+    kDetour,
+    kBack,
+    kEscape,
+    kStuckWays,
+    kAheadWay,
+    kFollowOn
+  };
   Kind kind = Kind::kNone;
   // kPlan: the area to plan. kCut: the area of the job. kApproach, kDetour: the same with the blade on,
   // the only one they drive in, else none.
@@ -499,7 +512,26 @@ struct JobStep {
   // room for a turn it refused at the start of a way, the blade off.
   JobPath path;
   size_t start_index = 0;
+  // kAheadWay: the question for the way from there to goal within the area of area_id, out of the circles, while the
+  // follower drives on; its answer carries id (OnAheadWay). kCut: the ways begin there, not at the mower, which drives.
+  std::optional<JobPose> from;
+  int id = 0;
+  // kFollowOn: path from start_index on takes the place of the path followed now, without a stop. With a way: up to
+  // pose leave, along it, then on from pose join; the node tells where the follower is (OnAroundStage).
+  size_t leave = 0;
+  size_t join = 0;
+  std::vector<JobPose> way;
 };
+
+// The planner's answer to kAheadWay: ok with the poses of the way, else the code of why there is none.
+struct AheadWayAnswer {
+  int id = 0;
+  bool ok = false;
+  std::string code;
+  std::vector<JobPose> way;
+};
+// Where the follower is on a path with a way around objects in it: on the way, or on the path again behind them.
+enum class AroundStage { kOnWay, kBehind };
 
 // s after the answer of the safety node within which the end of the emergency counts as released by the command.
 constexpr double kReleaseSourceS = 2.0;

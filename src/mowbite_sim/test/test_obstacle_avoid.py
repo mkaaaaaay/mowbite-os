@@ -1,7 +1,8 @@
 """Driving around objects in the whole stack of sim.launch.py (FP30 avoid): fake_obstacles reports the things of a
-scene the test moves, mowbite_obstacles tracks them, the logic holds the mower, has the planner cut the plan by a circle
-around a ball that stands and drives around it within the lawn with the blade on. The simulated Tron reports the camera
-stereo and obstacle_mode_max 3, obstacle_mode is avoid. Checked on the true pose of fake_tron: the body keeps the
+scene the test moves, mowbite_obstacles tracks them. Around a ball seen early enough the logic plans the way while the
+mower drives and takes it without a stop, the blade on; one close ahead holds the mower, then the planner cuts the plan
+by a circle around it and the mower drives around it within the lawn. The simulated Tron reports the camera stereo and
+obstacle_mode_max 3, obstacle_mode is avoid. Checked on the true pose of fake_tron: the body keeps the
 clearance to the ball on the way around (the pass clearance while it turns away from closer), the blade runs on the way
 around, the list entry has the circle and OBSTACLE_AVOIDED
 tells of it; around a ball amid the lanes the blade leaves little unmowed outside the circle; a person in the way is
@@ -33,6 +34,15 @@ BLADE_RADIUS = float(tron_geometry("mower_width")) / 2
 CLEARANCE = 0.30
 PASS_CLEARANCE = 0.10
 STRAY = 0.06
+# m from the front of the body to a ball that is seen early, and to one that comes to lie close ahead, but not yet where
+# it holds the mower (stop_object_ahead 0.8).
+EARLY_GAP = 2.4
+CLOSE_GAP = 1.0
+# At most avoid_speed on the way around, with what the poses of a second may tell too much (m/s).
+AVOID_SPEED = 0.3 + 0.05
+# A mower that gets less far than this in STAND_SPAN s stands (m, s).
+STAND = 0.02
+STAND_SPAN = 1.0
 # Around a ball amid the lanes at most this much of the lawn outside its circle stays unmowed (m²): the stretch of each
 # lane the body cannot drive while it would touch the circle, less what the way around cuts.
 UNMOWED_MAX = 1.2
@@ -107,6 +117,30 @@ def around(track, x, y, yaw):
     return out
 
 
+def stood(track):
+    """s of the longest stand on the track."""
+    longest = 0.0
+    since = 0
+    for i, t in enumerate(track):
+        while math.hypot(t["x"] - track[since]["x"], t["y"] - track[since]["y"]) >= STAND:
+            since += 1
+        longest = max(longest, t["t"] - track[since]["t"])
+    return longest
+
+
+def fastest(track, span=1.0):
+    """m/s, the most over span s on the track."""
+    most = 0.0
+    first = 0
+    for t in track:
+        while t["t"] - track[first]["t"] > span:
+            first += 1
+        took = t["t"] - track[first]["t"]
+        if took > span / 2:
+            most = max(most, math.hypot(t["x"] - track[first]["x"], t["y"] - track[first]["y"]) / took)
+    return most
+
+
 class TestObstacleAvoid(ObstacleSim, unittest.TestCase):
     STAGE = STAGE
     LAWN = LAWN
@@ -115,11 +149,53 @@ class TestObstacleAvoid(ObstacleSim, unittest.TestCase):
     def test_01_mowing_on_the_lawn(self):
         self.mow_on_the_lawn()
 
-    def test_02_a_ball_that_stays_is_driven_around_with_the_clearance_and_the_blade_on(self):
+    def test_02_a_ball_seen_early_is_driven_around_without_a_stop(self):
         p = self.probe
         start = p.straight_run(5.0)
         self.assertIsNotNone(start, "no straight run")
-        x, y = point(start, FRONT + BALL_RADIUS + BALL_GAP)
+        x, y = point(start, FRONT + BALL_RADIUS + EARLY_GAP)
+        c, s = math.cos(start["yaw"]), math.sin(start["yaw"])
+        since = len(p.events)
+        index = len(p.track)
+        STAGE.place(ball(x, y))
+
+        def past():
+            now = p.truth()
+            return (now["x"] - x) * c + (now["y"] - y) * s > 1.0
+        self.assertTrue(p.wait(past, 90), f"not past the ball: {[e['type'] for e in p.events[since:]]}")
+        with p.lock:
+            track = list(p.track[index:])
+        avoided = p.event(since, "OBSTACLE_AVOIDED", 1)
+        self.assertIsNotNone(avoided, [e["type"] for e in p.events[since:]])
+        self.assertIsNone(p.event(since, "STATE", 0.1, state="PAUSED"), "the ball held the mower")
+        way = min(clearance(t, x, y, BALL_RADIUS) for t in track)
+        aside = [t for t in track if abs(-(t["x"] - x) * s + (t["y"] - y) * c) > 0.1]
+        print(f"early ball: around {way:.2f} m, stood {stood(track):.1f} s, up to {fastest(aside):.2f} m/s on the way, "
+              f"{track[-1]['t'] - track[0]['t']:.0f} s")
+        self.assertGreater(way, CLEARANCE - STRAY, f"the body came {way:.2f} m near the ball")
+        self.assertLess(stood(track), STAND_SPAN)
+        self.assertLess(fastest(aside), AVOID_SPEED)
+        self.assertTrue(all(t.get("cutter") for t in track), "the blade stopped on the way around")
+        # The planner cuts the rest while the mower drives on: the next lanes keep off the ball too.
+        index = len(p.track)
+        since = len(p.events)
+        self.assertIsNone(p.event(since, "STATE", 60.0, state="PAUSED"), "the ball held the mower afterwards")
+        self.assertEqual(p.robot.current_state, "MOWING")
+        with p.lock:
+            track = list(p.track[index:])
+        nearest = min(clearance(t, x, y, BALL_RADIUS) for t in track)
+        moved = sum(math.hypot(b["x"] - a["x"], b["y"] - a["y"]) for a, b in zip(track, track[1:]))
+        print(f"after it: {moved:.1f} m, nearest {nearest:.2f} m")
+        self.assertGreater(moved, 8.0, "it hardly moved after going around")
+        self.assertGreater(nearest, PASS_CLEARANCE - STRAY, f"the body came {nearest:.2f} m near the ball")
+        STAGE.place()
+
+    def test_03_a_ball_close_ahead_is_driven_around_after_a_hold(self):
+        p = self.probe
+        self.mow_anew()
+        start = p.straight_run(5.0)
+        self.assertIsNotNone(start, "no straight run")
+        x, y = point(start, FRONT + BALL_RADIUS + CLOSE_GAP)
         since = len(p.events)
         STAGE.place(ball(x, y))
         held = time.time()
@@ -156,28 +232,7 @@ class TestObstacleAvoid(ObstacleSim, unittest.TestCase):
         print(f"ball: around {way:.2f} m, nearest {nearest:.2f} m, {avoided['left_out']:.1f} m left out")
         STAGE.place()
 
-    def mow_anew(self):
-        """Ends mowing and starts it again: the circles go with it, the job goes on. While the leg of before still
-        stops, the start is refused with STILL_STOPPING and asked again."""
-        p = self.probe
-        p.act("mowing.abort")
-        self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE", 30), "mowing did not end")
-        for _ in range(10):
-            since = len(p.events)
-            p.act("mowing.start")
-
-            def answered():
-                refused = next((e for e in p.events[since:] if e["type"] == "MOWING_REFUSED"), None)
-                return refused or (p.robot.current_state == "MOWING" and {"started": True})
-            answer = p.wait(answered, 60)
-            self.assertIsNotNone(answer, "mowing did not start")
-            if answer.get("started"):
-                return
-            self.assertEqual(answer.get("reason"), "STILL_STOPPING", answer)
-            time.sleep(0.5)
-        self.fail("mowing stayed refused")
-
-    def test_03_around_a_ball_amid_the_lanes_little_stays_unmowed(self):
+    def test_04_around_a_ball_amid_the_lanes_little_stays_unmowed(self):
         p = self.probe
         self.mow_anew()
         start = p.straight_run(5.0, timeout=600.0, ahead_inner=2.2)
@@ -209,7 +264,7 @@ class TestObstacleAvoid(ObstacleSim, unittest.TestCase):
         self.assertGreater(nearest, PASS_CLEARANCE - STRAY, f"the body came {nearest:.2f} m near the ball")
         self.assertLessEqual(left, UNMOWED_MAX)
 
-    def test_04_a_person_in_the_way_is_waited_for(self):
+    def test_05_a_person_in_the_way_is_waited_for(self):
         p = self.probe
         # No circle left from the balls: the mower mows lanes, no way around.
         if p.robot.current_state != "MOWING":
