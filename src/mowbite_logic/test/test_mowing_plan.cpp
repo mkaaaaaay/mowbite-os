@@ -707,6 +707,31 @@ TEST(MowingPlanTransit, OutOfAnInactiveAreaTheWayLeadsOverIt) {
   EXPECT_TRUE(drivable(R"({"type": "mow", "active": false, "drawn": true, "drawn_edge": "body"})", out).second[1]);
 }
 
+TEST(MowingPlan, TheAreasOfTheBladeGoByWhatIsMowed) {
+  const auto areas = [](const std::string& map) {
+    MowingPlanner planner;
+    planner.SetMapStatus(true, Reason());
+    planner.SetMap(map);
+    return planner.AreasOfBlade();
+  };
+  const auto count = [&](const std::string& map) {
+    const BladeAreas of = areas(map);
+    return std::array{of.mow.size(), of.nav.size(), of.unmowed.size()};
+  };
+  EXPECT_EQ(count(Parted(R"({"type": "mow"})")), (std::array<size_t, 3>{2, 0, 0}));
+  EXPECT_EQ(count(Parted(R"({"type": "nav"})")), (std::array<size_t, 3>{1, 1, 0}));
+  EXPECT_EQ(count(Parted(kUnmowed)), (std::array<size_t, 3>{1, 0, 1}));
+  EXPECT_EQ(count(Parted(kInactiveMow)), (std::array<size_t, 3>{1, 0, 0}));
+  EXPECT_EQ(count(Parted(kInactiveNav)), (std::array<size_t, 3>{1, 0, 0}));
+  EXPECT_EQ(count(Parted(R"({"type": "obstacle"})")), (std::array<size_t, 3>{1, 0, 0}));
+  // On the lawn a navigation area is mowed, one not to mow is not.
+  EXPECT_EQ(areas(Parted(R"({"type": "nav"})")).DepthOff(4.5, 2), 0);
+  EXPECT_NEAR(areas(Parted(R"({"type": "nav"})")).DepthOff(4.5, 5.2), 0.2, 1e-9);
+  EXPECT_NEAR(areas(Parted(kUnmowed)).DepthOff(4.7, 2), 0.3, 1e-9);
+  EXPECT_EQ(areas(Parted(kUnmowed)).DepthOff(3.9, 2), 0);
+  EXPECT_EQ(areas(Parted(kUnmowed)).DepthOff(2, 5.5), 0);
+}
+
 // As in the planner: an older drawing of the same lawn, set to inactive or not to be mowed, closes nothing.
 TEST(MowingPlanTransit, AnAreaThatCoversTheWholeLawnDoesNotCount) {
   const std::string outline =

@@ -1540,6 +1540,28 @@ TEST(PathFollower, WaitsForAFreshFixAtMostThePhaseTimeout) {
   EXPECT_NEAR(t, 5.0, 0.2);
 }
 
+TEST(PathFollower, TellsHowLongATurnWaitsForAFreshFix) {
+  PathFollower follower{FollowerConfig()};
+  ASSERT_EQ(follower.Start(Line(0, 0, 2.0, 2.0), {}, 0), "");
+  Robot robot;
+  const auto steps = [&](int n, bool fresh) {
+    for (int i = 0; i < n; i++) robot.Move(follower.Step(robot.pose, kDt, 0.0, fresh), kDt);
+  };
+  steps(4, true);
+  EXPECT_EQ(follower.fix_gap(), 0);
+  steps(20, false);
+  EXPECT_NEAR(follower.fix_gap(), 20 * kDt, 1e-9);
+  // One fix and the next wait counts anew.
+  steps(1, true);
+  EXPECT_EQ(follower.fix_gap(), 0);
+  steps(10, false);
+  EXPECT_NEAR(follower.fix_gap(), 10 * kDt, 1e-9);
+  // Driving along the path it waits for none.
+  while (follower.phase() != Phase::kFollowing) steps(1, true);
+  steps(10, false);
+  EXPECT_EQ(follower.fix_gap(), 0);
+}
+
 // After the gate of the logic held it the mower starts from creep speed again, not at the speed it had.
 TEST(PathFollower, AfterAHaltItSpeedsUpFromTheFloorAgain) {
   PathFollower follower{FollowerConfig()};

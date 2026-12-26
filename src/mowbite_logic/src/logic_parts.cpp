@@ -649,6 +649,10 @@ void LogicCore::OnTurnBack(bool back) {
   mowing_.OnTurnBack(CoreFacts(*this), back);
 }
 
+void LogicCore::OnTurnWaits(bool waits) {
+  mowing_.OnTurnWaits(CoreAccess(*this), waits);
+}
+
 void LogicCore::OnWayLate() {
   mowing_.OnWayLate(CoreAccess(*this));
 }

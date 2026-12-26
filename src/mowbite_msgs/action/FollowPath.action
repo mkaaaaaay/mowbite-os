@@ -107,3 +107,5 @@ uint32 index
 float32 cross_track
 # With ask_back: the mower is to go straight back, or does.
 bool back
+# s the mower has stood in a turn on the spot for a fresh fix, 0 while it does not.
+float32 fix_wait

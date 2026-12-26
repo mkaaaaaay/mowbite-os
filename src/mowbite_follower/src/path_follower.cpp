@@ -109,6 +109,7 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
   stuck_wheels_ = 0;
   driven_from_.reset();
   ways_.clear();
+  fix_gap_ = 0;
   phase_ = Phase::kFollowing;
   phase_start_ = 0;
   return "";
@@ -125,6 +126,7 @@ PathFollower::Command PathFollower::Step(const Pose2& pose, double dt, double wh
   at_ = pose;
   wheel_turn_ = wheel_turn;
   fresh_fix_ = fresh_fix;
+  if (fresh_fix) fix_gap_ = 0;
   wheel_travel_ = wheel_travel;
   const Pose2 travel = Travel(pose);
   if (!start_cross_ && std::isfinite(pose.x) && std::isfinite(pose.y)) start_cross_ = std::abs(Foot(pose).cross);
@@ -326,6 +328,7 @@ std::optional<PathFollower::Command> PathFollower::TurnTowards(double heading, d
     phase_start_ += step_dt_;
     progress_since_ += step_dt_;
     fix_wait_ += step_dt_;
+    fix_gap_ += step_dt_;
     if (fix_wait_ > config_.phase_timeout) {
       return Fail(Failure::kTimeout, Format("no fresh fix for a turn on the spot for %.0f s", config_.phase_timeout));
     }
@@ -452,7 +455,7 @@ void PathFollower::Enter(Phase phase) {
   turn_command_ = {};
   turn_missing_ = 0;
   hold_sum_ = 0;
-  fix_wait_ = 0;
+  fix_wait_ = fix_gap_ = 0;
   room_checked_ = false;
   phase_ = phase;
   phase_start_ = time_;

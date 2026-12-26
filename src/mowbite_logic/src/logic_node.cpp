@@ -851,6 +851,8 @@ void LogicNode::UpdateDrivableAreas() {
     // of the station, the drive that finds the heading).
     obstacles.push_back(std::move(station));
   }
+  BladeAreas blade = problem.empty() ? planner_.AreasOfBlade() : BladeAreas();
+  core_.Call<&LogicCore::OnBladeAreas>(std::move(blade.mow), std::move(blade.nav), std::move(blade.unmowed));
   core_.Call<&LogicCore::OnDrivableAreas>(std::move(drivable), std::move(obstacles), problem);
 }
 
@@ -891,10 +893,11 @@ void LogicNode::SendFollow(const FollowPath::Goal& goal, const std::string& what
     if (seq != drive_.seq) return;
     drive_.follower_sign = MonotonicSeconds();
     drive_.follower_index = feedback->index;
-    if (feedback->back != core_.View().TurningBack()) {
-      core_.Call<&LogicCore::OnTurnBack>(feedback->back);
-      if (!core_.View().BladeWanted()) UpdateBladeLocked();
-    }
+    if (feedback->back != core_.View().TurningBack()) core_.Call<&LogicCore::OnTurnBack>(feedback->back);
+    // G22: nor does the blade run on where the mower stands for a fix longer than without the follower.
+    const bool waits = feedback->fix_wait > follower_timeout_s_;
+    if (waits != core_.View().TurnWaits()) core_.Call<&LogicCore::OnTurnWaits>(waits);
+    if (!core_.View().BladeWanted()) UpdateBladeLocked();
     if (drive_.purpose != Purpose::kMow) return;
     TellAroundLocked(feedback->index);
     core_.Call<&LogicCore::OnJobProgress>(drive_.PathIndex(feedback->index));
@@ -1760,6 +1763,7 @@ void LogicNode::PublishGeometryRefusal(const std::string& id, const GeometryChan
 void LogicNode::TellBody() {
   core_.Call<&LogicCore::SetTurningRadius>(geometry_.TurningRadius());
   core_.Call<&LogicCore::SetBodyWidth>(geometry_.Value("robot_width"));
+  core_.Call<&LogicCore::SetBlade>(geometry_.Value("blade_ahead"), geometry_.Value("blade_offset"));
   core_.Call<&LogicCore::SetDockContactX>(geometry_.Value("dock_contact_x"));
   core_.Call<&LogicCore::SetAlignBeyond>(
       mowbite_msgs::AlignBeyond(geometry_.Value("antenna_x"), geometry_.Value("antenna_y")));

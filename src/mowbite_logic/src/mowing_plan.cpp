@@ -371,6 +371,21 @@ std::vector<Ring> MowingPlanner::InactiveAreas() const {
   return areas;
 }
 
+BladeAreas MowingPlanner::AreasOfBlade() const {
+  BladeAreas areas;
+  for (const auto& area : map_) {
+    if (area.active && area.type == "mow" && area.mowable) areas.mow.push_back(area.outline);
+    if (area.active && area.type == "nav") areas.nav.push_back(area.outline);
+  }
+  for (const auto& area : map_) {
+    if (!area.active || area.type != "mow" || area.mowable) continue;
+    if (std::none_of(areas.mow.begin(), areas.mow.end(), [&](const Ring& mow) { return Covers(area.outline, mow); })) {
+      areas.unmowed.push_back(area.outline);
+    }
+  }
+  return areas;
+}
+
 std::vector<JobArea> MowingPlanner::MowAreas() const {
   std::vector<JobArea> areas;
   if (!map_readable_) return areas;

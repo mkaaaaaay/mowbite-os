@@ -4944,6 +4944,70 @@ TEST(LogicEdge, ABladeThatDoesNotStopPauses) {
   EXPECT_FALSE(core.BladeWanted());
 }
 
+TEST(LogicEdge, ATurnThatWaitsForAFixHasTheBladeOffUntilItGoesOn) {
+  TestCore core = AlongTheEdge();
+  core.OnPose(PoseAt(1.5, 2.0));
+  ASSERT_TRUE(core.BladeWanted());
+  core.OnTurnWaits(true);
+  EXPECT_TRUE(core.TurnWaits());
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_TRUE(core.GateGo());
+  // Stopped, and still no fix.
+  core.OnHardwareStatus(Blade(0));
+  core.OnPose(PoseAt(1.5, 2.0));
+  EXPECT_FALSE(core.BladeWanted());
+  // The turn goes on once the blade is at speed again.
+  core.OnTurnWaits(false);
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_FALSE(core.GateGo());
+  core.OnTick(3.0);
+  core.OnHardwareStatus(Blade(2600));
+  core.OnTick(4.0);
+  EXPECT_TRUE(core.GateGo());
+  // The end of the path ends the wait.
+  core.OnTurnWaits(true);
+  core.OnLegEnded(LegEnd::kFailed, 1, Reason("TIMEOUT", "no fresh fix"));
+  EXPECT_FALSE(core.TurnWaits());
+}
+
+TEST(LogicEdge, OverWhatIsNotMowedTheBladeGoesOff) {
+  // The way below the lawn at y 1.7, and a bed not to mow on it from x 5 on.
+  const Ring way = {{0, 0}, {10, 0}, {10, 1.7}, {0, 1.7}};
+  const Ring bed = {{5, 1.7}, {6, 1.7}, {6, 3}, {5, 3}};
+  const Ring lawn = {{0, 1.7}, {10, 1.7}, {10, 8}, {0, 8}};
+  const auto beside = [&]() {
+    TestCore core = OnTheLaneWithTheBlade();
+    core.OnDrivableAreas({lawn, way, bed}, {});
+    core.OnBladeAreas({lawn}, {way}, {bed});
+    core.SetBlade(0.23, 0.0);
+    return core;
+  };
+  TestCore core = beside();
+  core.OnPose(PoseAt(1.5, 1.7 - 0.09));
+  EXPECT_TRUE(core.BladeWanted());
+  core.OnPose(PoseAt(1.5, 1.7 - 0.11));
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_TRUE(core.GateGo());
+  core.OnHardwareStatus(Blade(0));
+  core.OnPose(PoseAt(1.5, 1.7 - 0.01));
+  EXPECT_FALSE(core.BladeWanted());
+  // Back over the lawn: up to speed first.
+  core.OnPose(PoseAt(1.5, 1.71));
+  EXPECT_TRUE(core.BladeWanted());
+  EXPECT_FALSE(core.GateGo());
+  // The blade counts, not base_link: the bed begins 0.23 m earlier for it, and at the edge the tail is over the way.
+  TestCore bedside = beside();
+  bedside.OnPose(PoseAt(5.0 - 0.14, 2.0));
+  EXPECT_TRUE(bedside.BladeWanted());
+  bedside.OnPose(PoseAt(5.0 - 0.12, 2.0));
+  EXPECT_FALSE(bedside.BladeWanted());
+  TestCore turned = beside();
+  auto up = PoseAt(1.5, 1.7 - 0.2);
+  up.heading = M_PI / 2;
+  turned.OnPose(up);
+  EXPECT_TRUE(turned.BladeWanted());
+}
+
 // Paused on the lane at y 2 with the edge above it, so the mower stands 0.3 m outside, and continued.
 TestCore ContinuedOutside() {
   TestCore core = OnTheLaneWithTheBlade();

@@ -198,6 +198,15 @@ void LogicCore::OnInactiveAreas(std::vector<Ring> inactive) {
   inactive_ = std::move(inactive);
 }
 
+void LogicCore::OnBladeAreas(std::vector<Ring> mow, std::vector<Ring> nav, std::vector<Ring> unmowed) {
+  blade_areas_ = {std::move(mow), std::move(nav), std::move(unmowed)};
+}
+
+void LogicCore::SetBlade(double ahead, double offset) {
+  blade_ahead_ = ahead;
+  blade_offset_ = offset;
+}
+
 bool LogicCore::OnInactive() const {
   return pose_ && DeepInside(inactive_, pose_->x, pose_->y, kInactiveDepth);
 }

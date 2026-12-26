@@ -200,6 +200,8 @@ class PathFollower {
   bool ReturnsOnSlide() const;
   // It goes straight back to the place of a turn, on a path forwards.
   bool GoesBack() const { return phase_ == Phase::kReturn && return_side_ < 0 && !config_.reverse; }
+  // s the mower has stood in a turn on the spot since the last fresh fix, 0 while it does not wait for one.
+  double fix_gap() const { return fix_gap_; }
   // The drives back to the place of a turn since the path began, and why the last one.
   size_t returns() const { return returns_; }
   const std::string& return_reason() const { return return_reason_; }
@@ -254,8 +256,9 @@ class PathFollower {
   double along_ = 0;
   double time_ = 0;
   double phase_start_ = 0;
-  // s a turn on the spot has waited for a fresh fix.
+  // s a turn on the spot has waited for a fresh fix, all in all and since the last one.
   double fix_wait_ = 0;
+  double fix_gap_ = 0;
   // The turn on the spot going on was asked about its room.
   bool room_checked_ = false;
   TurnRoom turn_room_;

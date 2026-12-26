@@ -69,6 +69,8 @@ class CoreFacts {
   bool DocksWithoutFix() const;
   bool DockedLast() const;
   const std::vector<Ring>& drivable() const;
+  // m the centre of the blade lies in where it stays off, 0 elsewhere (BladeAreas).
+  double BladeDepthOff() const;
   // The obstacles and the inactive areas.
   std::vector<Ring> KeepOuts() const;
   bool OnInactive() const;

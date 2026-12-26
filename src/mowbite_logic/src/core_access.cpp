@@ -184,6 +184,15 @@ const std::vector<Ring>& CoreFacts::drivable() const {
   return read_->drivable_;
 }
 
+double CoreFacts::BladeDepthOff() const {
+  const auto& pose = read_->pose_;
+  if (!pose) return 0.0;
+  const double c = std::cos(pose->heading);
+  const double s = std::sin(pose->heading);
+  return read_->blade_areas_.DepthOff(pose->x + c * read_->blade_ahead_ - s * read_->blade_offset_,
+                                      pose->y + s * read_->blade_ahead_ + c * read_->blade_offset_);
+}
+
 std::vector<Ring> CoreFacts::KeepOuts() const {
   std::vector<Ring> rings = read_->obstacles_;
   rings.insert(rings.end(), read_->inactive_.begin(), read_->inactive_.end());

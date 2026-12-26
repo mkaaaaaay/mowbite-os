@@ -76,6 +76,18 @@ std::optional<double> OutsideBy(const std::vector<Ring>& rings, double x, double
   return nearest;
 }
 
+double BladeAreas::DepthOff(double x, double y) const {
+  double depth = 0.0;
+  for (const Ring& ring : unmowed) {
+    if (InsideRing(ring, x, y)) depth = std::max(depth, DistanceToRing(ring, x, y));
+  }
+  const double off_lawn = OutsideBy(mow, x, y).value_or(0.0);
+  for (const Ring& ring : nav) {
+    if (InsideRing(ring, x, y)) depth = std::max(depth, std::min(off_lawn, DistanceToRing(ring, x, y)));
+  }
+  return depth;
+}
+
 bool Reachable(const std::vector<Ring>& drivable, const std::vector<Ring>& obstacles, double x, double y) {
   for (const auto& ring : obstacles) {
     if (InsideRing(ring, x, y)) return false;

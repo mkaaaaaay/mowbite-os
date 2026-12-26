@@ -96,7 +96,7 @@ void MowingPart::PrepareStart(CoreAccess core) {
   stopping_ = false;
   approached_ = false;
   blade_carry_ = carry_refused_ = false;
-  outside_ = back_inside_ = edge_respin_ = false;
+  outside_ = back_inside_ = edge_respin_ = turn_waits_ = false;
   planner_silent_ = 0;
   announced_area_.clear();
   cut_.reset();
@@ -895,22 +895,34 @@ void MowingPart::OnMowingPose(CoreAccess core) {
   if (!pose) return;
   const std::optional<double> by = OutsideBy(core.drivable(), pose->x, pose->y);
   if (!by) return;
+  // Off the lawn on the way the blade is off anyway.
+  const double unmowed = LegMows() ? core.BladeDepthOff() : 0.0;
   if (!outside_) {
-    if (*by <= kBladeOffOutside) return;
+    if (*by <= kBladeOffOutside && unmowed <= kBladeOffUnmowed && !turn_waits_) return;
     outside_ = true;
     edge_respin_ = false;
-    if (LegMows()) {
+    if (LegMows() && turn_waits_) {
+      core.Notify("Mowing: a turn on the spot waits for a fresh fix, the blade off until it goes on");
+    } else if (unmowed > kBladeOffUnmowed) {
+      core.Notify("Mowing: the blade is over what is not mowed, off until it is back");
+    } else if (LegMows()) {
       char text[96];
       std::snprintf(text, sizeof(text), "Mowing: %.2f m outside of the areas, the blade off until it is back", *by);
       core.Notify(text);
     }
   }
-  back_inside_ = *by <= kBladeOnOutside;
+  back_inside_ = *by <= kBladeOnOutside && unmowed <= 0.0 && !turn_waits_;
   // The board faults on an on while the blade still runs down.
   if (!back_inside_ || core.hw().blade_may_turn) return;
   outside_ = back_inside_ = false;
   spinup_since_.reset();
   edge_respin_ = LegDrives() && LegMows();
+}
+
+void MowingPart::OnTurnWaits(CoreAccess core, bool waits) {
+  if (core.state() != State::kMowing || !LegDrives()) return;
+  turn_waits_ = waits;
+  OnMowingPose(core);
 }
 
 void MowingPart::TickTurnBack(CoreAccess core, double now_s) {
@@ -984,7 +996,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   stopping_ = false;
   turn_back_.reset();
   if (turn_respin_ || edge_respin_) spinup_since_.reset();
-  turn_respin_ = edge_respin_ = false;
+  turn_respin_ = edge_respin_ = turn_waits_ = false;
   if (core.state() != State::kMowing || !LegDrives()) return;
   const bool follow = leg_ == Leg::kFollow;
   const bool detour = leg_ == Leg::kDetour;

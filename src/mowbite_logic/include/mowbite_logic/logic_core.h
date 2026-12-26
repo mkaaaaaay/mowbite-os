@@ -216,6 +216,10 @@ class LogicCore {
   // The inactive areas no way goes over (MowingPlanner::InactiveAreas), told before OnDrivableAreas, whose obstacles
   // leave them out.
   void OnInactiveAreas(std::vector<Ring> inactive);
+  // The areas of BladeAreas (MowingPlanner::AreasOfBlade) and where the centre of the blade is, ahead of base_link and
+  // to its left (blade_ahead and blade_offset of the dimensions), with SetTurningRadius.
+  void OnBladeAreas(std::vector<Ring> mow, std::vector<Ring> nav, std::vector<Ring> unmowed);
+  void SetBlade(double ahead, double offset);
   // The mower stands deeper than kInactiveDepth in one of them: first a way out of it, the blade off.
   bool OnInactive() const;
   // undock_distance of params.set.
@@ -523,6 +527,11 @@ class LogicCore {
   bool WaitsForCut() const;
   // back of the feedback of the follower (ask_back): MowingPart::OnTurnBack.
   void OnTurnBack(bool back);
+  // The mower stands in a turn on the spot for a fresh fix longer than follower_timeout: MowingPart::OnTurnWaits.
+  void OnTurnWaits(bool waits);
+  bool TurnWaits() const {
+    return mowing_.TurnWaits();
+  }
   // The node waits longer than follower_timeout for the way of an approach or a detour, the mower standing.
   void OnWayLate();
   // Timers of the job: GPS back, going home (HomeWatch), checkpoint period. While mowing and not waiting for the user
@@ -865,6 +874,9 @@ class LogicCore {
   std::vector<Ring> drivable_;
   std::vector<Ring> obstacles_;
   std::vector<Ring> inactive_;
+  BladeAreas blade_areas_;
+  double blade_ahead_ = 0.0;
+  double blade_offset_ = 0.0;
   Reason drivable_problem_;
   UndockingPart undocking_;
   DockingPart docking_part_;

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "mowbite_logic/area_recorder.h"
+#include "mowbite_logic/undocking.h"
 
 namespace mowbite_logic {
 
@@ -155,6 +156,9 @@ class MowingPlanner {
                       HardEdges* hard = nullptr, const TransitRules& rules = {}) const;
   // The inactive mow and nav areas, which no way goes over; none that covers a whole active one.
   std::vector<Ring> InactiveAreas() const;
+  // The active areas by what the blade may do there, as the planner has it: the mow areas to mow, the navigation areas
+  // and the mow areas not to mow; none of these that covers a whole one to mow.
+  BladeAreas AreasOfBlade() const;
   // The mow areas of the map in map order, inactive ones included; nothing while the map is not readable.
   std::vector<JobArea> MowAreas() const;
   // Whether mowing may plan from the map: readable and fitting the datum in use; else why not (MAP_*).

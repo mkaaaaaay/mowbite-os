@@ -464,7 +464,7 @@ class FollowerNode : public rclcpp::Node {
     gate_ = goal->gate;
     ask_back_ = goal->ask_back;
     back_gate_ = {};
-    told_back_ = false;
+    told_back_ = told_wait_ = false;
     speed_slow_ = config.speed.speed_slow;
     follower_ = std::make_unique<PathFollower>(config);
     fence_ = Geofence(std::move(allowed), std::move(obstacles), geofence_margin_, std::move(lines), line_tolerance_);
@@ -667,22 +667,26 @@ class FollowerNode : public rclcpp::Node {
     TellFeedback(pose.pose, now);
   }
 
-  // Every 0.5 s, and at once when back changes. Called with the mutex held.
+  // Every 0.5 s, and at once when back changes or the wait for a fix ends. Called with the mutex held.
   void TellFeedback(const Pose2& pose, double now) {
     const bool back = ask_back_ && follower_->GoesBack();
-    if (now - last_feedback_ < 0.5 && back == told_back_) return;
+    const auto fix_wait = static_cast<float>(follower_->fix_gap());
+    if (now - last_feedback_ < 0.5 && back == told_back_ && (fix_wait > 0 || !told_wait_)) return;
     last_feedback_ = now;
     told_back_ = back;
+    told_wait_ = fix_wait > 0;
     auto feedback = std::make_shared<FollowPath::Feedback>();
     feedback->index = static_cast<uint32_t>(follower_->index());
     feedback->cross_track = static_cast<float>(follower_->CrossTrack(pose));
     feedback->back = back;
+    feedback->fix_wait = fix_wait;
     active_->publish_feedback(feedback);
     if (!next_) return;
     auto waits = std::make_shared<FollowPath::Feedback>();
     waits->index = next_->get_goal()->start_index;
     // Of the path driven now: the logic listens to the one that waits alone.
     waits->back = back;
+    waits->fix_wait = fix_wait;
     next_->publish_feedback(waits);
   }
 
@@ -926,6 +930,7 @@ class FollowerNode : public rclcpp::Node {
   bool ask_back_ = false;
   BackGate back_gate_;
   bool told_back_ = false;
+  bool told_wait_ = false;
   // Below pose_timeout and gate_timeout, so no age grows over its limit in a gap that still counts as on time.
   mowbite_watch::TickGap step_gap_{0.3};
   double speed_slow_ = 0;
