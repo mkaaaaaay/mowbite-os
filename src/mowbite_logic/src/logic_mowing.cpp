@@ -339,12 +339,13 @@ void MowingPart::Hold(CoreAccess core, int why, const Reason& reason) {
     core.effects().SetDue<StopRequest>(true);
   }
   spinup_since_.reset();
+  // Also with another reason than before: whether continue is offered goes by them.
+  core.effects().SetDue<ActionsChanged>(true);
   if (was_paused) return;
   core.Notify("Mowing paused: " + reason.message);
   json details = {{"state", "PAUSED"}};
   PutReason(&details, "STATE", reason);
   core.AddEvent("STATE", std::move(details));
-  core.effects().SetDue<ActionsChanged>(true);
   core.CheckpointNow();
 }
 

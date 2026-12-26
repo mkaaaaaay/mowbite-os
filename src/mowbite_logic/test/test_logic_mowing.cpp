@@ -2627,6 +2627,18 @@ TEST(LogicMowing, ThePathASkipLeftDoesNotCarryOverToTheNextStart) {
   EXPECT_EQ(core.RobotState().state, "PAUSED");
 }
 
+// A pause by hand while it waits for GPS: continue is offered from then on, and that is told.
+TEST(LogicMowing, APauseByHandInAGpsPauseTellsThatContinueIsOffered) {
+  TestCore core = Following();
+  core.OnLegEnded(LegEnd::kGps, 2, Reason("POSITION_ACCURACY", "Position accuracy 0.30 m"));
+  ASSERT_EQ(core.RobotState().state, "PAUSED");
+  EXPECT_FALSE(Enabled(core, "mowing.continue"));
+  core.TakeActionsChanged();
+  ASSERT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  EXPECT_TRUE(Enabled(core, "mowing.continue"));
+  EXPECT_TRUE(core.TakeActionsChanged());
+}
+
 // A pause by hand with a good position stays as it is: the wait for GPS changes no actions.
 TEST(LogicMowing, AManualPauseWithAGoodPositionChangesNoActions) {
   TestCore core = Following();
