@@ -137,6 +137,8 @@ class TestMowingInactive(unittest.TestCase):
 
     def test_03_over_from_the_half_set_to_inactive(self):
         p = self.probe
+        # The state file is up to 0.2 s old: the blade of the job before must not count for this one.
+        self.assertTrue(p.wait(lambda: (p.truth() or {}).get("cutter") == 0, 10), "the blade still runs after the job")
         here = p.truth()
         on, other = (WEST, EAST) if here["x"] < 1.1 else (EAST, WEST)
         if depth(on, here) < 0.4:

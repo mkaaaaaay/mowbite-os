@@ -159,7 +159,8 @@ class TestAlign(unittest.TestCase):
         since = self.aligns()
         time.sleep(0.5)
         p.flags(gnss_quality=0)
-        time.sleep(0.5)
+        # The gap ends once it shows (worse than between two fixes): on a slow computer a fixed time gets too long.
+        gap = p.wait(lambda: any(a > 0.2 for valid, a in p.accuracies[poses:] if not valid), 5)
         p.flags()
         begun = p.event(since, "STATE", 30, state="MOWING")
         with p.lock:
@@ -168,6 +169,5 @@ class TestAlign(unittest.TestCase):
             said = [line for line in p.logs[logs:] if "lign" in line]
         self.assertIsNotNone(begun, f"{said}, accuracy without a heading up to {worst:.3f} m, {driven:.2f} m driven")
         self.assertTrue(p.pose.heading_valid)
-        # The gap was one: worse than between two fixes.
-        self.assertGreater(worst, 0.2)
+        self.assertTrue(gap, f"no gap between the fixes, accuracy without a heading up to {worst:.3f} m")
         p.act("mowing.abort")
