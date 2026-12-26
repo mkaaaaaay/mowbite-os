@@ -704,12 +704,37 @@ TEST(ScheduleDrop, OnlyTheRunningRunOfTheScheduleWhileItMows) {
   TestCore core = Docked();
   EXPECT_EQ(core.DropTasks("x", {}).code, "NOT_ALLOWED");
   ASSERT_TRUE(core.StartRun(Plan(), Reason(), 0).empty());
-  EXPECT_EQ(core.DropTasks(Plan().run_id, {}).code, "WRONG_STATE");
+  EXPECT_EQ(core.DropTasks(Plan().run_id, {"a"}).code, "WRONG_STATE");
   EXPECT_EQ(core.DropTasks("other", {}).code, "NOT_ALLOWED");
   // A run by hand is not the schedule's.
   TestCore hand = Docked();
   ASSERT_EQ(hand.OnAction(kStart), ActionResult::kDone);
   EXPECT_EQ(hand.DropTasks(Plan().run_id, {}).code, "NOT_ALLOWED");
+}
+
+// All of a run dropped while it is announced or checked: the mower does not leave the station.
+TEST(ScheduleDrop, AllOfItBeforeTheMowerLeavesCancelsTheStart) {
+  for (const bool checking : {false, true}) {
+    TestCore core = Docked();
+    ASSERT_TRUE(core.StartRun(Plan(), Reason(), 0).empty());
+    if (checking) core.OnTick(kAnnounceS);
+    EXPECT_EQ(core.DockCheckPending(), checking);
+    EXPECT_EQ(core.TakeDockCheck().has_value(), checking);
+    core.TakeEvents();
+    core.TakeRuns();
+    EXPECT_TRUE(core.DropTasks(Plan().run_id, {}).empty());
+    const auto events = core.TakeEvents();
+    const Event* canceled = Find(events, "SCHEDULE_START_CANCELED");
+    ASSERT_TRUE(canceled);
+    EXPECT_EQ(canceled->details["source"], "rpc");
+    EXPECT_FALSE(Find(events, "MOWING_REFUSED"));
+    EXPECT_EQ(Ended(core), "ENDED CANCELED rpc");
+    EXPECT_FALSE(core.DockCheckPending());
+    core.OnTick(2 * kAnnounceS);
+    EXPECT_FALSE(core.TakeDockCheck());
+    EXPECT_EQ(core.OnDockCheck(true, kStartX, kDock.y, 0.02f, "").code, "STOPPED");
+    EXPECT_TRUE(core.Idle());
+  }
 }
 
 TEST(ScheduleDrop, TheCurrentAreaIsSkippedAndTheNextOneMowed) {

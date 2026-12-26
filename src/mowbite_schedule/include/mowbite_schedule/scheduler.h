@@ -214,6 +214,7 @@ class Scheduler {
     bool asked = false;  // StartRun sent, no answer yet
     bool mowing = false;
     bool drop_open = false;  // DropTasks sent, not accepted yet
+    bool called_off = false;  // before it mowed its plan went, was paused or the schedule switched off
     bool continued = false;  // the logic goes on with it by itself, after charging, rain or heat
     double drop_at = 0;      // mono of the last DropTasks
     Phase phase = Phase::kNone;
@@ -264,6 +265,10 @@ class Scheduler {
   void Start(const PlanKey& key, const Plan& plan);
   // DropTasks for the areas the pause covers today while a run of the schedule goes on.
   void DropPaused();
+  // Whether a plan does not run any more: the schedule off, the plan changed or gone, or all of it paused.
+  bool Gone(const PlanKey& key) const;
+  // Whether the run is to end before it mows, by the schedule as it is now.
+  void WatchRun();
 
   ScheduleFile file_;
   const bool available_;

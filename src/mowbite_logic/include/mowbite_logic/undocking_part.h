@@ -23,6 +23,8 @@ class UndockingPart {
   void BeginDockCheck(CoreAccess core, DockCheck purpose);
   void CheckDockBeforeDrive(CoreAccess core, double x, double y);
   bool DockCheckPending() const;
+  // Ends the check on its way and gives what it was for, kNone without one.
+  DockCheck TakeDockCheck(CoreAccess core);
   Reason OnDockCheck(CoreAccess core, bool ok, double x, double y, float accuracy, const std::string& message);
   Reason RefuseDockCheck(CoreAccess core, const Reason& why);
   // Undocking from base_link at (x, y) for mowing or the drive: charging off first.
@@ -102,8 +104,6 @@ class UndockingPart {
   void TickPosition(CoreAccess core);
   // Mowing, the drive or its refusal once the mower is off the station.
   void GoOn(CoreAccess core, const Reason& why);
-  // Ends the check on its way and gives what it was for, kNone without one.
-  DockCheck TakeDockCheck(CoreAccess core);
   // MOWING_REFUSED and the end of a run, or DRIVE_REFUSED.
   static void RefuseFor(CoreAccess core, DockCheck purpose, const Reason& why);
   // The reference check on its way and what for.

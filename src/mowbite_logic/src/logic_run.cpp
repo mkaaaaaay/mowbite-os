@@ -150,6 +150,12 @@ Reason LogicCore::DropTasks(const std::string& run_id, const std::vector<std::st
   if (!active || active->request.run_id != run_id) {
     return Reason("NOT_ALLOWED", "No run " + run_id + " of the schedule: a run by hand is not the schedule's");
   }
+  // The end of the whole run before the mower leaves the station, by a command to the schedule: it does not leave.
+  if (area_ids.empty() && (active->phase == RunPhase::kAnnouncing || active->phase == RunPhase::kChecking)) {
+    if (active->phase == RunPhase::kChecking) undocking_.TakeDockCheck(CoreAccess(*this));
+    schedule_.CancelAnnouncement(CoreAccess(*this), "rpc");
+    return {};
+  }
   if (state_ != State::kMowing || active->phase != RunPhase::kMowing) return WrongState();
   mowing_.job().PassOver(area_ids.empty() ? mowing_.job().TaskIds(mowing_.job().progress().tasks) : area_ids);
   if (!mowing_.job().AreaLeft()) {

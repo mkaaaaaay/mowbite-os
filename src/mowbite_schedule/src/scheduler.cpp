@@ -244,6 +244,7 @@ void Scheduler::Tick(const Facts& facts) {
     out_.state_changed = true;
     if (!mowed) Log("start_failed", "timeout", nullptr, key);
   }
+  WatchRun();
   // A pause not accepted goes again, also while the run stays in one phase (MOWING).
   if (run_ && run_->drop_open && !run_->asked && facts_.mono - run_->drop_at >= kDropRetry) DropPaused();
   if (facts_.clock_ok) {
@@ -552,9 +553,7 @@ void Scheduler::DropWaitingRun() {
   if (!waits && facts_.state == kIdle) wait_drop_.open = false;
   const std::string run_id = waits ? facts_.waiting_run : wait_drop_.open ? wait_drop_.run_id : "";
   const std::optional<PlanKey> key = KeyOf(run_id);
-  const Schedule& schedule = file_.schedule;
-  const Date today = schedule.zone.ToLocal(facts_.wall).date;
-  if (!key || (schedule.enabled && PlanAt(schedule, key->date, key->time) && !PausedAll(schedule, today))) {
+  if (!key || !Gone(*key)) {
     wait_drop_ = WaitDrop();
     return;
   }
@@ -609,13 +608,26 @@ void Scheduler::OnRunStatus(const RunStatus& status) {
   else if (status.end_code == "RAIN") Log("stopped_rain", nullptr, nullptr, key);
 }
 
+bool Scheduler::Gone(const PlanKey& key) const {
+  const Schedule& schedule = file_.schedule;
+  return !schedule.enabled || !PlanAt(schedule, key.date, key.time) ||
+         PausedAll(schedule, schedule.zone.ToLocal(facts_.wall).date);
+}
+
+void Scheduler::WatchRun() {
+  if (!run_ || run_->continued) return;
+  const bool before = run_->called_off;
+  run_->called_off = (before || !run_->mowing) && (!available() || Gone(run_->key));
+  if (run_->called_off && !before) run_->drop_open = true;
+}
+
 void Scheduler::DropPaused() {
   if (!run_ || run_->asked || !ticked_) return;
   const Schedule& schedule = file_.schedule;
   const Date today = schedule.zone.ToLocal(facts_.wall).date;
   run_->drop_at = facts_.mono;
   // An end of all still open goes before the areas paused.
-  if (PausedAll(schedule, today) || (wait_drop_.open && wait_drop_.run_id == run_->run_id)) {
+  if (run_->called_off || PausedAll(schedule, today) || (wait_drop_.open && wait_drop_.run_id == run_->run_id)) {
     out_.drop = DropRequest{run_->run_id, {}};
     run_->drop_open = true;
     return;
@@ -642,7 +654,10 @@ std::optional<Invalid> Scheduler::SetSchedule(const json& change, int64_t now) {
   if (bad) return bad;
   out_.file_changed = true;
   // At once, not with the next tick: the mower may leave the station before it.
-  if (ticked_) DropWaitingRun();
+  if (ticked_) {
+    DropWaitingRun();
+    WatchRun();
+  }
   DropPaused();
   return std::nullopt;
 }

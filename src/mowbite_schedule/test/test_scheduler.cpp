@@ -935,6 +935,56 @@ TEST_F(SchedulerTest, PauseDuringARunLeavesItsAreasOut) {
   EXPECT_FALSE(scheduler_->TakeOutput().drop);
 }
 
+// Switched off, deleted, moved to another time or all paused while the start is announced: the mower stays.
+TEST_F(SchedulerTest, WhatTakesThePlanEndsItsRunBeforeItMows) {
+  const json moved = {{"plans", {{{"days", {1}}, {"time", "11:00"}, {"areas", {"a"}}}}}};
+  for (const json& change : {json{{"enabled", 0}}, json{{"plans", json::array()}}, moved,
+                             json{{"pause", {{"until", "2026-06-15"}}}}}) {
+    Make(File());
+    const RunRequest run = StartAndAccept();
+    Status(run.run_id, Phase::kAnnouncing);
+    EXPECT_FALSE(scheduler_->TakeOutput().drop);
+    ASSERT_FALSE(scheduler_->SetSchedule(change, At(kMonday, "10:00", 5)));
+    const Output out = scheduler_->TakeOutput();
+    ASSERT_TRUE(out.drop) << change;
+    EXPECT_EQ(out.drop->run_id, run.run_id);
+    EXPECT_TRUE(out.drop->area_ids.empty());
+    scheduler_->OnDropAnswer(run.run_id, true);
+    EXPECT_FALSE(TickAt(kMonday, "10:00", 20).drop) << "taken already";
+    Status(run.run_id, Phase::kEnded, "CANCELED", "rpc");
+    EXPECT_EQ(Words().back(), "start_canceled rpc");
+  }
+}
+
+// Off the station the logic takes the end once it mows; switched on again meanwhile, the run goes on.
+TEST_F(SchedulerTest, ARunCalledOffOnItsWayOutEndsOnceItMows) {
+  for (const bool on_again : {false, true}) {
+    Make(File());
+    const RunRequest run = StartAndAccept();
+    Status(run.run_id, Phase::kUndocking);
+    ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 0}}, At(kMonday, "10:01")));
+    ASSERT_TRUE(scheduler_->TakeOutput().drop);
+    scheduler_->OnDropAnswer(run.run_id, false);
+    if (on_again) {
+      ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 1}}, At(kMonday, "10:01", 5)));
+    }
+    scheduler_->TakeOutput();
+    Status(run.run_id, Phase::kMowing);
+    EXPECT_EQ(scheduler_->TakeOutput().drop.has_value(), !on_again);
+  }
+}
+
+// A run that mows goes on when the schedule is switched off or its plan changed.
+TEST_F(SchedulerTest, SwitchedOffWhileItMowsTheRunGoesOn) {
+  Make(File());
+  const RunRequest run = StartAndAccept();
+  Status(run.run_id, Phase::kMowing);
+  scheduler_->TakeOutput();
+  ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 0}}, At(kMonday, "10:30")));
+  EXPECT_FALSE(scheduler_->TakeOutput().drop);
+  EXPECT_FALSE(TickAt(kMonday, "10:31").drop);
+}
+
 // A pause the logic refuses (or that does not reach it) goes again with the next phase of the run, until accepted.
 TEST_F(SchedulerTest, ARefusedPauseGoesAgainWithTheNextPhase) {
   Make(File({{"plans", {{{"days", {1}}, {"time", "10:00"}, {"areas", {"a", "b"}}}}}}));
