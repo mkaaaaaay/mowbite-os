@@ -194,8 +194,10 @@ class TestObstacleStop(ObstacleSim, unittest.TestCase):
 
     def test_07_blind_for_ten_seconds_it_drives_slow_until_it_sees_again(self):
         p = self.probe
-        # Seeing 3 s on end first: a slow drive from the dark of test_06 has ended.
+        # Seeing 3 s on end first: until then the dark of test_06 counts.
+        time.sleep(3.5)
         self.assertTrue(p.wait(lambda: p.gate is not None and not p.gate.slow, 10), "slow with sight")
+        self.addCleanup(p.flags)
         p.flags(obstacles_dark=1)
         dark = time.time()
         self.assertTrue(p.wait(lambda: p.gate.slow, 16), "not slow without sight")
