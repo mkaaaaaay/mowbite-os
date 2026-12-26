@@ -46,7 +46,8 @@ class Settle:
         # MOWBITE_HOST_SETTLE (s) shortens it for tests.
         self.after = float(os.environ.get("MOWBITE_HOST_SETTLE", mowbite_boot.SETTLE))
         self.began = time.monotonic()
-        self.done = False
+        # This start ran long enough: from here on ending it by itself counts against no new host.
+        self.over = self.done = False
 
     def __call__(self):
         if self.done:
@@ -55,6 +56,7 @@ class Settle:
         self.tool.check_progress("host", ran, self.after)
         if ran < self.after:
             return
+        self.over = True
         if self.tool.host_needs_broker() and not self.client.connected:
             return
         self.done = True
@@ -179,7 +181,8 @@ def run():
                         auth=login if login.mode != "none" else None, cellular=mobile, hotspot=repeater,
                         remote=away, login_failed=login.mode == "none" and login.files.available())
     host.restart_self = lambda: stopping.append(True)
-    host.login_again = login.prepare_again
+    settle = Settle(tool, client)
+    host.login_again = lambda at_rest: settle.over and login.prepare_again(at_rest)
     client.start()
     if mobile:
         mobile.start()
@@ -187,7 +190,6 @@ def run():
         repeater.start()
     if away:
         away.start()
-    settle = Settle(tool, client)
 
     def alive():
         notify("WATCHDOG=1")

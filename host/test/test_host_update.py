@@ -256,6 +256,8 @@ class HostUpdateTest(Base):
             now[0] = 1000.0 + at
             settle()
             self.assertEqual(state(), ("checking", "host", A, percent), at)
+            # From here on the host may start again by itself: the start counts as long enough.
+            self.assertEqual(settle.over, at >= mowbite_boot.SETTLE, at)
         self.assertEqual(changes, [("checking", percent, None) for percent in (0, 50, 98, 99)])
         # Over the time, but the broker is missing: still on trial, and still refused.
         self.bundle(B)
