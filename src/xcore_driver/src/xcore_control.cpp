@@ -178,6 +178,7 @@ BladeResult XcoreControl::SetBlade(const BladeRequest& request, double now, uint
   if (emergency_reason) *emergency_reason = 0;
   if (!request.on) {
     DropBlade(BladeOffReason::kRequest);
+    lift_told_ = true;
     return BladeResult::kOk;
   }
   if (Silent(now)) return BladeResult::kSilent;
@@ -200,7 +201,7 @@ BladeResult XcoreControl::SetBlade(const BladeRequest& request, double now, uint
     DropBlade(BladeOffReason::kDock);
     return BladeResult::kDocked;
   }
-  if (InputActive(inputs_.lift)) {
+  if (InputActive(inputs_.lift) || !lift_told_) {
     DropBlade(BladeOffReason::kBlocked);
     if (emergency_reason) *emergency_reason = kReasonLift;
     return BladeResult::kBlocked;
@@ -734,6 +735,7 @@ std::vector<InputValue> XcoreControl::Tick(double now) {
   // Blade: the lease, then the setpoint again and again, a few quick offs after it ends.
   if (blade_ && now + kTimeEpsilon >= blade_->until_s) DropBlade(BladeOffReason::kLeaseExpired);
   // One lift sensor stops the blade at once; the board latches only after its delay for that line.
+  if (blade_ && !blocked && InputActive(inputs_.lift)) lift_told_ = false;
   if (blade_ && (blocked || InputActive(inputs_.lift))) DropBlade(BladeOffReason::kBlocked);
   if (blade_ && DockContact()) DropBlade(BladeOffReason::kDock);
   if (blade_) {

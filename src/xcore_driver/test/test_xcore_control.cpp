@@ -243,7 +243,38 @@ TEST(XcoreControl, OneLiftSensorEndsTheBladeAtOnce) {
   EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.2, &bits), BladeResult::kBlocked);
   EXPECT_EQ(bits, kReasonLift);
   f.control.OnOutput(kInputService, input::kOutActive, U64(0), 0, 0.3);
+  EXPECT_EQ(f.control.SetBlade({false, 0, 0, 1}, 0.3), BladeResult::kOk);
   EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.3), BladeResult::kOk);
+}
+
+// Free again before the next renewal: that one is refused all the same, whoever wants the blade hears of the lift.
+TEST(XcoreControl, ALiftBetweenTwoRenewalsIsToldWithTheNext) {
+  Fixture f;
+  ASSERT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0), BladeResult::kOk);
+  f.Board(0, 0);
+  f.control.Tick(0);
+  f.control.OnOutput(kInputService, input::kOutActive, U64(1u << 3), 0, 0.1);
+  f.Board(0, 0.1);
+  f.control.Tick(0.1);
+  f.control.OnOutput(kInputService, input::kOutActive, U64(0), 0, 0.12);
+  f.Board(0, 0.14);
+  f.control.Tick(0.14);
+  EXPECT_FALSE(f.control.Status(0.14).blade_on);
+  for (const double t : {0.2, 0.3}) {
+    uint32_t bits = 0;
+    EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, t, &bits), BladeResult::kBlocked);
+    EXPECT_EQ(bits, kReasonLift);
+  }
+  EXPECT_EQ(f.control.SetBlade({false, 0, 0, 1}, 0.4), BladeResult::kOk);
+  EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.4), BladeResult::kOk);
+  // Without the blade a lift is no matter of it.
+  EXPECT_EQ(f.control.SetBlade({false, 0, 0, 1}, 0.5), BladeResult::kOk);
+  f.control.OnOutput(kInputService, input::kOutActive, U64(1u << 3), 0, 0.5);
+  f.Board(0, 0.5);
+  f.control.Tick(0.5);
+  f.control.OnOutput(kInputService, input::kOutActive, U64(0), 0, 0.6);
+  f.Board(0, 0.6);
+  EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.6), BladeResult::kOk);
 }
 
 // The board latches a single bumper sensor only after 0.5 s.

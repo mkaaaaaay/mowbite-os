@@ -399,6 +399,9 @@ class XcoreControl {
   std::optional<BladeLease> blade_;
   BladeOffReason blade_off_reason_ = BladeOffReason::kNone;
   std::optional<double> blade_off_since_s_;
+  // False once a lift sensor ended the blade: the next on is refused for it, also with the sensor free again, until an
+  // off. Otherwise whoever renews the lease would switch it on again without having heard of the lift.
+  bool lift_told_ = true;
   bool blade_turning_ = false;
   // The blade was on and has not been reported standing since.
   bool blade_ran_ = false;
