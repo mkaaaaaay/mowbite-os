@@ -212,6 +212,31 @@ class Files(Base):
         self.assertEqual(again.prepare(at_rest=True), "login")
         self.assertEqual(self.run.count("restart"), 2)
 
+    def test_a_preparation_that_failed_is_tried_again_at_rest(self):
+        now = [0.0]
+        self.auth.monotonic = lambda: now[0]
+        self.auth._started = 0.0
+        self.run.fail = True
+        self.assertRaises(OSError, self.auth.prepare, at_rest=True)
+        self.assertEqual(self.auth.connection(), None)
+        self.assertFalse(self.auth.prepare_again(True), "at once")
+        now[0] = auth.UNREACHED_S + 1
+        self.assertFalse(self.auth.prepare_again(True))
+        tries = self.run.count("restart")
+        self.assertEqual(tries, 2)
+        # It fails once more: twice the wait, then only at rest.
+        self.run.fail = False
+        now[0] += auth.UNREACHED_S + 1
+        self.assertFalse(self.auth.prepare_again(True))
+        now[0] += auth.UNREACHED_S
+        self.assertFalse(self.auth.prepare_again(False))
+        self.assertEqual(self.run.count("restart"), tries)
+        self.assertTrue(self.auth.prepare_again(True))
+        self.assertIsNotNone(self.auth.connection())
+        # Prepared, there is nothing to try.
+        now[0] += auth.UNREACHED_MAX_S
+        self.assertFalse(self.auth.prepare_again(True))
+
     def test_migrate_waits_for_rest(self):
         with open(self.paths.mosquitto_conf, "w") as f:
             f.write("allow_anonymous true\nlistener 1883\n")

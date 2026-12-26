@@ -179,6 +179,7 @@ def run():
                         auth=login if login.mode != "none" else None, cellular=mobile, hotspot=repeater,
                         remote=away, login_failed=login.mode == "none" and login.files.available())
     host.restart_self = lambda: stopping.append(True)
+    host.login_again = login.prepare_again
     client.start()
     if mobile:
         mobile.start()

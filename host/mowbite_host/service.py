@@ -125,6 +125,8 @@ class Host:
         self.auth = auth
         # Called once the broker took its configuration after a migration: the host starts again to connect anew.
         self.restart_self = lambda: None
+        # With login_failed: prepares the login again when it is due (auth.Auth.prepare_again).
+        self.login_again = lambda at_rest: False
         self.run_command = run
         self.wifi = wifi.Wifi(paths, run)
         self.gesture = gesture.Gesture(paths, run)
@@ -231,6 +233,9 @@ class Host:
                 print("login: the broker runs its configuration now, the host starts again", flush=True)
                 self.restart_self()
             self._step("login default", self.login_default.look)
+        elif self.login_failed and not self.updater.busy() and self.login_again(self.login_rest() is None):
+            print("login: prepared now, the host starts again", flush=True)
+            self.restart_self()
         self._setup_until = self.gesture.until()
         shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until,
                  tuple(self.reboot_failed.values()), self.ssh.status(), self._drivers_on(),

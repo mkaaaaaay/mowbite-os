@@ -1314,6 +1314,22 @@ class LoginServiceTest(CallsBase):
         self.assertEqual(self.answer("host.ssh", {"enabled": True})["error"]["data"]["reason"], "LOGIN_OPEN")
         self.assertIn("result", self.answer("host.ssh", {"enabled": False}))
 
+    # It is prepared again at rest and while no update runs; the host then starts anew.
+    def test_a_login_that_did_not_start_is_prepared_again(self):
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, self.commands,
+                                 login_failed=True)
+        restarts, asked, busy = [], [], [True]
+        self.host.restart_self = lambda: restarts.append(True)
+        self.host.login_again = lambda at_rest: asked.append(at_rest) or len(asked) > 1
+        self.updater.busy = lambda: busy[0]
+        self.host.look()
+        self.assertEqual((asked, restarts), ([], []))
+        busy[0] = False
+        self.host.look()
+        self.assertEqual((asked, restarts), ([True], []))
+        self.host.look()
+        self.assertEqual((len(asked), restarts), (2, [True]))
+
     def test_the_login_waits_for_the_installer_and_the_schedule(self):
         calls = []
         self.host.login_default.installer_called = lambda: calls.append(True)

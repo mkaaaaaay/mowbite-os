@@ -73,7 +73,8 @@ WINDOW_EVERY = 10.0
 # s that sound.list of the OS is taken as it was.
 SOUND_FRESH = 10.0
 # Not connected this long after the start while the configuration is in place: the broker runs another one. Each
-# restart that does not help doubles the wait for the next, up to UNREACHED_MAX_S; a connection starts it over.
+# restart that does not help doubles the wait for the next, up to UNREACHED_MAX_S; a connection starts it over. So
+# long as well until a preparation that failed is tried again.
 UNREACHED_S = 30.0
 UNREACHED_MAX_S = 900.0
 # Where the installed OS names the topics a signed-in client may read (x-topics of its API schema).
@@ -350,6 +351,20 @@ class Auth:
         else:
             self.mode = "migrate"
         return self.mode
+
+    def prepare_again(self, at_rest):
+        """After a prepare that failed at the start of the host, at rest and with the waits of UNREACHED_S: True once
+        it worked; the host then starts again to connect with it."""
+        now = self.monotonic()
+        if self.mode != "none" or not at_rest or now - self._started <= self._unreached_wait:
+            return False
+        self._started = now
+        self._unreached_wait = min(2 * self._unreached_wait, UNREACHED_MAX_S)
+        try:
+            return self.prepare(at_rest=True) == "login"
+        except Exception as error:  # noqa: BLE001 - as at the start
+            print(f"login: {type(error).__name__}: {error} (next try in {self._unreached_wait:.0f} s)", flush=True)
+            return False
 
     def connection(self):
         """(port, user, password) of the host's own connection, None for the one of the environment."""
