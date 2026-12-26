@@ -86,8 +86,8 @@ FROM scratch AS app
 # against the sum, docker/min_app and the api of this tree. A stage of its own on the build machine, so a wrong zip
 # stops the build at its start. An empty APP_VERSION builds the image without the app.
 FROM --platform=$BUILDPLATFORM ros:${ROS_DISTRO}-ros-base AS app_export
-ARG APP_VERSION=1.5.0-preview.34
-ARG APP_SHA256=6254876dfa083ea0b7c7c981fe6dcc06afbefcd963410dffa84a95ee7cebea13
+ARG APP_VERSION=1.5.0-preview.36
+ARG APP_SHA256=9f51ad4557126a346a82b606f470277009a425264259cc72e3f2dcf5ce4229f3
 RUN --mount=type=bind,from=app,target=/src/app --mount=type=bind,source=host,target=/src/host \
     --mount=type=bind,source=docker/min_app,target=/tmp/min_app \
     --mount=type=bind,source=src/mowbite_api/api.schema.json,target=/tmp/api.schema.json \
