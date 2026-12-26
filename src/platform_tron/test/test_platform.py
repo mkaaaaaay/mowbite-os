@@ -314,6 +314,25 @@ def test_a_changed_vendor_file_is_not_taken(executables, vendor_ai):
     assert "tron_vision_node" not in started and started.count("tron_side_node") == 2
 
 
+# A read that fails once is tried again; files that stay unreadable still go to the nodes, which report NO_SIGNAL then:
+# without them the watch behind the mower would count as none.
+@pytest.mark.parametrize("failures", [1, 100])
+def test_vendor_files_that_cannot_be_read_are_not_missing(camera_params, vendor_ai, monkeypatch, failures):
+    read, tries = platform.sha256, []
+
+    def failing(path):
+        tries.append(path)
+        if len(tries) <= failures:
+            raise OSError(5, "Input/output error", path)
+        return read(path)
+
+    monkeypatch.setattr(platform, "sha256", failing)
+    monkeypatch.setattr(platform, "READ_WAITS", (0.0, 0.0, 0.0))
+    params = camera_params()
+    for exec_name in ("tron_vision", "tron_vision_right", "tron_stereo", "tron_rear"):
+        assert {key: params[exec_name][key] for key in vendor_ai} == vendor_ai
+
+
 # The picture of the left camera comes from a second tron_side under the process and the id of the left one.
 def test_the_left_picture_is_a_side_node_of_its_own(launched):
     made = [k for k in launched().nodes if k["executable"] == "tron_side_node"]

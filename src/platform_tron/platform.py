@@ -8,6 +8,7 @@ latched from its first frame (start_latched): the MCU does not latch by itself w
 import glob
 import hashlib
 import os
+import time
 
 import yaml
 from launch.actions import DeclareLaunchArgument
@@ -57,6 +58,9 @@ VENDOR_AI = {
 }
 
 
+# s before each try to read them.
+READ_WAITS = (0.0, 0.5, 1.0)
+
 # Values of stereo_model: the model of the obstacles of tron_stereo, the vendor's or the own one with its values under
 # own. in the files, or the vendor's with the own one beside it, which only reports in the log and in photos.
 STEREO_MODELS = ("vendor", "own", "shadow")
@@ -92,15 +96,31 @@ def camera_ai(start):
     configured = start.parameters("tron_vision")
     if all(os.path.isfile(str(configured.get(key, ""))) for key in VENDOR_AI):
         return {}
+    unread = None
     for folder in sorted(glob.glob(VENDOR_AI_DIRS), reverse=True):
         found = {key: os.path.join(folder, name) for key, (name, _) in VENDOR_AI.items()}
+        known = known_files(found, start.logger)
+        if known:
+            start.logger.info(f"camera AI: the vendor's files in {folder}")
+            return found
+        if known is None:
+            unread = unread or found
+        else:
+            start.logger.warning(f"camera AI: {folder} has not the known files of the vendor")
+    # There but not to be read: the nodes get them all the same and report NO_SIGNAL, not a mower without the sensor.
+    return unread
+
+
+def known_files(found, logger):
+    """Whether these are the files of VENDOR_AI, None when they are there but cannot be read."""
+    for wait in READ_WAITS:
+        time.sleep(wait)
         try:
-            if all(sha256(found[key]) == digest for key, (_, digest) in VENDOR_AI.items()):
-                start.logger.info(f"camera AI: the vendor's files in {folder}")
-                return found
-        except OSError:
-            pass
-        start.logger.warning(f"camera AI: {folder} has not the known files of the vendor")
+            return all(sha256(found[key]) == digest for key, (_, digest) in VENDOR_AI.items())
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError as error:
+            logger.warning(f"camera AI: {error}")
     return None
 
 
