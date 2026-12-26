@@ -203,7 +203,7 @@ TEST(Notifier, AnObstacleIsToldAfterAMinuteAPersonAfterFive) {
   ASSERT_EQ(out.size(), 1u);
   EXPECT_EQ(out[0].kind, "standstill");
   EXPECT_EQ(out[0].message,
-            "Robi has been standing still for 1 min and isn't charging. Paused: Obstacle in the way.");
+            "Robi has been standing still for 1 min and isn't charging. Paused: Stopped at an obstacle.");
 
   Notifier living = Make();
   living.OnState(held(0, "PERSON"));

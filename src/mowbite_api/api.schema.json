@@ -43703,14 +43703,14 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Räum das Hindernis aus dem Weg. Achtung: Mäher und Messer laufen von selbst wieder an, sobald die Kamera freie Bahn sieht – drück vorher STOP am Mäher, wenn du nah heran musst.",
-            "help": "Die Kamera erkennt ein Hindernis im Weg. Der Mäher wartet mit ausgeschaltetem Messer und fährt automatisch weiter, sobald der Weg wieder frei ist.",
-            "name": "Hindernis im Weg"
+            "fix": "Räum das Hindernis aus dem Weg. Achtung: Sobald die Kamera die Stelle kurz frei gesehen hat oder der Mäher am Hindernis vorbeikommt, fährt er von selbst weiter, mit laufendem Messer. Drücke vorher STOP am Mäher, wenn du nah heran musst.",
+            "help": "Die Kamera erkennt ein Hindernis im Weg. Der Mäher wartet mit ausgeschaltetem Messer und fährt von selbst weiter, sobald der Weg kurz frei ist oder er am Hindernis vorbeikommt.",
+            "name": "Hält vor einem Hindernis"
           },
           "en": {
-            "fix": "Clear the obstacle out of the way. Caution: the mower and the blade start again by themselves once the camera sees a clear path – press STOP at the mower first if you have to get close.",
-            "help": "The camera detects an obstacle in the way. The mower waits with the blade off and goes on by itself once the way is clear again.",
-            "name": "Obstacle in the way"
+            "fix": "Clear the obstacle out of the way. Careful: Once the camera sees the spot stay clear or the mower finds a way around, it resumes mowing on its own, with the blade running. Press STOP on the mower first if you need to get close.",
+            "help": "The camera detects an obstacle in the way. The mower waits with the blade off and goes on by itself once the way is clear for a moment or it finds a way around.",
+            "name": "Stopped at an obstacle"
           }
         }
       },

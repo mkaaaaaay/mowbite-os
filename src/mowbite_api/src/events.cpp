@@ -2188,17 +2188,19 @@ std::vector<ReasonEntry> TalkEnds() {
 ReasonEntry ObstacleWait() {
   return WithTexts(R("OBSTACLE", "warning", "auto"),
                    {{"de",
-                     {"Hindernis im Weg",
+                     {"Hält vor einem Hindernis",
                       "Die Kamera erkennt ein Hindernis im Weg. Der Mäher wartet mit ausgeschaltetem Messer und fährt "
-                      "automatisch weiter, sobald der Weg wieder frei ist.",
-                      "Räum das Hindernis aus dem Weg. Achtung: Mäher und Messer laufen von selbst wieder an, sobald "
-                      "die Kamera freie Bahn sieht – drück vorher STOP am Mäher, wenn du nah heran musst."}},
+                      "von selbst weiter, sobald der Weg kurz frei ist oder er am Hindernis vorbeikommt.",
+                      "Räum das Hindernis aus dem Weg. Achtung: Sobald die Kamera die Stelle kurz frei gesehen hat "
+                      "oder der Mäher am Hindernis vorbeikommt, fährt er von selbst weiter, mit laufendem Messer. "
+                      "Drücke vorher STOP am Mäher, wenn du nah heran musst."}},
                     {"en",
-                     {"Obstacle in the way",
+                     {"Stopped at an obstacle",
                       "The camera detects an obstacle in the way. The mower waits with the blade off and goes on by "
-                      "itself once the way is clear again.",
-                      "Clear the obstacle out of the way. Caution: the mower and the blade start again by themselves "
-                      "once the camera sees a clear path – press STOP at the mower first if you have to get close."}}});
+                      "itself once the way is clear for a moment or it finds a way around.",
+                      "Clear the obstacle out of the way. Careful: Once the camera sees the spot stay clear or the "
+                      "mower finds a way around, it resumes mowing on its own, with the blade running. Press STOP on "
+                      "the mower first if you need to get close."}}});
 }
 
 // No room to start a way (a turn the follower refused, a start the planner refused): got free, on along the way
