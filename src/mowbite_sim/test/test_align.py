@@ -96,19 +96,41 @@ class TestAlign(unittest.TestCase):
                 return since
         self.fail(p.events)
 
+    def put_map(self, *stations):
+        request = ReplaceMap.Request()
+        request.map = json.dumps(dict(GARDEN, docking_stations=list(stations)))
+        answer = self.probe.call(self.probe.replace_map, request)
+        self.assertTrue(answer.success, answer.message)
+
     def test_01_a_lawn_and_no_heading(self):
         p = self.probe
         self.assertTrue(p.wait(lambda: p.status is not None and p.status.datum_state != MapStatus.DATUM_UNKNOWN, 30),
                         "the map never learnt the datum")
-        request = ReplaceMap.Request()
-        request.map = json.dumps(GARDEN)
-        answer = p.call(p.replace_map, request)
-        self.assertTrue(answer.success, answer.message)
+        self.put_map()
         self.assertTrue(p.wait(lambda: p.status.mowing_allowed, 10), "the map does not fit the datum")
         self.assertTrue(p.wait(lambda: p.pose is not None and p.pose.position_accuracy <= 0.03, 60), p.pose)
         self.assertFalse(p.pose.heading_valid)
 
-    def test_02_rtk_float_ends_the_alignment(self):
+    def test_02_with_the_station_beside_it_no_alignment(self):
+        """The edge of the lawn leaves room all around, the station 1.5 m to the side does not."""
+        p = self.probe
+        self.put_map({"id": "dock", "heading": 0.0, "position": {"x": p.pose.x, "y": p.pose.y + 1.5}})
+        logs, refused = len(p.logs), None
+        # The planner may not answer yet.
+        for _ in range(30):
+            since = len(p.events)
+            p.act("mowing.start")
+            refused = p.event(since, "MOWING_REFUSED", 2)
+            if refused is not None and refused.get("align") is not None:
+                break
+        self.assertIsNotNone(refused, p.events)
+        self.assertEqual((refused["reason"], refused.get("align")), ("NO_HEADING", "ROOM"), refused)
+        self.assertIn("an obstacle is nearer", refused["message"])
+        self.assertFalse(p.logged("Aligning for mowing.start", 1, logs))
+        self.put_map()
+        time.sleep(2.0)
+
+    def test_03_rtk_float_ends_the_alignment(self):
         p = self.probe
         self.assertTrue(p.logged("The alignment keeps 0.623 m", 1, 0), "no body for the safety filter")
         since = self.aligns()
@@ -130,7 +152,7 @@ class TestAlign(unittest.TestCase):
         p.flags()
         self.assertTrue(p.wait(lambda: p.pose.position_accuracy <= 0.03, 30), p.pose)
 
-    def test_03_with_fixes_missing_the_start_aligns_the_mower_and_the_job_begins(self):
+    def test_04_with_fixes_missing_the_start_aligns_the_mower_and_the_job_begins(self):
         p = self.probe
         logs, poses = len(p.logs), len(p.accuracies)
         x, y = p.pose.x, p.pose.y

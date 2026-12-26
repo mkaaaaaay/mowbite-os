@@ -102,9 +102,10 @@ class TestStuck(unittest.TestCase):
         self.assertTrue(answer.success, answer.message)
 
     def never_backs_out(self, since, at):
-        """The first try since then takes an arc ahead of at, or mowing pauses without one."""
+        """The next try since then takes an arc ahead of at, or mowing pauses without one."""
         p = self.probe
-        stuck = p.event(since, "STUCK", 25, **{"try": 1})
+        # Not always the first: one of the test before counts until the mower got on.
+        stuck = p.event(since, "STUCK", 25)
         p.flags()
         if stuck is None:
             paused = p.event(since, "STATE", 0.1, state="PAUSED")
