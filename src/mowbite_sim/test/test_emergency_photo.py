@@ -40,8 +40,9 @@ PRESS = 0.3
 # nothing to either: a hanging one is compared with this as well.
 EMERGENCY_WITHIN = 2.0
 RELEASE_WITHIN = 3.0
-# A person 2 m ahead of the mower at the origin.
+# A person 2 m ahead of the mower at the origin, and one beyond the range of the sensor (4 m), which only sees it.
 PERSON = (2.0, 0.0)
+FAR = (6.0, 0.0)
 
 with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
@@ -172,10 +173,18 @@ class TestEmergencyPhoto(unittest.TestCase):
 
     def test_2_with_a_person_in_view_nothing_is_written(self):
         p = self.probe
-        write_json(SCENE, {"obstacles": [person(*PERSON)]})
         self.addCleanup(write_json, SCENE, {"obstacles": []})
+        write_json(SCENE, {"obstacles": [person(*PERSON)]})
         self.assertTrue(p.wait(lambda: p.obstacles is not None and any(t.kind == "PERSON" for t in p.obstacles.tracks),
                                20), "the person is not seen")
+        self.nothing_is_written()
+        write_json(SCENE, {"obstacles": [person(*FAR)]})
+        self.assertTrue(p.wait(lambda: not p.obstacles.tracks, 20), "the person is still near")
+        time.sleep(2.0)
+        self.nothing_is_written()
+
+    def nothing_is_written(self):
+        p = self.probe
         before = set(photos())
         seen = []
         stop = threading.Event()

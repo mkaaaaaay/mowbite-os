@@ -153,6 +153,8 @@ struct ObstacleReport {
   std::vector<FoundObstacle> obstacles;
   // No obstacles: they stop nothing, but a track of their kind in their direction is not seen free.
   std::vector<UnplacedSight> unplaced;
+  // The frame shows a person, also one too far away for either list.
+  bool person = false;
   // What stands out of the ground without a name, the nearest first, and how far ahead of the camera the ground was
   // checked for it (m), 0 when it was not.
   std::vector<ShapeFind> shapes;

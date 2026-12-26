@@ -1141,7 +1141,7 @@ TEST(ObstacleCore, ALevelWithoutAScoreIsNormal) {
   EXPECT_EQ(rig.Core().SetSensitivity("Careful"), Sensitivity::kNormal);
 }
 
-// Beyond range_max it is no obstacle and keeps no track.
+// Beyond range_max it is no obstacle and keeps no track; the report says that there is one, for the photos.
 TEST(ObstacleCore, APersonTooFarIsNotTold) {
   Scene scene;
   Point2 foot;
@@ -1153,6 +1153,7 @@ TEST(ObstacleCore, APersonTooFarIsNotTold) {
   EXPECT_TRUE(report.obstacles.empty());
   EXPECT_TRUE(report.unplaced.empty());
   EXPECT_EQ(rig.Core().Status().unplaced, 0U);
+  EXPECT_TRUE(report.person);
 }
 
 // On ground that is not flat, or with its feet in the grass, the lower edge puts a person that stands near beyond the

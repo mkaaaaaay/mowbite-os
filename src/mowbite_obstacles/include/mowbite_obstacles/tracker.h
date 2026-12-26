@@ -73,6 +73,8 @@ struct Frame {
   std::vector<Find> finds;
   // A track in such a direction that a find of its kind could be is not seen free by this frame, and gets no find.
   std::vector<Bearing> unplaced;
+  // A person in the frame, wherever it is: for the photos alone.
+  bool person = false;
 };
 
 // Whether the numbers of a frame that sees can be used: place, score, size and spread of every find finite (its

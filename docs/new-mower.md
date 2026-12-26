@@ -1046,7 +1046,8 @@ An obstacle sensor must:
   This includes one placed beyond `view_range_max` whose bounding box is large enough to stand close
   (`mowbite_obstacles::MayStandNear`): slopes and feet hidden in grass push the computed position too far away. Between
   2 m (`mowbite_obstacles::kNear`) and `view_range_max` such a one, placed by its ground position alone, goes into both
-  `obstacles` and `unplaced`.
+  `obstacles` and `unplaced`. Set `person` in every message whose frame shows a person at any distance: the OS then
+  keeps no photo of that moment unless photos of persons are switched on.
 - **Things without a class:** Report what sticks out of the ground but has no class as `UNKNOWN`, never a second time
   what is already reported with one; a find counts wherever it lies. Set `shape_range_max` in every message to how far
   the sensor saw the ground in the way of the mower well enough to tell that nothing sticks out of it (0: it did not):

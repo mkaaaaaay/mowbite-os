@@ -355,6 +355,7 @@ void RearWatch::Analyse(const std::vector<Detection>& detections, ObstacleReport
     FoundObstacle found;
     found.kind = config_.kinds.KindOf(name);
     if (found.kind == ObstacleKind::kIgnore) continue;
+    report.person = report.person || found.kind == ObstacleKind::kPerson;
     found.class_name = name;
     found.score = box.score;
     const Placing placing = Locate(box, found);

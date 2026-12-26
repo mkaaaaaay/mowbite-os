@@ -699,6 +699,15 @@ TEST_F(PeopleTest, APersonWithoutAPlaceCounts) {
   EXPECT_FALSE(Kept());
 }
 
+TEST_F(PeopleTest, APersonTooFarAwayForEitherListCounts) {
+  service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "x"});
+  Frame frame = At(kT + 0.5, {Ball()});
+  frame.person = true;
+  FeedFrame(frame);
+  Feed(kT + 1.3, {Ball()});
+  EXPECT_FALSE(Kept());
+}
+
 TEST_F(PeopleTest, AFrameWithoutSightInTheWindowDropsIt) {
   service->OnImage(tracker, {"stereo", kT + 0.2, 640, 480, "x"});
   Frame blind = At(kT + 0.6);

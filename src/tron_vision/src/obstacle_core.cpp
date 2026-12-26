@@ -345,7 +345,8 @@ bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& 
         report = ObstacleReport{};
         report.taken = job_.taken;
         report.view = view_;
-        Photos(Analyse(result.detections, report), report);
+        report.person = Analyse(result.detections, report);
+        Photos(report.person, report);
         last_report_ = now;
         return true;
       }

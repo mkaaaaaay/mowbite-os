@@ -102,6 +102,7 @@ Frame ToFrame(const mowbite_msgs::msg::Obstacles& msg) {
     bearing.angle_right = unplaced.angle_right;
     frame.unplaced.push_back(bearing);
   }
+  frame.person = msg.person;
   return frame;
 }
 

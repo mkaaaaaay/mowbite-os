@@ -258,7 +258,7 @@ void ObstacleService::OnFrame(const Tracker& tracker, const FrameResult& frame, 
 void ObstacleService::OnSensorFrame(const Frame& frame) {
   // A kind the tracker does not know already counts as a person (ToFrame).
   const auto person = [](Kind kind) { return kind == Kind::kPerson; };
-  bool seen = false;
+  bool seen = frame.person;
   for (const Find& find : frame.finds) seen = seen || person(find.kind);
   for (const Bearing& bearing : frame.unplaced) seen = seen || person(bearing.kind);
   std::deque<Look>& looks = looks_[frame.source];

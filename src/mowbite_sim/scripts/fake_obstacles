@@ -233,6 +233,13 @@ def observe(things, t, pose, view, image, sigma, rng):
     return found
 
 
+def person_seen(things, t, pose, view):
+    """Whether a person stands within the angles of the view, however far away."""
+    far = view._replace(range_max=math.inf)
+    places = [thing_at(thing, t) for thing in things if thing["kind"] == "PERSON"]
+    return any(in_view(far, *to_base(pose, *where), 0.1) for where in places if where is not None)
+
+
 def message_constants(msg_type, prefix):
     """The values of the constants of msg_type starting with prefix (rosidl keeps them on the metaclass)."""
     return {getattr(msg_type, name) for name in dir(type(msg_type)) if name.startswith(prefix)}
@@ -369,6 +376,7 @@ def main():
                 msg.obstacles = [Obstacle(position_from=Obstacle.FROM_BOTH, **fields) for fields in
                                  observe(self.scene["obstacles"], t, pose, self.view, self.images,
                                          flags.get("obstacles_sigma", self.sigma), self.rng)]
+                msg.person = person_seen(self.scene["obstacles"], t, pose, self.view)
             self.pub.publish(msg)
             self.stamps.append(msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec)
             del self.stamps[:-int(3 * self.rate) - 1]

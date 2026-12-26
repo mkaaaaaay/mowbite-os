@@ -95,6 +95,7 @@ mowbite_msgs::msg::Obstacles ObstaclesMessage(const ObstacleReport& report, cons
     bearing.angle_right = static_cast<float>(sight.angle_right);
     msg.unplaced.push_back(bearing);
   }
+  msg.person = report.person;
   return msg;
 }
 

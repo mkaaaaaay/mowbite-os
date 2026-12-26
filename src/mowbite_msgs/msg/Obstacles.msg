@@ -55,3 +55,6 @@ Obstacle[] obstacles
 # direction that is not finite or with one outside the view counts as without sight.
 uint8 UNPLACED_MAX=16
 ObstacleBearing[] unplaced
+# Whether the frame shows a person anywhere, also one beyond view_range_max that is in neither list. It holds nothing:
+# without photos of persons no photo of about this time is kept.
+bool person
