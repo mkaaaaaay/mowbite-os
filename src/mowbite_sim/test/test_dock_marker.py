@@ -5,7 +5,7 @@ values of the Tron; the test plays the logic: the geometry on bridge/params, the
 the heading hint and the drive on hw/cmd_vel, steered by the true pose. The mower stands at the approach point, where
 the marker has no direction yet, starts from the hint, backs onto the contacts and leaves again. It checks: no start
 without a heading, the estimate against the truth, single outliers without a jump, outliers in a row drop it, the
-final stretch without the marker stays good for its time, a hidden marker ends good within 0.05 m, the faults of
+final stretch without the marker stays good for its time, a hidden marker ends good on the way out, the faults of
 fake_dock_marker, and that the heading keeps the spread of one image of the marker, whose direction errs by degrees
 that stay at one place (M3b), and stays within three times its reported accuracy, also with 6 degrees at one place.
 
@@ -29,6 +29,7 @@ from geometry_msgs.msg import Twist
 from launch.actions import TimerAction
 from launch_ros.actions import Node
 from mowbite_msgs.msg import Camera, DockHint, DockMarker, RobotPose
+from rclpy.time import Time
 from std_msgs.msg import Empty, String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -51,6 +52,10 @@ START = (STATION[0] + 0.8, 0.02, math.radians(2.0))
 MOUNT = layers.parameters(TRON, "tron_rear")["mount"]
 HINT_ERROR = math.radians(2.0)
 NO_ACCURACY = 999.0
+# The dock pose stays good this far (m) from the last count of the contacts: marker_blind_distance and good_way of the
+# localization. The Tron reports the contacts for seconds after they parted, and the localization counts them once a
+# second up to the same distance from the station, so without the marker it ends good within twice that way.
+LEAVING_WAY = 2 * (0.07 + 0.05)
 
 
 def generate_test_description():
@@ -339,18 +344,20 @@ class TestDockMarker(unittest.TestCase):
         self.assertTrue(p.wait(lambda: any(good(m) for m in p.poses_since(since)), 8), "the marker does not return")
         p.flags(dock_hollow_speed=0.0, marker_hidden=1)
         hidden = time.time()
-        time.sleep(2.6)
+        self.assertTrue(p.wait(lambda: p.station()[0] < -LEAVING_WAY - 0.05, 10), p.station())
         p.stop_driving(0.5)
-        p.flags(dock_hollow_speed=0.0)
+        poses = p.poses_since(hidden)
         with p.lock:
-            after = [(t, m) for t, m in p.poses if t >= hidden]
-        lost = next((t for t, m in after if not good(m)), None)
-        self.assertIsNotNone(lost)
-        # The contacts hold to the edge of the hollows (0.05 m) and count once a second. From the last count: the blind
-        # distance and 0.05 m past it, all at 0.1 m/s, the start of the wheels, the delay of the camera and a message
-        # on its way.
-        self.assertLess(lost - hidden, 2.3)
-        self.assertFalse([m for t, m in after if t > lost and t < hidden + 2.6 and good(m)])
+            truth = [(written, x) for written, (x, _, _), _, _ in p.samples]
+        p.flags(dock_hollow_speed=0.0)
+        end = next((i for i, m in enumerate(poses) if not good(m)), None)
+        self.assertIsNotNone(end, "good all the way out")
+        stamp = Time.from_msg(poses[end].header.stamp).nanoseconds * 1e-9
+        (t0, x0), (t1, x1) = next(pair for pair in zip(truth, truth[1:]) if pair[1][0] >= stamp)
+        x = x0 + (x1 - x0) * (stamp - t0) / (t1 - t0)
+        print(f"\ndock: marker hidden, good until {-x:.3f} m before the station", flush=True)
+        self.assertGreater(x, -LEAVING_WAY - 0.02)
+        self.assertFalse([m for m in poses[end:] if good(m)])
 
     def test_07_faults_of_the_camera(self):
         p = self.probe
