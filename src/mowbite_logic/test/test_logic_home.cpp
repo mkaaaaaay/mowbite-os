@@ -303,6 +303,27 @@ TEST(GoingHome, WithoutAWayHomeHeatAndRainPauseTheBatteryEnds) {
   EXPECT_TRUE(Find(other.TakeEvents(), "BATTERY_LOW"));
 }
 
+// The motor that ended mowing cools down before the blade starts by hand too.
+TEST(GoingHome, TheBladeByHandWaitsForTheMotorThatWasTooHotInMowing) {
+  LogicConfig config = Tron();
+  config.manual_mowing = true;
+  config.mow_with_blade = true;
+  TestCore core = Ready(config, false);
+  core.OnBladeAllowed(true);
+  ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
+  HardwareSnapshot hot = Healthy();
+  hot.blade.temperature = 71;
+  Hold(core, hot, 0, 5);
+  ASSERT_EQ(core.RobotState().pause_reason, "MOTOR_HOT");
+  ASSERT_EQ(core.OnAction("mowing.abort"), ActionResult::kDone);
+  hot.blade.temperature = 69;
+  core.OnHardwareStatus(hot);
+  const json client = {{"client", "app"}};
+  ASSERT_TRUE(core.Command("manual_mowing.start", client).accepted);
+  core.TickManual(6);
+  EXPECT_EQ(core.Command("manual_mowing.blade_on", client).why.code, "MOTOR_HOT");
+}
+
 TEST(GoingHome, StartRefusedLowHotOrWarm) {
   TestCore core = Ready();
   core.OnHardwareStatus(Volts(20.9f));

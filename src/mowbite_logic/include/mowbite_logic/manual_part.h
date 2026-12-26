@@ -20,11 +20,12 @@ class ManualPart {
 
   // Why the blade may not turn now, empty when it may: EMERGENCY, else BLADE_NOT_ALLOWED with cause.
   static Reason BladeGate(CoreFacts core, bool safety_measured, bool blade_allowed);
-  void Begin() {
-    motor_cools_ = false;
+  // The blade motor was too hot (HomeWatch), here or in mowing before.
+  void MotorHot() {
+    motor_cools_ = true;
   }
-  // The temperature (°C) of the blade motor from which on the blade does not start: motor_hot_temperature, after it
-  // went off for that motor_cold_temperature until the motor was colder.
+  // The temperature (°C) of the blade motor from which on the blade does not start: motor_hot_temperature, once it
+  // was too hot motor_cold_temperature until the motor was colder.
   double MotorLimit(CoreFacts core);
   // manual_mowing.blade_on: the token with lease_s and idle_s in result, else why not (NOT_MANUAL, BLADE_HELD, the
   // gate).

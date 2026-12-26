@@ -905,7 +905,7 @@ void LogicCore::OnTick(double now_s) {
   if (state_ == State::kDocking) TickDocking(now_s);
   if (state_ == State::kAreaRecording) recording_.TickRecording(CoreAccess(*this), now_s);
   if (state_ != State::kMowing) return;
-  mowing_.TickStand(now_s);
+  mowing_.TickStand(CoreFacts(*this), now_s);
   mowing_.TickGpsWait(CoreAccess(*this), now_s);
   WatchHome(now_s);
   if (state_ != State::kMowing) return;

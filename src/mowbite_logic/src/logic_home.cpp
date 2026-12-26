@@ -59,8 +59,13 @@ void LogicCore::BatteryEndsMowing(HomeReason reason) {
   EndJob(false, false);
 }
 
-void LogicCore::WatchHome(double now_s) {
+void LogicCore::SampleHome(double now_s) {
   home_.watch().OnSample(HomeSampleOf(hw_, now_s));
+  if (home_.watch().Holds(HomeReason::kMotorHot)) manual_.MotorHot();
+}
+
+void LogicCore::WatchHome(double now_s) {
+  SampleHome(now_s);
   if (home_.sunset_try()) TrySunset(now_s);
   ActOnHome(DeadlineDue(now_s));
 }

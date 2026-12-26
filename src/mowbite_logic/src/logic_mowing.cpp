@@ -550,13 +550,19 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   return step;
 }
 
-void MowingPart::TickStand(double now_s) {
-  if (LegDrives()) {
-    stands_since_.reset();
-    drive_on_told_.reset();
-  } else if (!stands_since_) {
+void MowingPart::TickStand(CoreFacts core, double now_s) {
+  if (!stands_since_) stands_since_ = now_s;
+  const auto& mower = core.pose();
+  if (!mower) return;
+  const bool drove = LegDrives() && stands_at_ &&
+                     (std::hypot(mower->x - stands_at_->x, mower->y - stands_at_->y) > kStandMoved ||
+                      std::abs(std::remainder(mower->heading - stands_at_->heading, 2 * M_PI)) > kStandTurned);
+  if (drove) {
     stands_since_ = now_s;
+    drive_on_told_.reset();
   }
+  // Without a leg a position that wanders is no drive.
+  if (drove || !LegDrives() || !stands_at_) stands_at_ = JobPose{mower->x, mower->y, mower->heading};
 }
 
 bool MowingPart::DriveOnTold(CoreAccess core, double now_s) {
@@ -612,6 +618,8 @@ bool MowingPart::BackwardsReady(CoreAccess core, double now_s) {
                                         {"resume", "auto"}});
     core.Notify("Mowing: waiting for sight behind the mower before the path backwards (" + obstacles.WatchSource() +
                 ": " + obstacles.WatchReason() + ")");
+    // After a wait this long the start is announced again.
+    plan_back_announced_ = false;
   }
   return false;
 }
@@ -1023,7 +1031,7 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   if (turn_respin_ || edge_respin_) spinup_since_.reset();
   turn_respin_ = edge_respin_ = turn_waits_ = false;
   if (core.state() != State::kMowing || !LegDrives()) return;
-  stands_since_.reset();
+  if (end == LegEnd::kDone) stands_since_.reset();
   drive_on_told_.reset();
   const bool follow = leg_ == Leg::kFollow;
   const bool detour = leg_ == Leg::kDetour;

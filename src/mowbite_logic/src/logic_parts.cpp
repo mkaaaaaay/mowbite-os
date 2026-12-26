@@ -1058,7 +1058,7 @@ void LogicCore::OnBladeAllowed(bool allowed) {
 
 bool LogicCore::TickManual(double now_s) {
   if (state_ != State::kManualMowing) return false;
-  home_.watch().OnSample(HomeSampleOf(hw_, now_s));
+  SampleHome(now_s);
   return manual_.Tick(CoreAccess(*this), ManualGate(), now_s);
 }
 
@@ -1073,7 +1073,6 @@ Reason LogicCore::ManualCommand(const std::string& name, const json& params, Com
     if (!why.empty()) return why;
     SetState(State::kManualMowing);
     home_.watch().Reset();
-    manual_.Begin();
     return {};
   }
   if (name == "manual_mowing.blade_off") {

@@ -360,6 +360,42 @@ TEST(LogicManual, BatteryAndTemperatureEndTheBladeAsInMowing) {
   EXPECT_TRUE(wet.BladeWanted());
 }
 
+// A motor that was too hot cools down first, whatever ended the blade and however often it begins anew.
+TEST(LogicManual, AMotorThatWasTooHotCoolsDownFirst) {
+  const LogicConfig config = Tron();
+  HardwareSnapshot hot = Healthy();
+  hot.blade.ok = true;
+  hot.blade.temperature = 71;
+  HardwareSnapshot both = hot;
+  both.battery_voltage = 19.0f;
+  for (const auto& hw : {hot, both}) {
+    TestCore core{config};
+    core.OnMapStatus(MapDatum::kMatch, "");
+    core.OnHardwareStatus(Healthy());
+    core.OnCapabilities(true);
+    core.OnBladeAllowed(true);
+    core.OnTick(0);
+    ASSERT_TRUE(Send(core, "manual_mowing.start").accepted);
+    BladeOn(core, 0);
+    core.OnHardwareStatus(hw);
+    for (double t = 0.1; t < 10; t += 0.1) core.TickManual(t);
+    EXPECT_FALSE(core.BladeWanted());
+    HardwareSnapshot warm = Healthy();
+    warm.blade.ok = true;
+    warm.blade.temperature = 69;
+    core.OnHardwareStatus(warm);
+    core.TickManual(10.5);
+    ASSERT_TRUE(Send(core, "manual_mowing.stop").accepted);
+    ASSERT_TRUE(Send(core, "manual_mowing.start").accepted);
+    core.TickManual(11);
+    EXPECT_EQ(Send(core, "manual_mowing.blade_on").why.code, "MOTOR_HOT");
+    warm.blade.temperature = 39;
+    core.OnHardwareStatus(warm);
+    core.TickManual(12);
+    EXPECT_TRUE(Send(core, "manual_mowing.blade_on").accepted);
+  }
+}
+
 TEST(LogicManual, PauseAbortAndBladeOffTakeTheBladeBackAndDriveNothing) {
   for (const std::string name : {"mowing.pause", "mowing.abort", "manual_mowing.blade_off"}) {
     TestCore core = Manual();

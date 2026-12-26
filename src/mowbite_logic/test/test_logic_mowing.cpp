@@ -577,7 +577,9 @@ TEST(LogicMowing, GpsLostAgainAndAgainWithoutGettingOnWaitsForTheUser) {
   EXPECT_EQ(core.RobotState().state, "PAUSED");
   // Going on counts anew.
   EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
-  ASSERT_NE(core.NextJobStep(t + 31).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.NextJobStep(t + 31).kind, JobStep::Kind::kNone);
+  EXPECT_TRUE(Find(core.TakeEvents(), "DRIVE_ON_START"));
+  ASSERT_NE(core.NextJobStep(t + 31 + kDriveOnNotice).kind, JobStep::Kind::kNone);
   core.OnLegEnded(LegEnd::kGps, 0, Reason("POSE_LOST", "No recent pose"));
   EXPECT_EQ(core.RobotState().pause_reason, "POSE_LOST");
 }
@@ -614,6 +616,7 @@ TestCore OnLongLanes(int n = 41) {
 void LoseAt(TestCore& core, int index, double* t) {
   core.OnPose(PoseAt(1 + 0.25 * index, 2));
   core.OnJobProgress(static_cast<size_t>(index));
+  core.OnTick(*t - 10);
   core.OnLegEnded(LegEnd::kGps, static_cast<size_t>(index), Reason("POSE_LOST", "No recent pose"));
   core.OnTick(*t);
   core.OnTick(*t + 10);
@@ -961,6 +964,28 @@ TEST(LogicMowing, AfterALongStandItTellsBeforeItDrivesOn) {
   StandForGps(brief, 58);
   EXPECT_EQ(brief.NextJobStep(158).kind, JobStep::Kind::kFollow);
   EXPECT_FALSE(Find(brief.TakeEvents(), "DRIVE_ON_START"));
+}
+
+// A leg the planner does not answer drives nothing: the stand goes on.
+TEST(LogicMowing, AfterLegsThatNeverDroveItTellsBeforeItDrives) {
+  for (const bool drives : {false, true}) {
+    TestCore core = Ready();
+    core.OnTick(0);
+    ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
+    ASSERT_EQ(core.NextJobStep(1).kind, JobStep::Kind::kPlan);
+    core.OnJobPlanned({Lane(5), Lane(5)}, "fp");
+    core.OnTick(1);
+    ASSERT_EQ(core.NextJobStep(1).kind, JobStep::Kind::kApproach);
+    for (int t = 2; t <= 61; ++t) {
+      if (drives) core.OnPose(PoseAt(0.05 * t, 0));
+      core.OnTick(t);
+    }
+    core.OnLegEnded(LegEnd::kFailed, 0, Reason("PLANNER_TIMEOUT", "No answer"));
+    ASSERT_EQ(core.RobotState().state, "MOWING");
+    core.TakeEvents();
+    core.NextJobStep(62);
+    EXPECT_EQ(Find(core.TakeEvents(), "DRIVE_ON_START") == nullptr, drives) << drives;
+  }
 }
 
 TEST(LogicMowing, AfterAPlanThatTookLongItTellsBeforeItDrives) {
@@ -4844,6 +4869,22 @@ TEST(LogicStrip, TheBeginBackwardsIsAnnouncedOnceAndTheMowerGoesAfterTheFixedTim
   ASSERT_EQ(step.kind, JobStep::Kind::kFollow);
   EXPECT_TRUE(step.path.reverse);
   EXPECT_FALSE(Find(core.TakeEvents(), "BACKWARDS_START"));
+}
+
+// Sight that came for a moment only and is back much later: announced again.
+TEST(LogicStrip, TheBeginBackwardsIsAnnouncedAgainAfterALongWait) {
+  TestCore core = AtTheEndOfTheStrip(Watched);
+  core.OnObstacleStatus(Rear(true), 1.0);
+  core.NextJobStep(1.0);
+  EXPECT_TRUE(Find(core.TakeEvents(), "BACKWARDS_START"));
+  for (const double t : {1.5, 1.6 + LogicConfig{}.obstacle.watch_wait}) {
+    core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), t);
+    EXPECT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kNone);
+  }
+  EXPECT_TRUE(Find(core.TakeEvents(), "WAITING_FOR_SIGHT"));
+  core.OnObstacleStatus(Rear(true), 50.0);
+  EXPECT_EQ(core.NextJobStep(50.0).kind, JobStep::Kind::kNone);
+  EXPECT_TRUE(Find(core.TakeEvents(), "BACKWARDS_START"));
 }
 
 TEST(LogicStrip, NoStatusOnThePathBackwardsStopsTheMowerOnceItIsStale) {

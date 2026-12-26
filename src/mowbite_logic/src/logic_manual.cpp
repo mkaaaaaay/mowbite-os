@@ -65,7 +65,6 @@ bool ManualPart::BladeOff(CoreAccess core, const Reason& why) {
   token_.clear();
   alive_s_.reset();
   moved_s_.reset();
-  if (why.code == "MOTOR_HOT") motor_cools_ = true;
   json details = json::object();
   PutReason(&details, "MANUAL_BLADE_OFF", why);
   core.AddEvent("MANUAL_BLADE_OFF", std::move(details));

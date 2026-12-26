@@ -708,6 +708,8 @@ class LogicCore {
   // Whether mowing can go home from here: a station the platform docks onto, a way to it, safe, not on it already.
   bool HomeReachable() const;
   HomeConfig HomeRules() const;
+  // The rules of HomeWatch with the hardware now, in mowing by itself and by hand.
+  void SampleHome(double now_s);
   // Samples the rules of going home while mowing, sets the deadline of the sunset and acts on the reasons that hold.
   void WatchHome(double now_s);
   // What the reasons to stop mowing do (question 47 iii); they are those of HomeWatch in its order, then dark (empty

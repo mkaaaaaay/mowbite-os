@@ -78,8 +78,8 @@ class MowingPart {
   void EndTrip();
   // SetState out of MOWING: the session, the leg, pauses and skips end.
   void Leave(CoreAccess core);
-  // Since when mowing stands: no leg drives, for whatever reason.
-  void TickStand(double now_s);
+  // Since when mowing stands, for whatever reason: no leg moved the mower.
+  void TickStand(CoreFacts core, double now_s);
   // In a pause for GPS: mowing goes on once the position stayed good for gps_wait_time. Out of it the place the
   // position was lost at is forgotten once the mower is farther than kLostPlace from it with a good one.
   void TickGpsWait(CoreAccess core, double now_s);
@@ -403,6 +403,7 @@ class MowingPart {
   std::string announced_area_;
   std::optional<double> spinup_since_;
   std::optional<double> stands_since_;
+  std::optional<JobPose> stands_at_;
   std::optional<double> drive_on_told_;
   std::optional<double> gps_good_since_;
   // Where the position was lost first and how often there since (kLostPlace).
