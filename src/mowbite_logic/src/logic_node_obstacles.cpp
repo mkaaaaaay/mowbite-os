@@ -386,6 +386,7 @@ void LogicNode::AskAheadWay(const JobStep& step) {
   }
   auto plan = TransitQuestion(PoseAt(step.from->x, step.from->y, step.from->heading),
                               PoseAt(step.goal.x, step.goal.y, step.goal.heading), drivable, obstacles);
+  MowsOnTheWay(plan.get());
   ahead_ask_.station = StationRing();
   KeepOutOf(step.circles, ahead_ask_.station, plan.get());
   ahead_ask_.active = true;

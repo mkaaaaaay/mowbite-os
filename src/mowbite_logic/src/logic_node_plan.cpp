@@ -90,6 +90,7 @@ Reason LogicNode::PlanWay(Purpose purpose, const WayGoal& goal) {
   drive.areas = ToFollowAreas(drivable, obstacles, hard);
   auto plan = TransitQuestion(drive.start, PoseAt(goal.x, goal.y, goal.heading), drivable, obstacles);
   plan->use_goal_heading = goal.use_heading;
+  if (rules.blade) MowsOnTheWay(plan.get());
   // The way home alone may first go on along the lane the mower stands on, where the core allows it.
   if (purpose == Purpose::kDock && !leave) {
     for (const JobPose& pose : core_.View().DriveOnPoses()) {

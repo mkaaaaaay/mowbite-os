@@ -808,6 +808,11 @@ void LogicNode::AddKeepOuts(PlanTransit::Request* plan) {
   drive_.obstacles.insert(drive_.obstacles.end(), keep_out.begin(), keep_out.end());
 }
 
+void LogicNode::MowsOnTheWay(PlanTransit::Request* plan) const {
+  plan->blade_on = true;
+  for (const auto& ring : planner_.AreasOfBlade().nav) plan->blade_off_areas.push_back(ToPolygon(ring));
+}
+
 void LogicNode::KeepOutOf(const std::vector<AvoidCircle>& circles, const Ring& station, PlanTransit::Request* plan) {
   // G46: stopped right ahead of an object the way may turn away keeping the body out of the inner circles.
   for (const auto& circle : circles) {

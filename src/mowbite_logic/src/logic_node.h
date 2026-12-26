@@ -216,6 +216,8 @@ class LogicNode : public rclcpp::Node {
   // station. Called with the mutex held.
   Ring StationRing(double clearance = kStationClearance) const;
   void AddKeepOuts(PlanTransit::Request* plan);
+  // The blade runs along the way: the planner keeps it off the active navigation areas. Called with the mutex held.
+  void MowsOnTheWay(PlanTransit::Request* plan) const;
   // The circles and, when it is there, the ring around the docking station as what the planner keeps out of.
   static void KeepOutOf(const std::vector<AvoidCircle>& circles, const Ring& station, PlanTransit::Request* plan);
   // Why the way of the planner for the current drive must not be driven, empty if it may: the body would reach the
