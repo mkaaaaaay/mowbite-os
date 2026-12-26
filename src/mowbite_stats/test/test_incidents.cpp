@@ -574,13 +574,15 @@ TEST_F(IncidentsTest, AnExpiredIncidentStaysWhileItsArchiveIsBeingMade) {
   ASSERT_FALSE(id.empty());
   incidents_->HoldWorker(true);
   EXPECT_FALSE(Call("incidents.download", {{"id", id}, {"location", false}})["ready"].get<bool>());
+  // A second more than the interval: as seconds in a double the exact one may come out shorter.
+  const int64_t past_remove = (static_cast<int64_t>(kIncidentRemoveEvery) + 1) * kS;
   const double later = Wall() + 400 * 86400.0;
-  now_ += static_cast<int64_t>(kIncidentRemoveEvery) * kS;
+  now_ += past_remove;
   incidents_->Tick(now_, later);
   ASSERT_EQ(Call("incidents.list", nullptr).size(), 1u);
   incidents_->HoldWorker(false);
   incidents_->Drain();
-  now_ += static_cast<int64_t>(kIncidentRemoveEvery) * kS;
+  now_ += past_remove;
   incidents_->Tick(now_, later);
   EXPECT_TRUE(Call("incidents.list", nullptr).empty());
 }
