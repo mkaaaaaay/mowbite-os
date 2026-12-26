@@ -180,7 +180,7 @@ class TestMowingStrip(unittest.TestCase):
         write_json(REAR_FLAGS, {"obstacles_dark": True})
         try:
             self.assertTrue(p.wait(lambda: p.obstacles is not None and not p.obstacles.watch_sight, 10), "still sees")
-            time.sleep(2.5)
+            time.sleep(1.0)
             still, states = p.standing()
             self.assertTrue(still, states)
             self.assertIsNotNone(p.event(events, "WAITING_FOR_SIGHT", 30), [e["type"] for e in p.events[events:]])

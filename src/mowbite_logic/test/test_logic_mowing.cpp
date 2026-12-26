@@ -4763,6 +4763,22 @@ TEST(LogicStrip, TheBeginBackwardsIsAnnouncedOnceAndTheMowerGoesAfterTheFixedTim
   EXPECT_FALSE(Find(core.TakeEvents(), "BACKWARDS_START"));
 }
 
+TEST(LogicStrip, NoStatusOnThePathBackwardsStopsTheMowerOnceItIsStale) {
+  TestCore core = AtTheEndOfTheStrip(Watched);
+  core.OnObstacleStatus(Rear(true), 1.0);
+  core.NextJobStep(1.0);
+  core.OnObstacleStatus(Rear(true), 1.0 + kBackLook);
+  ASSERT_EQ(core.NextJobStep(1.0 + kBackLook).kind, JobStep::Kind::kFollow);
+  const double stale = 1.0 + kBackLook + LogicConfig{}.obstacle.stale;
+  EXPECT_FALSE(core.ObstacleGoesStale(stale - 0.01));
+  ASSERT_TRUE(core.ObstacleGoesStale(stale + 0.01));
+  core.AgeObstacles(stale + 0.01);
+  const auto cancel = core.TakeDriveCancel();
+  ASSERT_TRUE(cancel.has_value());
+  EXPECT_EQ(cancel->code, "STOPPED");
+  EXPECT_TRUE(core.TakeStopRequest());
+}
+
 TEST(LogicStrip, SightLostOnThePathBackwardsStopsTheMowerUntilItIsBack) {
   TestCore core = AtTheEndOfTheStrip(Watched);
   core.OnObstacleStatus(Rear(true), 1.0);
@@ -4774,8 +4790,8 @@ TEST(LogicStrip, SightLostOnThePathBackwardsStopsTheMowerUntilItIsBack) {
   EXPECT_FALSE(core.TakeDriveCancel().has_value());
   core.OnPose(PoseAt(2, 2));
   core.OnJobProgress(2);
+  // At once, not with the next tick.
   core.OnObstacleStatus(Rear(false, "NO_SIGNAL"), 4.5);
-  core.OnTick(4.5);
   const auto cancel = core.TakeDriveCancel();
   ASSERT_TRUE(cancel.has_value());
   EXPECT_EQ(cancel->code, "STOPPED");

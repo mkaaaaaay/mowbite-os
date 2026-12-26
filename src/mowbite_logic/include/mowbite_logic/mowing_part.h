@@ -186,6 +186,9 @@ class MowingPart {
     return skip_client_;
   }
 
+  // Ends a path backwards once the sensors behind see no more: with every obstacles/status and once it goes stale.
+  void TickBackwards(CoreAccess core);
+
  private:
   // The mower seen from above as a rectangle around base_link: as long to the back as to the front.
   struct Body {
@@ -268,7 +271,6 @@ class MowingPart {
   // BACKWARDS_START when they begin to see (a sound for people near by; nothing waits for it); told once after
   // obstacle_watch_wait s without sight, then it waits on.
   bool BackwardsReady(CoreAccess core, double now_s);
-  void TickBackwards(CoreAccess core);
   void TickTurnBack(CoreAccess core, double now_s);
   // Asks the planner to cut the rest of the plan by the circles kept now and the ones added (from a hold).
   JobStep CutStep(CoreAccess core, std::vector<AvoidCircle> added);

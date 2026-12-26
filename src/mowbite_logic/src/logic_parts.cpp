@@ -448,6 +448,7 @@ void LogicCore::AgeObstacles(double now_s) {
   TickObstacles(now_s);
   SettleBump(now_s);
   ApplyObstacleHold();
+  mowing_.TickBackwards(CoreAccess(*this));
 }
 
 bool LogicCore::MowingDockCheck() const {
@@ -694,6 +695,7 @@ void LogicCore::TakeObstacles(const ObstacleSample& sample, double now_s, bool n
   obstacle_part_.OnStatus(sample, now_s, note);
   TellBlindSlow(blind);
   ApplyObstacleHold();
+  mowing_.TickBackwards(CoreAccess(*this));
 }
 
 void LogicCore::OnLocalObstacles(const ObstacleSample& sample, double now_s) {

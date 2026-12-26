@@ -16,10 +16,10 @@ void LogicNode::UpdateBlade() {
     // Poses of the dock marker age between the ticks of the state timer too.
     if (core_.View().Docking()) core_.Call<&LogicCore::AgeDockPose>(t);
     // So does the obstacles/status: a stale one frees nothing from then on.
-    if (core_.View().ObstacleGoesStale(t)) core_.Call<&LogicCore::AgeObstacles>(t);
+    ended = core_.View().ObstacleGoesStale(t);
+    if (ended) core_.Call<&LogicCore::AgeObstacles>(t);
     // Signs of life only when this node did not stand still just before (G34): they may wait in the queue.
     stalled = false;
-    ended = false;
     if (fast_gap_.Judge(t)) {
       // Told once when the timeout passes; the state timer goes on telling it every second.
       const bool hw_late = !last_hw_ || t - *last_hw_ > hw_timeout_s_;
@@ -31,7 +31,7 @@ void LogicNode::UpdateBlade() {
       stalled = CheckFollowerLocked();
       CheckWayLocked();
       // The calibration program's sign of life and the battery while it drives.
-      ended = core_.Call<&LogicCore::TickCalibration>(t);
+      ended = core_.Call<&LogicCore::TickCalibration>(t) || ended;
       // The setup program's sign of life, the station and a hold while a step moves the wheels.
       ended = core_.Call<&LogicCore::TickSetup>(t) || ended;
       // The heading, the distance and the time of the alignment; while it goes on, straight ahead once more.
