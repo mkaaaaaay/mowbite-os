@@ -197,6 +197,19 @@ TEST(StationOnWay, FromInsideOnlyOut) {
   EXPECT_NE(problem.find("stands 0.03 m in the docking station"), std::string::npos) << problem;
 }
 
+TEST(StationOnWay, OnceOutTheWayPassesLikeAnyOther) {
+  // Out to 1.5 m, round to the side and back past the station with the body side m off its middle.
+  const auto passing = [](double side) {
+    std::vector<DockPose> way;
+    Straight(&way, 0.03, 0.0, 1.5, 0.0);
+    Straight(&way, 1.5, 0.0, 1.5, side);
+    Straight(&way, 1.5, side, -2.5, side);
+    return StationOnWay(WestBox(), kTron, 0.0, way);
+  };
+  EXPECT_EQ(passing(0.45 + 0.235 + 0.01), "");
+  EXPECT_NE(passing(0.45 + 0.235 - 0.05), "");
+}
+
 TEST(StationOnWay, NothingToCheckWithoutAKeepOutOrABody) {
   std::vector<DockPose> way;
   Straight(&way, -0.4, -2.0, -0.4, 2.0);

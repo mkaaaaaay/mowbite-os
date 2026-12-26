@@ -170,7 +170,10 @@ std::string StationOnWay(const Ring& keep_out, const Ring& body, double start_he
     const double turn = std::remainder(pose.heading - before, 2 * M_PI);
     const double from = before;
     before = pose.heading;
-    if (std::hypot(pose.x - corner.x, pose.y - corner.y) > near) continue;
+    if (std::hypot(pose.x - corner.x, pose.y - corner.y) > near) {
+      allowed = tolerance;
+      continue;
+    }
     const double sweep = std::abs(turn) > kEitherWay ? 2 * M_PI : turn;
     const int steps = std::max(1, static_cast<int>(std::ceil(std::abs(sweep) / kTurnStep)));
     double deepest = 0;
@@ -183,6 +186,8 @@ std::string StationOnWay(const Ring& keep_out, const Ring& body, double start_he
                     way.size(), deepest);
       return text;
     }
+    // Out of the clearance it keeps out of it like any other way.
+    if (deepest <= tolerance) allowed = tolerance;
   }
   return "";
 }

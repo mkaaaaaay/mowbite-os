@@ -32,8 +32,8 @@ Ring StationKeepOut(const DockPose& station, bool contacts_back, const Ring& foo
 // tolerance m into keep_out. way: the poses of base_link in their order, each facing the next one (PlanTransit); a
 // heading that differs from the one before means a turn on the spot there, and every heading of that turn is
 // checked. start_heading: of the mower before the first pose. body: its outline in base_link. A way that begins with
-// the body in the clearance of keep_out may lead out of it, the body never deeper in it than at the start; none
-// begins with the body further in.
+// the body in the clearance of keep_out may lead out of it, the body never deeper in it than at the start and once out
+// of it not in it again; none begins with the body further in.
 std::string StationOnWay(const Ring& keep_out, const Ring& body, double start_heading, const std::vector<DockPose>& way,
                          double tolerance = kStationTolerance);
 
