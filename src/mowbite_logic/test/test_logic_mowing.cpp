@@ -4673,6 +4673,38 @@ TEST(LogicStrip, WithoutWatchSensorsThePathBackwardsGoesAtOnceWithTheBladeOff) {
   EXPECT_TRUE(core.BladeWanted());
 }
 
+// Off is not still: it runs down first, with watch sensors as without.
+TEST(LogicStrip, ThePathBackwardsWaitsForTheBladeToStand) {
+  const auto runs = [](bool turns) {
+    HardwareSnapshot hw = Blade(0);
+    hw.blade_may_turn = turns;
+    return hw;
+  };
+  for (const bool watched : {false, true}) {
+    TestCore core = watched ? AtTheEndOfTheStrip(Watched) : AtTheEndOfTheStrip();
+    core.OnHardwareStatus(runs(true));
+    EXPECT_FALSE(core.BladeWanted());
+    for (double t = 1; t < 5; t += 0.5) EXPECT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kNone) << t;
+    EXPECT_FALSE(Find(core.TakeEvents(), "BACKWARDS_START"));
+    core.OnHardwareStatus(runs(false));
+    // The look behind begins with the blade still.
+    if (watched) core.OnObstacleStatus(Rear(true), 5.0);
+    EXPECT_EQ(core.NextJobStep(5.0).kind, watched ? JobStep::Kind::kNone : JobStep::Kind::kFollow);
+    if (watched) {
+      core.OnObstacleStatus(Rear(true), 5.0 + kBackLook);
+      EXPECT_EQ(core.NextJobStep(5.0 + kBackLook).kind, JobStep::Kind::kFollow);
+    }
+  }
+  // One that never stands: the job waits for the user.
+  TestCore core = AtTheEndOfTheStrip();
+  core.OnHardwareStatus(runs(true));
+  EXPECT_EQ(core.NextJobStep(1).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.NextJobStep(1 + kTurnBackWait).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+  EXPECT_EQ(core.NextJobStep(1.1 + kTurnBackWait).kind, JobStep::Kind::kNone);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+}
+
 TEST(LogicStrip, WithWatchSensorsThePathBackwardsWaitsUntilTheySawForAWhile) {
   TestCore core = AtTheEndOfTheStrip(Watched);
   EXPECT_TRUE(core.WatchWanted());

@@ -323,6 +323,7 @@ void MowingPart::Hold(CoreAccess core, int why, const Reason& reason) {
   }
   pause_ |= why;
   blade_carry_ = false;
+  plan_back_blade_.reset();
   plan_back_seen_.reset();
   plan_back_announced_ = false;
   if (why == kPauseGps) gps_good_since_.reset();
@@ -526,7 +527,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   const bool backwards = job_.CurrentPath()->reverse;
   if (backwards) {
     spinup_since_.reset();
-    if (!BackwardsReady(core, now_s)) return step;
+    if (!BackwardsBladeStands(core, now_s) || !BackwardsReady(core, now_s)) return step;
   } else if (IsMowKind(job_.CurrentPath()->poses[from].kind) && !BladeReady(core, now_s)) {
     // The blade gets up to speed before a path that starts mowing, like in OpenMower.
     return step;
@@ -547,6 +548,18 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
 
 bool MowingPart::BackwardsWatched(CoreFacts core) const {
   return core.obstacle_part().Watches();
+}
+
+bool MowingPart::BackwardsBladeStands(CoreAccess core, double now_s) {
+  if (core.hw().telemetry_ok && !core.hw().blade_may_turn) {
+    plan_back_blade_.reset();
+    return true;
+  }
+  if (!plan_back_blade_) plan_back_blade_ = now_s;
+  if (now_s - *plan_back_blade_ > kTurnBackWait) {
+    Pause(core, kPauseFault, Reason("BLADE_SPINUP_FAILED", "The blade did not stop for the path backwards"));
+  }
+  return false;
 }
 
 bool MowingPart::BackwardsReady(CoreAccess core, double now_s) {
@@ -1572,6 +1585,7 @@ void MowingPart::Leave(CoreAccess core) {
   stuck_at_.reset();
   way_out_.reset();
   escape_tries_.reset();
+  plan_back_blade_.reset();
   plan_back_seen_.reset();
   plan_back_wait_.reset();
   plan_back_told_ = false;
