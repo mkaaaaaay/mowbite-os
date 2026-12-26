@@ -882,6 +882,8 @@ void MowingPart::OnTurnBack(CoreFacts core, bool back) {
   if (core.state() != State::kMowing || !LegDrives() || back == turn_back_.has_value()) return;
   spinup_since_.reset();
   turn_respin_ = !back;
+  // The way back is with the blade off: getting it up to speed is for after it, by turn_respin_.
+  edge_respin_ = false;
   if (back) turn_back_ = TurnBack();
   else turn_back_.reset();
 }
@@ -916,7 +918,7 @@ void MowingPart::OnMowingPose(CoreAccess core) {
   if (!back_inside_ || core.hw().blade_may_turn) return;
   outside_ = back_inside_ = false;
   spinup_since_.reset();
-  edge_respin_ = LegDrives() && LegMows();
+  edge_respin_ = LegDrives() && LegMows() && !turn_back_;
 }
 
 void MowingPart::OnTurnWaits(CoreAccess core, bool waits) {
@@ -926,7 +928,7 @@ void MowingPart::OnTurnWaits(CoreAccess core, bool waits) {
 }
 
 void MowingPart::TickTurnBack(CoreAccess core, double now_s) {
-  if (!outside_ || !back_inside_ || pause_ != 0) {
+  if (!outside_ || !back_inside_ || turn_back_ || pause_ != 0) {
     edge_since_.reset();
   } else if (!edge_since_) {
     edge_since_ = now_s;

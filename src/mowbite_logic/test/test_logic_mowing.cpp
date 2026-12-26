@@ -4970,6 +4970,55 @@ TEST(LogicEdge, ATurnThatWaitsForAFixHasTheBladeOffUntilItGoesOn) {
   EXPECT_FALSE(core.TurnWaits());
 }
 
+// The fix a turn waited for shows that it slid: back to its place with the blade off, and only there up to speed.
+TEST(LogicEdge, ATurnThatSlidGoesBackBeforeTheBladeIsOnAgain) {
+  const auto goes_back = [](TestCore* core) {
+    core->OnTick(2.0);
+    core->OnTick(2.0 + kBackSettle);
+    EXPECT_TRUE(core->GateGo());
+    EXPECT_TRUE(core->GateBack());
+    EXPECT_FALSE(core->BladeWanted());
+    for (double t = 4.5; t < 3.0 + kTurnBackWait; t += 0.5) core->OnTick(t);
+    EXPECT_TRUE(core->GateBack());
+    EXPECT_EQ(core->RobotState().pause_reason, "");
+    core->OnTurnBack(false);
+    EXPECT_TRUE(core->BladeWanted());
+    EXPECT_FALSE(core->GateOn());
+    core->OnHardwareStatus(Blade(2600));
+    core->OnTick(4.0 + kTurnBackWait);
+    EXPECT_TRUE(core->GateOn());
+    EXPECT_TRUE(core->GateGo());
+  };
+  TestCore core = AlongTheEdge();
+  core.OnPose(PoseAt(1.5, 2.0));
+  core.OnTurnWaits(true);
+  core.OnHardwareStatus(Blade(0));
+  // One feedback tells both.
+  core.OnTurnBack(true);
+  core.OnTurnWaits(false);
+  goes_back(&core);
+  // The blade was to get up to speed again as the slide showed.
+  TestCore late = AlongTheEdge();
+  late.OnPose(PoseAt(1.5, 2.0));
+  late.OnTurnWaits(true);
+  late.OnHardwareStatus(Blade(0));
+  late.OnTurnWaits(false);
+  EXPECT_FALSE(late.GateGo());
+  late.OnTurnBack(true);
+  goes_back(&late);
+  // The blade still turns: it holds the way back, not the mower at an edge.
+  TestCore turns = AlongTheEdge();
+  turns.OnPose(PoseAt(1.5, 2.0));
+  turns.OnTurnWaits(true);
+  turns.OnTurnBack(true);
+  turns.OnTurnWaits(false);
+  turns.OnTick(2.0);
+  EXPECT_FALSE(turns.GateBack());
+  EXPECT_TRUE(turns.GateGo());
+  for (double t = 2.5; t < 3.0 + kTurnBackWait; t += 0.5) turns.OnTick(t);
+  EXPECT_EQ(turns.RobotState().pause_reason, "TURN_SLIDE");
+}
+
 TEST(LogicEdge, OverWhatIsNotMowedTheBladeGoesOff) {
   // The way below the lawn at y 1.7, and a bed not to mow on it from x 5 on.
   const Ring way = {{0, 0}, {10, 0}, {10, 1.7}, {0, 1.7}};

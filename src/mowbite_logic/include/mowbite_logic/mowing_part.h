@@ -177,9 +177,10 @@ class MowingPart {
   bool Outside() const {
     return outside_;
   }
-  // The mower stands at the edge until the blade stopped and is up to speed again.
+  // The mower stands at the edge until the blade stopped and is up to speed again; back to the place of a turn it goes
+  // with the blade off.
   bool WaitsAtEdge() const {
-    return (outside_ && back_inside_ && LegMows()) || edge_respin_;
+    return (outside_ && back_inside_ && LegMows() && !turn_back_) || edge_respin_;
   }
   bool& skip_path() {
     return skip_path_;
