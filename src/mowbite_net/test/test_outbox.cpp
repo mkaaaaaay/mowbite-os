@@ -208,6 +208,50 @@ TEST(Outbox, ARetryIsNotOvertakenByANewerOfTheSameKind) {
   EXPECT_EQ(next->push.phase, "clear");
 }
 
+// A target that does not answer holds back its own pushes alone, in their order.
+TEST(Outbox, ADeadTargetHoldsNoOtherBack) {
+  const std::string dead = "https://up.example/a";
+  Outbox box;
+  box.Add(Problem(), Config(), 0, 0);
+  std::optional<Outbox::Item> first = box.Take(0);
+  ASSERT_TRUE(first);
+  first->to = {dead};
+  box.Again(*first, 0);
+  Push clear = Problem();
+  clear.phase = "clear";
+  box.Add(clear, Config(), 1, 1);
+  std::optional<Outbox::Item> now = box.Take(1);
+  ASSERT_TRUE(now);
+  EXPECT_EQ(now->push.phase, "clear");
+  EXPECT_EQ(now->to, (std::vector<std::string>{kTopicTarget, "https://up.example/b"}));
+  // Nothing to do until the dead one is tried again: no turn without an item.
+  EXPECT_FALSE(box.Due(2));
+  EXPECT_FALSE(box.Take(2));
+  EXPECT_EQ(box.NextDue(), 30.0);
+  std::optional<Outbox::Item> again = box.Take(30);
+  ASSERT_TRUE(again);
+  EXPECT_EQ(again->push.phase, "new");
+  EXPECT_EQ(again->to, std::vector<std::string>{dead});
+  again = box.Take(30);
+  ASSERT_TRUE(again);
+  EXPECT_EQ(again->push.phase, "clear");
+  EXPECT_EQ(again->to, std::vector<std::string>{dead});
+  EXPECT_TRUE(box.Empty());
+}
+
+// Without any target a push leaves the box as well.
+TEST(Outbox, WithoutATargetNothingStays) {
+  Outbox box;
+  NotifyConfig none = Config();
+  none.topic.clear();
+  none.pushes.clear();
+  box.Add(Problem(), none, 0, 0);
+  box.Add(Problem(), none, 0, 0);
+  EXPECT_TRUE(box.Take(0));
+  EXPECT_TRUE(box.Take(0));
+  EXPECT_TRUE(box.Empty());
+}
+
 TEST(Outbox, SmsToTheNumbersThatPickedTheEvent) {
   NotifyConfig c = Config();
   SmsTarget anna{"+49151000001", "Anna", {"emergency", "maintenance"}, std::nullopt, true};

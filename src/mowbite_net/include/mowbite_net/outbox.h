@@ -89,11 +89,12 @@ class Outbox {
     std::vector<std::string> to;   // the targets still to reach, all when empty
   };
   void Add(const Push& push, const NotifyConfig& config, double t, double mono);
-  // Whether an item is due at mono.
+  // Whether Take gives one at mono.
   bool Due(double mono) const;
   // The mono of the next try, none while empty.
   std::optional<double> NextDue() const;
-  // The first item due at mono that no older one of the same kind waits before, taken out.
+  // The first item due at mono, taken out. Each target gets those of one kind in the order they came: where an older
+  // one still waits for some of its targets, it goes to the others alone and stays for these.
   std::optional<Item> Take(double mono);
   // After a try that wants another, to the targets of delivery.retry: back in, unless its time is up.
   void Again(Item item, double mono);
@@ -102,6 +103,13 @@ class Outbox {
   uint64_t dropped() const { return dropped_; }
 
  private:
+  // Whom an item goes to: its own targets, else all of its settings.
+  static std::vector<std::string> TargetsOf(const Item& item);
+  // Those no older item of the same kind waits for.
+  std::vector<std::string> FreeTargets(const Item& item) const;
+  // An older one waits for each of its targets.
+  bool Held(const Item& item) const;
+
   std::deque<Item> items_;
   uint64_t dropped_ = 0;
   uint64_t seq_ = 0;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <nlohmann/json.hpp>
 
 #include "mowbite_api/catalog.h"
@@ -130,26 +131,58 @@ void Outbox::Add(const Push& push, const NotifyConfig& config, double t, double 
   items_.push_back({push, config, t, 0, mono, mono, seq_++, {}});
 }
 
-bool Outbox::Due(double mono) const {
-  return std::any_of(items_.begin(), items_.end(), [mono](const Item& item) { return item.next <= mono; });
+std::vector<std::string> Outbox::TargetsOf(const Item& item) {
+  if (!item.to.empty()) return item.to;
+  std::vector<std::string> targets = item.config.pushes;
+  if (!item.config.topic.empty()) targets.insert(targets.begin(), kTopicTarget);
+  return targets;
+}
+
+std::vector<std::string> Outbox::FreeTargets(const Item& item) const {
+  std::vector<std::string> free = TargetsOf(item);
+  for (const Item& other : items_) {
+    if (other.push.kind != item.push.kind || other.seq >= item.seq) continue;
+    const std::vector<std::string> taken = TargetsOf(other);
+    free.erase(std::remove_if(free.begin(), free.end(), [&taken](const std::string& target) {
+      return std::find(taken.begin(), taken.end(), target) != taken.end();
+    }), free.end());
+  }
+  return free;
+}
+
+bool Outbox::Held(const Item& item) const {
+  return !TargetsOf(item).empty() && FreeTargets(item).empty();
 }
 
 std::optional<double> Outbox::NextDue() const {
-  if (items_.empty()) return std::nullopt;
-  return std::min_element(items_.begin(), items_.end(), [](const Item& a, const Item& b) { return a.next < b.next; })
-      ->next;
+  std::optional<double> next;
+  for (const Item& item : items_) {
+    if ((!next || item.next < *next) && !Held(item)) next = item.next;
+  }
+  return next;
+}
+
+bool Outbox::Due(double mono) const {
+  const std::optional<double> next = NextDue();
+  return next && *next <= mono;
 }
 
 std::optional<Outbox::Item> Outbox::Take(double mono) {
   for (auto it = items_.begin(); it != items_.end(); ++it) {
-    if (it->next > mono) continue;
-    // A retry of the same kind goes first: a newer state never arrives before an older one.
-    const bool older_waits = std::any_of(items_.begin(), items_.end(), [&it](const Item& other) {
-      return other.push.kind == it->push.kind && other.seq < it->seq;
-    });
-    if (older_waits) continue;
+    if (it->next > mono || Held(*it)) continue;
     Item item = *it;
-    items_.erase(it);
+    const std::vector<std::string> all = TargetsOf(item);
+    const std::vector<std::string> free = FreeTargets(item);
+    if (free.size() == all.size()) {
+      items_.erase(it);
+      return item;
+    }
+    // The rest of its targets stays behind the older one.
+    item.to = free;
+    it->to.clear();
+    std::copy_if(all.begin(), all.end(), std::back_inserter(it->to), [&free](const std::string& target) {
+      return std::find(free.begin(), free.end(), target) == free.end();
+    });
     return item;
   }
   return std::nullopt;
