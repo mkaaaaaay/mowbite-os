@@ -269,12 +269,14 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   slow_ = sample.slow || std::any_of(sample.tracks.begin(), sample.tracks.end(), [](const ObstacleTrackSample& t) {
            return t.confirmed && t.zone == kZoneSlow;
          });
-  // The sensors ahead see kBlindClear s on end only in statuses without a gap.
+  // The sensors ahead see kBlindClear s on end only in statuses without a gap; seeing for less the blind time goes on.
   if (last_.sight) {
-    blind_since_.reset();
     if (after_gap) seeing_since_.reset();
     if (!seeing_since_) seeing_since_ = now_s;
-    if (now_s - *seeing_since_ >= kBlindClear) blind_ = false;
+    if (now_s - *seeing_since_ >= kBlindClear) {
+      blind_since_.reset();
+      blind_ = false;
+    }
   } else {
     seeing_since_.reset();
     if (!blind_since_) blind_since_ = now_s;

@@ -157,6 +157,23 @@ TEST(ObstaclePart, APersonWithoutAPlaceSlowsTheMower) {
   EXPECT_FALSE(part.Slow());
 }
 
+TEST(ObstaclePart, ALookNowAndThenDoesNotEndTheBlindTime) {
+  ObstaclePart part = Armed();
+  for (int round = 0; round < 2; ++round) {
+    Feed(part, Seen({}, false), round * 9.2, round * 9.2 + 8.9, true);
+    Feed(part, Seen({}), round * 9.2 + 9.0, round * 9.2 + 9.1, true);
+    EXPECT_EQ(part.BlindSlow(), round == 1);
+  }
+  // 3 s on end end it, also before it slowed the mower.
+  ObstaclePart other = Armed();
+  Feed(other, Seen({}, false), 0, 8.9, true);
+  Feed(other, Seen({}), 9.0, 12.1, true);
+  Feed(other, Seen({}, false), 12.2, 22.0, true);
+  EXPECT_FALSE(other.BlindSlow());
+  Feed(other, Seen({}, false), 22.1, 22.3, true);
+  EXPECT_TRUE(other.BlindSlow());
+}
+
 TEST(ObstaclePart, SensorsAheadBlindFor10sSlowTheMowerUntilTheySee3s) {
   ObstaclePart part = Armed();
   const ObstacleSample blind = Seen({}, false);
