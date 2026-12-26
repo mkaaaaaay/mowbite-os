@@ -391,6 +391,67 @@ TEST_F(TrackerTest, AThingInViewDoesNotTakeThePersonBesideTheMower) {
   }
 }
 
+// Nor does another person who comes into view and leaves again.
+TEST_F(TrackerTest, AnotherPersonInViewDoesNotTakeThePersonBesideTheMower) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.2, 0.5)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.2, 0.5)});
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  const uint32_t id = tracker.tracks().begin()->first;
+  const double x = tracker.TrackOf(id)->x, y = tracker.TrackOf(id)->y;
+  Stand(0.0, 0.0, -45.0 * kDeg);
+  Feed(1.4);
+  for (double t = 1.6; t < 3.0; t += 0.2) Feed(t, {Thing(Kind::kPerson, 1.4, 0.3)});
+  EXPECT_EQ(tracker.tracks().size(), 2u);
+  for (double t = 3.0; t < 8.0; t += 0.2) Feed(t);
+  // The one who left is forgotten, the one beside the mower holds it.
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  ASSERT_NE(tracker.TrackOf(id), nullptr);
+  EXPECT_NEAR(tracker.TrackOf(id)->x, x, 0.05);
+  EXPECT_NEAR(tracker.TrackOf(id)->y, y, 0.05);
+  EXPECT_TRUE(tracker.StatusAt(8.0).stop);
+}
+
+// A person beside the mower who may have left through the view holds it for passed_timeout more, one nobody was seen
+// leaving holds it on.
+TEST_F(TrackerTest, APersonBesideTheMowerWhoMayHaveLeftHoldsItAWhile) {
+  for (const bool leaves : {false, true}) {
+    SetUpAgain();
+    Stand(0.0, 0.0, 0.0);
+    Feed(1.0, {Thing(Kind::kPerson, 1.2, 0.5)});
+    Feed(1.2, {Thing(Kind::kPerson, 1.2, 0.5)});
+    Stand(0.0, 0.0, -45.0 * kDeg);
+    double left = 0.0;
+    for (int i = 7; i < 300; ++i) {
+      const double t = 0.2 * i;
+      const double x = 1.2 + 0.1 * (i - 7);
+      const bool seen = leaves && x < 5.0;
+      Feed(t, seen ? std::vector<Find>{Thing(Kind::kPerson, x, 0.0)} : std::vector<Find>{});
+      tracker.Tick(t);
+      if (seen) left = t;
+    }
+    EXPECT_TRUE(tracker.StatusAt(59.8).stop);
+    for (double t = 60.0; t < 61.0 + left; t += 0.2) {
+      Feed(t);
+      tracker.Tick(t);
+    }
+    EXPECT_EQ(tracker.StatusAt(61.0 + left).stop, !leaves);
+    EXPECT_EQ(tracker.tracks().empty(), leaves);
+  }
+}
+
+// A person at the edge of the view keeps one track, also where the find lies in it and the track just beside.
+TEST_F(TrackerTest, APersonAtTheEdgeOfTheViewKeepsOneTrack) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.2, 0.5)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.2, 0.5)});
+  Stand(0.0, 0.0, -45.0 * kDeg);
+  Feed(1.4);
+  const Track& track = tracker.tracks().begin()->second;
+  const double c = std::cos(pose.heading), s = std::sin(pose.heading);
+  const double x = c * track.x + s * track.y, y = -s * track.x + c * track.y;
+  Feed(1.6, {Thing(Kind::kPerson, x + 0.2, y - 0.2)});
+  EXPECT_EQ(tracker.tracks().size(), 1u);
+}
+
 TEST_F(TrackerTest, ThingsOfOtherKindsStaySeparate) {
   Feed(1.0, {Thing(Kind::kPerson, 2.0, 0.0), Thing(Kind::kObject, 2.1, 0.0)});
   EXPECT_EQ(tracker.tracks().size(), 2u);
@@ -1175,6 +1236,7 @@ TEST(TrackerConfig, EveryValueHasItsRange) {
        {&TrackerConfig::min_score_person, &TrackerConfig::min_score_animal, &TrackerConfig::min_score_object,
         &TrackerConfig::match_distance, &TrackerConfig::match_max, &TrackerConfig::living_speed,
         &TrackerConfig::object_speed, &TrackerConfig::free_seen, &TrackerConfig::track_timeout,
+        &TrackerConfig::passed_timeout,
         &TrackerConfig::candidate_timeout, &TrackerConfig::pose_gap, &TrackerConfig::stale,
         &TrackerConfig::stop_living_ahead, &TrackerConfig::stop_living_margin, &TrackerConfig::stop_living_around,
         &TrackerConfig::stop_object_ahead, &TrackerConfig::stop_object_margin, &TrackerConfig::slow_ahead,

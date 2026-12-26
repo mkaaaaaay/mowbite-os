@@ -142,6 +142,7 @@ std::string TrackerConfig::Problem() const {
       {"object_speed", object_speed, 0.0, 10.0},
       {"free_seen", free_seen, 0.1, 600.0},
       {"track_timeout", track_timeout, 1.0, 3600.0},
+      {"passed_timeout", passed_timeout, 10.0, 3600.0},
       {"candidate_timeout", candidate_timeout, 0.1, 600.0},
       {"pose_gap", pose_gap, 0.01, 10.0},
       {"stale", stale, 0.1, 10.0},
@@ -294,6 +295,7 @@ void Tracker::Update(Track& track, const Find& find, const Frame& frame, double 
   track.last_seen = frame.stamp;
   track.seen_at = now;
   track.free_since = -1.0;
+  track.passed_at = -1.0;
   track.in_view = true;
   track.viewed_by = frame.source;
   track.viewed_at = now;
@@ -445,9 +447,14 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       if (!Compatible(track.kind, mapped.find->kind)) continue;
       if (std::find(matched.begin(), matched.end(), id) != matched.end()) continue;
       const bool same = track.kind == mapped.find->kind;
-      // A person or animal beside the view is still there, whatever else the sensor finds near it.
+      // A person or animal beside the view is still there, whatever else the sensor finds near it: another one too,
+      // only a find at its very place is the same.
       const double tx = track.x - pose.x, ty = track.y - pose.y;
-      if (!same && Living(track.kind) && !Facing(frame.view, c * tx + s * ty, -s * tx + c * ty)) continue;
+      const bool there = same && std::hypot(track.x - mapped.x, track.y - mapped.y) <= config_.match_distance;
+      if (!there && Living(track.kind) && !Facing(frame.view, c * tx + s * ty, -s * tx + c * ty)) {
+        if (same && std::isfinite(apart(track, mapped))) track.passed_at = now;
+        continue;
+      }
       if (stays(track, mapped)) continue;
       const double distance = apart(track, mapped);
       if (std::isfinite(distance) && ((same && !best_same) || (same == best_same && distance < best_distance))) {
@@ -599,7 +606,8 @@ std::vector<uint32_t> Tracker::Tick(double now) {
     const TrackView view = poses_.empty() ? TrackView() : ViewFrom(track, poses_.back());
     track.stopping = track.confirmed && view.zone == Zone::kStop;
     track.stopping_behind = track.confirmed && view.zone_behind == Zone::kStop;
-    if (now - track.seen_at > limit && !track.stopping && !track.stopping_behind) {
+    const bool passed = track.passed_at >= 0.0 && now - track.passed_at > config_.passed_timeout;
+    if (passed || (now - track.seen_at > limit && !track.stopping && !track.stopping_behind)) {
       ended.push_back(it->first);
       it = tracks_.erase(it);
     } else {

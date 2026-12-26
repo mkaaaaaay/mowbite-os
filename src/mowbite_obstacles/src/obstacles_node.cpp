@@ -229,6 +229,7 @@ class ObstaclesNode : public rclcpp::Node {
     c.object_speed = declare_parameter("object_speed", c.object_speed);
     c.free_seen = declare_parameter("free_seen", c.free_seen);
     c.track_timeout = declare_parameter("track_timeout", c.track_timeout);
+    c.passed_timeout = declare_parameter("passed_timeout", c.passed_timeout);
     c.candidate_timeout = declare_parameter("candidate_timeout", c.candidate_timeout);
     c.pose_gap = declare_parameter("pose_gap", c.pose_gap);
     c.stale = declare_parameter("stale", c.stale);
