@@ -675,6 +675,8 @@ class LogicCore {
   // The last try to dock ended on the station, as the map still has it.
   bool DockedLast() const;
   Reason DockProblem() const;
+  // The battery empty or hot, or the blade motor at motor_limit (°C) or more: the blade does not start.
+  Reason LimitsProblem(double motor_limit) const;
   // Of these areas, none for all.
   Reason MowProblem(const std::vector<std::string>& tasks, bool need_heading = true) const;
   Reason MoveProblem() const;
@@ -768,7 +770,7 @@ class LogicCore {
   Reason DeadlineDue(double now_s);
   // manual_mowing.* and what mowing.pause and mowing.abort do in MANUAL_MOWING.
   Reason ManualCommand(const std::string& name, const json& params, CommandOutcome* out);
-  // The gate of the blade in MANUAL_MOWING now (ManualPart::BladeGate).
+  // The gate of the blade in MANUAL_MOWING now: ManualPart::BladeGate, then what sends mowing home but for the rain.
   Reason ManualGate() const;
   // After a change of what the gate reads: the blade off when it closed.
   void WatchManual();

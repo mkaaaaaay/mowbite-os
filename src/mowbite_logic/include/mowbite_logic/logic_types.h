@@ -559,6 +559,9 @@ constexpr double kBackSpacing = 0.1;
 constexpr double kBackDone = 0.05;
 // s the watch sensors have to see before a path backwards of the plan begins.
 constexpr double kBackLook = 2.0;
+// Mowing that stood this long (s) tells before it drives on, and waits then (s).
+constexpr double kLongStand = 60.0;
+constexpr double kDriveOnNotice = 3.0;
 // s the mower stands before the leg backwards is laid: wheels that slipped left the pose ahead of the GPS, and the
 // localization sets it back within that time (a run of GPS fixes against the estimate).
 constexpr double kBackSettle = 2.0;

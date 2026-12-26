@@ -339,6 +339,7 @@ void MowingPart::Hold(CoreAccess core, int why, const Reason& reason) {
     core.effects().SetDue<StopRequest>(true);
   }
   spinup_since_.reset();
+  drive_on_told_.reset();
   // Also with another reason than before: whether continue is offered goes by them.
   core.effects().SetDue<ActionsChanged>(true);
   if (was_paused) return;
@@ -434,6 +435,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
       core.AddEvent("AREA", {{"area_id", area->id}, {"area_name", area->name}});
     }
     spinup_since_.reset();
+    drive_on_told_.reset();
     blade_carry_ = false;
     leg_ = Leg::kPlanning;
     step.kind = JobStep::Kind::kPlan;
@@ -445,6 +447,7 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
     Pause(core, kPauseGps, Reason("NO_POSITION", "No position from the localization"));
     return step;
   }
+  if (!DriveOnTold(core, now_s)) return step;
   if (back_) {
     step = BackStep(core, now_s);
     if (back_) return step;
@@ -545,6 +548,25 @@ JobStep MowingPart::NextJobStep(CoreAccess core, double now_s) {
   follow_start_ = step.start_index;
   resume_.reset();
   return step;
+}
+
+void MowingPart::TickStand(double now_s) {
+  if (LegDrives()) {
+    stands_since_.reset();
+    drive_on_told_.reset();
+  } else if (!stands_since_) {
+    stands_since_ = now_s;
+  }
+}
+
+bool MowingPart::DriveOnTold(CoreAccess core, double now_s) {
+  if (!drive_on_told_) {
+    if (!stands_since_ || now_s - *stands_since_ < kLongStand) return true;
+    drive_on_told_ = now_s;
+    core.AddEvent("DRIVE_ON_START",
+                  {{"seconds", static_cast<int>(kDriveOnNotice)}, {"severity", "info"}, {"resume", "auto"}});
+  }
+  return now_s - *drive_on_told_ >= kDriveOnNotice;
 }
 
 bool MowingPart::BackwardsWatched(CoreFacts core) const {
@@ -1001,6 +1023,8 @@ void MowingPart::OnLegEnded(CoreAccess core, LegEnd end, size_t index, const Rea
   if (turn_respin_ || edge_respin_) spinup_since_.reset();
   turn_respin_ = edge_respin_ = turn_waits_ = false;
   if (core.state() != State::kMowing || !LegDrives()) return;
+  stands_since_.reset();
+  drive_on_told_.reset();
   const bool follow = leg_ == Leg::kFollow;
   const bool detour = leg_ == Leg::kDetour;
   const bool back = leg_ == Leg::kBack;
@@ -1583,6 +1607,8 @@ void MowingPart::Leave(CoreAccess core) {
   leg_ = Leg::kNone;
   stopping_ = false;
   pause_ = 0;
+  stands_since_.reset();
+  drive_on_told_.reset();
   skip_path_ = skip_area_ = drive_on_ = false;
   skipped_.reset();
   // Circles of the sensors count within a session of mowing only: out of it objects hold the mower again.

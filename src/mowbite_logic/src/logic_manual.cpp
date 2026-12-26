@@ -30,6 +30,12 @@ Reason ManualPart::BladeGate(CoreFacts core, bool safety_measured, bool blade_al
   return {};
 }
 
+double ManualPart::MotorLimit(CoreFacts core) {
+  const auto& blade = core.hw().blade;
+  if (blade.ok && blade.temperature < core.config().motor_cold_temperature) motor_cools_ = false;
+  return motor_cools_ ? core.config().motor_cold_temperature : core.config().motor_hot_temperature;
+}
+
 Reason ManualPart::BladeOn(CoreAccess core, const Reason& gate, json* result) {
   if (core.state() != State::kManualMowing) return Reason("NOT_MANUAL", "Not in manual mowing");
   if (Held()) return Reason("BLADE_HELD", "The blade is on already, kept alive by the one who switched it on");
@@ -59,6 +65,7 @@ bool ManualPart::BladeOff(CoreAccess core, const Reason& why) {
   token_.clear();
   alive_s_.reset();
   moved_s_.reset();
+  if (why.code == "MOTOR_HOT") motor_cools_ = true;
   json details = json::object();
   PutReason(&details, "MANUAL_BLADE_OFF", why);
   core.AddEvent("MANUAL_BLADE_OFF", std::move(details));

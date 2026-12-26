@@ -20,6 +20,12 @@ class ManualPart {
 
   // Why the blade may not turn now, empty when it may: EMERGENCY, else BLADE_NOT_ALLOWED with cause.
   static Reason BladeGate(CoreFacts core, bool safety_measured, bool blade_allowed);
+  void Begin() {
+    motor_cools_ = false;
+  }
+  // The temperature (°C) of the blade motor from which on the blade does not start: motor_hot_temperature, after it
+  // went off for that motor_cold_temperature until the motor was colder.
+  double MotorLimit(CoreFacts core);
   // manual_mowing.blade_on: the token with lease_s and idle_s in result, else why not (NOT_MANUAL, BLADE_HELD, the
   // gate).
   Reason BladeOn(CoreAccess core, const Reason& gate, json* result);
@@ -44,6 +50,7 @@ class ManualPart {
   std::optional<double> moved_s_;
   // The last time a tick or teleop told: alive takes it, which errs to the strict side by a tick at most.
   std::optional<double> clock_s_;
+  bool motor_cools_ = false;
 };
 
 }  // namespace mowbite_logic

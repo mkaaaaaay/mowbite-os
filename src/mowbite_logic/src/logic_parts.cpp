@@ -1036,7 +1036,15 @@ bool LogicCore::AlignInstead(const std::string& name, const json& params, const 
 }
 
 Reason LogicCore::ManualGate() const {
-  return ManualPart::BladeGate(CoreFacts(*this), safety_measured_, blade_allowed_);
+  Reason why = ManualPart::BladeGate(CoreFacts(*this), safety_measured_, blade_allowed_);
+  if (!why.empty()) return why;
+  for (const HomeReason reason : home_.watch().Due()) {
+    if (reason == HomeReason::kRain) continue;
+    why = HomeWhy(reason);
+    why.message = "Blade off: " + why.message;
+    break;
+  }
+  return why;
 }
 
 void LogicCore::WatchManual() {
@@ -1049,7 +1057,9 @@ void LogicCore::OnBladeAllowed(bool allowed) {
 }
 
 bool LogicCore::TickManual(double now_s) {
-  return state_ == State::kManualMowing && manual_.Tick(CoreAccess(*this), ManualGate(), now_s);
+  if (state_ != State::kManualMowing) return false;
+  home_.watch().OnSample(HomeSampleOf(hw_, now_s));
+  return manual_.Tick(CoreAccess(*this), ManualGate(), now_s);
 }
 
 Reason LogicCore::ManualCommand(const std::string& name, const json& params, CommandOutcome* out) {
@@ -1062,6 +1072,8 @@ Reason LogicCore::ManualCommand(const std::string& name, const json& params, Com
     if (why.empty()) why = HoldProblem();
     if (!why.empty()) return why;
     SetState(State::kManualMowing);
+    home_.watch().Reset();
+    manual_.Begin();
     return {};
   }
   if (name == "manual_mowing.blade_off") {
@@ -1075,7 +1087,11 @@ Reason LogicCore::ManualCommand(const std::string& name, const json& params, Com
     SetState(State::kIdle);
     return {};
   }
-  if (name == "manual_mowing.blade_on") return manual_.BladeOn(CoreAccess(*this), ManualGate(), &out->result);
+  if (name == "manual_mowing.blade_on") {
+    Reason gate = ManualGate();
+    if (gate.empty()) gate = LimitsProblem(manual_.MotorLimit(CoreFacts(*this)));
+    return manual_.BladeOn(CoreAccess(*this), gate, &out->result);
+  }
   if (name == "manual_mowing.alive") return manual_.Alive(CoreFacts(*this), params);
   // mowing.pause and mowing.abort (also of HA and the buttons) take the blade back and drive nothing.
   const bool pause = name == "mowing.pause";

@@ -3081,7 +3081,9 @@ const std::vector<EventEntry>& Events() {
              R("PAUSE", "info", "user"), R("ABORT", "info", "user"), R("IDLE_TIMEOUT", "info", "user"),
              R("ALIVE_TIMEOUT", "warning", "user"), R("EMERGENCY", "warning", "user"),
              R("DOCK_CONTACT", "warning", "user"), R("TELEMETRY", "warning", "user"), R("REFUSED", "warning", "user"),
-             R("BLADE_NOT_ALLOWED", "warning", "user")}),
+             R("BLADE_NOT_ALLOWED", "warning", "user"), R("BATTERY_LOW", "warning", "user"),
+             R("BATTERY_CRITICAL", "warning", "user"), R("BATTERY_HOT", "warning", "user"),
+             R("MOTOR_HOT", "warning", "user")}),
       Event("BATTERY_LOW", "logic", "The battery is low and the mower cannot go home: it stays where it is",
             {Number("battery_voltage", "V", "Voltage of the battery", true),
              Number("limit", "V", "The voltage it fell below", true)}),
@@ -3482,6 +3484,10 @@ const std::vector<EventEntry>& Events() {
             "on a mower without such a sensor. For the warning sound only: the mower starts after the fixed seconds "
             "while the sensors see, whatever plays",
             Notice({Integer("seconds", "s", "When the mower starts backwards", true)})),
+      Event("DRIVE_ON_START", "logic",
+            "Mowing drives on in seconds after it stood 60 s and more, in a pause or for a plan. For the warning sound "
+            "only; at a start from the station or by a schedule the mower has told already",
+            Notice({Integer("seconds", "s", "When the mower drives on", true)})),
       Event("STUCK", "logic",
             "A path of mowing got stuck (no progress, or the wheels turned while the mower stood): once the pose "
             "settled the mower gets free stuck_back_distance m where the map leaves 0.3 m more room, the blade off, "
@@ -4043,6 +4049,10 @@ const std::vector<EventEntry>& Refusals() {
                   {"NOT_MANUAL", "info"},
                   {"BLADE_HELD", "info"},
                   {"BLADE_NOT_ALLOWED", "warning"},
+                  {"BATTERY_LOW", "warning"},
+                  {"BATTERY_CRITICAL", "warning"},
+                  {"BATTERY_HOT", "warning"},
+                  {"MOTOR_HOT", "warning"},
                   {"BLADE_TOKEN_EXPIRED", "info"}}),
             "info", "user"),
       Event("REQUEST_REFUSED", "answer",

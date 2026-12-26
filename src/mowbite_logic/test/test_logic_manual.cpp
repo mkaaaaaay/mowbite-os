@@ -284,6 +284,82 @@ TEST(LogicManual, StationTelemetryAndTheMeasurementEndTheBlade) {
   EXPECT_EQ(refused.RobotState().state, "MANUAL_MOWING");
 }
 
+// The limits that send mowing home end the blade here, with the times mowing gives them.
+TEST(LogicManual, BatteryAndTemperatureEndTheBladeAsInMowing) {
+  LogicConfig config = Tron();
+  config.battery_hot_temperature = 55;
+  HardwareSnapshot empty = Healthy();
+  empty.battery_voltage = 20.5f;
+  HardwareSnapshot critical = Healthy();
+  critical.battery_voltage = 19.0f;
+  HardwareSnapshot hot = Healthy();
+  hot.battery_temperature = 56;
+  HardwareSnapshot motor = Healthy();
+  motor.blade.ok = true;
+  motor.blade.temperature = 71;
+  HardwareSnapshot unreported = Healthy();
+  unreported.battery_ok = false;
+  const struct {
+    HardwareSnapshot hw;
+    double after;
+    std::string off;
+  } cases[] = {{empty, config.battery_low_window, "BATTERY_LOW"},
+               {critical, config.battery_critical_time, "BATTERY_CRITICAL"},
+               {hot, 1.0, "BATTERY_HOT"},
+               {motor, 1.0, "MOTOR_HOT"},
+               {unreported, config.battery_low_window, "BATTERY_LOW"}};
+  for (const auto& one : cases) {
+    TestCore core{config};
+    core.OnMapStatus(MapDatum::kMatch, "");
+    core.OnHardwareStatus(Healthy());
+    core.OnCapabilities(true);
+    core.OnBladeAllowed(true);
+    core.OnTick(0);
+    ASSERT_TRUE(Send(core, "manual_mowing.start").accepted);
+    const std::string token = BladeOn(core, 0);
+    core.OnHardwareStatus(one.hw);
+    double off_at = 0;
+    for (double t = 0.1; t < 60 && off_at == 0; t += 0.1) {
+      core.OnTeleop(0.1, 0, t);
+      Send(core, "manual_mowing.alive", {{"token", token}});
+      core.TickManual(t);
+      if (!core.BladeWanted()) off_at = t;
+    }
+    EXPECT_GE(off_at, one.after) << one.off;
+    EXPECT_LT(off_at, one.after + 12) << one.off;
+    EXPECT_EQ(OffReason(core), one.off);
+    // Driving goes on, the blade not before the limit is behind.
+    EXPECT_EQ(core.RobotState().state, "MANUAL_MOWING");
+    EXPECT_EQ(Send(core, "manual_mowing.blade_on").why.code, one.off);
+    // A warm motor is no reason, but one that was hot cools down first.
+    HardwareSnapshot warm = Healthy();
+    warm.blade.ok = true;
+    warm.blade.temperature = 45;
+    core.OnHardwareStatus(warm);
+    core.TickManual(off_at + 1);
+    const CommandOutcome again = Send(core, "manual_mowing.blade_on");
+    EXPECT_EQ(again.accepted, one.off != "MOTOR_HOT") << one.off;
+    if (again.accepted) continue;
+    EXPECT_EQ(again.why.code, "MOTOR_HOT");
+    warm.blade.temperature = 39;
+    core.OnHardwareStatus(warm);
+    core.TickManual(off_at + 2);
+    EXPECT_TRUE(Send(core, "manual_mowing.blade_on").accepted);
+  }
+  // Rain is no matter of it, the one at the mower sees that.
+  HardwareSnapshot rain = Healthy();
+  rain.rain = true;
+  TestCore wet = Manual();
+  const std::string token = BladeOn(wet);
+  wet.OnHardwareStatus(rain);
+  for (double t = 0.1; t < 60; t += 0.1) {
+    wet.OnTeleop(0.1, 0, t);
+    Send(wet, "manual_mowing.alive", {{"token", token}});
+    wet.TickManual(t);
+  }
+  EXPECT_TRUE(wet.BladeWanted());
+}
+
 TEST(LogicManual, PauseAbortAndBladeOffTakeTheBladeBackAndDriveNothing) {
   for (const std::string name : {"mowing.pause", "mowing.abort", "manual_mowing.blade_off"}) {
     TestCore core = Manual();

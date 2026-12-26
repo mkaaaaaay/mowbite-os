@@ -911,6 +911,75 @@ TEST(LogicMowing, AfterBadGpsItGoesOnByItselfOnceThePositionIsGoodLongEnough) {
   EXPECT_EQ(core.OnAction("mowing.continue"), ActionResult::kRejected);
 }
 
+namespace {
+
+// A pause for GPS from 100 on, over by itself at 100 + stands.
+void StandForGps(TestCore& core, double stands) {
+  core.OnTick(99);
+  core.OnLegEnded(LegEnd::kGps, 2, Reason("POSITION_ACCURACY", "Position accuracy 0.30 m"));
+  core.OnPose(PoseAt(1, 2, 0.3f));
+  for (double t = 100; t < 90 + stands; t += 1) core.OnTick(t);
+  core.OnPose(PoseAt(2, 2));
+  core.OnTick(90 + stands);
+  EXPECT_EQ(core.RobotState().state, "PAUSED");
+  core.OnTick(100 + stands);
+  EXPECT_EQ(core.RobotState().state, "MOWING");
+}
+
+}  // namespace
+
+// Who came to the mower while it stood hears that it drives on, before it does.
+TEST(LogicMowing, AfterALongStandItTellsBeforeItDrivesOn) {
+  LogicConfig config;
+  config.gps_wait_time = 10;
+  TestCore core = Following(config);
+  StandForGps(core, 60);
+  core.TakeEvents();
+  EXPECT_EQ(core.NextJobStep(160).kind, JobStep::Kind::kNone);
+  auto events = core.TakeEvents();
+  const Event* told = Find(events, "DRIVE_ON_START");
+  ASSERT_TRUE(told);
+  EXPECT_EQ(told->details["seconds"], kDriveOnNotice);
+  // A pause meanwhile begins it anew.
+  ASSERT_EQ(core.OnAction("mowing.pause"), ActionResult::kDone);
+  ASSERT_EQ(core.OnAction("mowing.continue"), ActionResult::kDone);
+  core.TakeEvents();
+  EXPECT_EQ(core.NextJobStep(162).kind, JobStep::Kind::kNone);
+  EXPECT_TRUE(Find(core.TakeEvents(), "DRIVE_ON_START"));
+  EXPECT_EQ(core.NextJobStep(164.9).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(core.BladeWanted());
+  EXPECT_EQ(core.NextJobStep(165).kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(Find(core.TakeEvents(), "DRIVE_ON_START"));
+  // It drove: a short stand after it is none of this.
+  core.OnTick(166);
+  core.OnLegEnded(LegEnd::kDone, 9, Reason());
+  core.OnTick(167);
+  EXPECT_NE(core.NextJobStep(167).kind, JobStep::Kind::kNone);
+  EXPECT_FALSE(Find(core.TakeEvents(), "DRIVE_ON_START"));
+
+  TestCore brief = Following(config);
+  StandForGps(brief, 58);
+  EXPECT_EQ(brief.NextJobStep(158).kind, JobStep::Kind::kFollow);
+  EXPECT_FALSE(Find(brief.TakeEvents(), "DRIVE_ON_START"));
+}
+
+TEST(LogicMowing, AfterAPlanThatTookLongItTellsBeforeItDrives) {
+  for (const double took : {50.0, 70.0}) {
+    TestCore core = Ready();
+    core.OnTick(0);
+    ASSERT_EQ(core.OnAction(kStart), ActionResult::kDone);
+    core.OnTick(1);
+    ASSERT_EQ(core.NextJobStep(1).kind, JobStep::Kind::kPlan);
+    core.OnTick(took);
+    core.OnJobPlanned({Lane(1), Lane(1)}, "fp");
+    const bool tells = took > kLongStand;
+    EXPECT_EQ(core.NextJobStep(took).kind, tells ? JobStep::Kind::kNone : JobStep::Kind::kFollow) << took;
+    EXPECT_EQ(Find(core.TakeEvents(), "DRIVE_ON_START") != nullptr, tells) << took;
+    if (!tells) continue;
+    EXPECT_EQ(core.NextJobStep(took + kDriveOnNotice).kind, JobStep::Kind::kFollow);
+  }
+}
+
 // RTK float lets a drive go on, it does not start one again: the wait asks for RTK fixed.
 TEST(LogicMowing, AfterBadGpsRtkFloatDoesNotStartTheMowerAgain) {
   LogicConfig config;
@@ -2098,7 +2167,9 @@ TEST(LogicMowing, TheEndOfALegCountsOnlyForThePathItWasOn) {
   EXPECT_EQ(left->details["last"], 40);
   EXPECT_EQ(core.RobotState().current_path, 1);
   EXPECT_EQ(core.RobotState().current_path_index, 0);
-  const JobStep next = core.NextJobStep(1000);
+  // After the long stand the drive is told first.
+  ASSERT_EQ(core.NextJobStep(1000).kind, JobStep::Kind::kNone);
+  const JobStep next = core.NextJobStep(1000 + kDriveOnNotice);
   ASSERT_EQ(next.kind, JobStep::Kind::kApproach);
   EXPECT_DOUBLE_EQ(next.goal.x, 1);
   EXPECT_DOUBLE_EQ(next.goal.y, 3);

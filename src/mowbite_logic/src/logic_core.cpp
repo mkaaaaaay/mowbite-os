@@ -747,19 +747,7 @@ Reason LogicCore::StartProblem(const std::vector<std::string>& tasks, bool need_
   return why.empty() ? MowProblem(tasks, need_heading) : why;
 }
 
-Reason LogicCore::MowProblem(const std::vector<std::string>& tasks, bool need_heading) const {
-  Reason why = Unsafe();
-  if (!why.empty()) return why;
-  if (DataRollbackOpen()) {
-    const json& backup_of = data_rollback_.contains("backup_of") ? data_rollback_["backup_of"] : json();
-    return Reason("DATA_ROLLBACK", "The data went back to an older backup: check the map and confirm it in the app")
-        .With("backup_of", backup_of.is_number_integer() ? backup_of.get<int64_t>() : 0);
-  }
-  if (config_.mow_with_blade && !blade_allowed_) {
-    return Reason("BLADE_NOT_RELEASED", "The driver does not let the blade turn (hw/capabilities blade_allowed): "
-                                        "mowing with the blade does not start");
-  }
-  if (hw_.rain && config_.rain_mode != 0) return Reason("RAIN", "Rain detected");
+Reason LogicCore::LimitsProblem(double motor_limit) const {
   if (!hw_.battery_ok) return Reason("BATTERY_LOW", "No battery level from the driver");
   char text[160];
   // Below empty mowing would go home at once.
@@ -778,14 +766,32 @@ Reason LogicCore::MowProblem(const std::vector<std::string>& tasks, bool need_he
         .With("temperature", static_cast<int>(hw_.battery_temperature))
         .With("limit", config_.battery_hot_temperature);
   }
-  // Like OpenMower: hot at motor_hot_temperature, on again below motor_cold_temperature.
-  if (hw_.blade.ok && hw_.blade.temperature >= config_.motor_cold_temperature) {
+  if (hw_.blade.ok && hw_.blade.temperature >= motor_limit) {
     std::snprintf(text, sizeof(text), "The blade motor at %d °C has to cool below %.0f °C first",
-                  hw_.blade.temperature, config_.motor_cold_temperature);
+                  hw_.blade.temperature, motor_limit);
     return Reason("MOTOR_HOT", text)
         .With("temperature", static_cast<int>(hw_.blade.temperature))
-        .With("limit", config_.motor_cold_temperature);
+        .With("limit", motor_limit);
   }
+  return {};
+}
+
+Reason LogicCore::MowProblem(const std::vector<std::string>& tasks, bool need_heading) const {
+  Reason why = Unsafe();
+  if (!why.empty()) return why;
+  if (DataRollbackOpen()) {
+    const json& backup_of = data_rollback_.contains("backup_of") ? data_rollback_["backup_of"] : json();
+    return Reason("DATA_ROLLBACK", "The data went back to an older backup: check the map and confirm it in the app")
+        .With("backup_of", backup_of.is_number_integer() ? backup_of.get<int64_t>() : 0);
+  }
+  if (config_.mow_with_blade && !blade_allowed_) {
+    return Reason("BLADE_NOT_RELEASED", "The driver does not let the blade turn (hw/capabilities blade_allowed): "
+                                        "mowing with the blade does not start");
+  }
+  if (hw_.rain && config_.rain_mode != 0) return Reason("RAIN", "Rain detected");
+  // Like OpenMower: hot at motor_hot_temperature, on again below motor_cold_temperature.
+  why = LimitsProblem(config_.motor_cold_temperature);
+  if (!why.empty()) return why;
   why = PositionProblem(need_heading);
   if (!why.empty()) return why;
   if (!mow_map_problem_.empty()) return mow_map_problem_;
@@ -899,6 +905,7 @@ void LogicCore::OnTick(double now_s) {
   if (state_ == State::kDocking) TickDocking(now_s);
   if (state_ == State::kAreaRecording) recording_.TickRecording(CoreAccess(*this), now_s);
   if (state_ != State::kMowing) return;
+  mowing_.TickStand(now_s);
   mowing_.TickGpsWait(CoreAccess(*this), now_s);
   WatchHome(now_s);
   if (state_ != State::kMowing) return;

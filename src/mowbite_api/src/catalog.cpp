@@ -1244,7 +1244,8 @@ const std::vector<Command>& Commands() {
       Logic("manual_mowing.blade_on",
             "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without "
             "manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on "
-            "the docking station, without telemetry and on every way out; only a new blade_on starts it again",
+            "the docking station, without telemetry, with the battery or the blade motor beyond the limits that send "
+            "mowing home and on every way out; only a new blade_on starts it again",
             {},
             Answer({Text("token", "Kept alive by manual_mowing.alive"),
                     Number("lease_s", "s", "manual_mowing.alive within this, else the blade goes off"),
@@ -2749,8 +2750,8 @@ const std::vector<SoundSituation>& SoundSituations() {
       {"CHARGING_DONE", "battery_percentage reaches 0.99 while charging"},
       {"EMERGENCY", "An emergency begins without LIFT or LIFT_MULTIPLE"},
       {"LIFT_TRIGGERED", "An emergency with LIFT or LIFT_MULTIPLE begins, or one of them joins it"},
-      {"SCHEDULE_START", "SCHEDULE_START, CONTINUE_START, REMOTE_START or HOME_START (then every 10 s): the mower "
-                         "starts without anyone at it in seconds"},
+      {"SCHEDULE_START", "SCHEDULE_START, CONTINUE_START, REMOTE_START, DRIVE_ON_START or HOME_START "
+                         "(then every 10 s): the mower drives in seconds"},
       {"BACKWARDS_START", "BACKWARDS_START: a path backwards of a strip begins in seconds"},
   };
   return situations;

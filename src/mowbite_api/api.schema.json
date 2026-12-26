@@ -1436,6 +1436,9 @@
           "$ref": "#/$defs/event.BACKWARDS_START"
         },
         {
+          "$ref": "#/$defs/event.DRIVE_ON_START"
+        },
+        {
           "$ref": "#/$defs/event.STUCK"
         },
         {
@@ -6789,6 +6792,86 @@
       "type": "object",
       "x-emitter": "logic"
     },
+    "event.DRIVE_ON_START": {
+      "additionalProperties": false,
+      "description": "Mowing drives on in seconds after it stood 60 s and more, in a pause or for a plan. For the warning sound only; at a start from the station or by a schedule the mower has told already",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "When the mower drives on",
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "DRIVE_ON_START",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "seconds",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
     "event.DRIVE_REFUSED": {
       "additionalProperties": false,
       "description": "A drive (to a point or home) was refused",
@@ -7984,6 +8067,16 @@
       "additionalProperties": false,
       "description": "The blade of MANUAL_MOWING went off, and stays off until the next manual_mowing.blade_on",
       "properties": {
+        "battery_percentage": {
+          "description": "Charge of the battery",
+          "type": "integer",
+          "x-unit": "%"
+        },
+        "battery_voltage": {
+          "description": "Voltage of the battery",
+          "type": "number",
+          "x-unit": "V"
+        },
         "cause": {
           "description": "What keeps it off",
           "enum": [
@@ -8009,6 +8102,10 @@
           "description": "The job of mowing it belongs to",
           "type": "string"
         },
+        "limit": {
+          "description": "The limit the value went past, in the unit of the value",
+          "type": "number"
+        },
         "message": {
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
@@ -8027,7 +8124,11 @@
             "DOCK_CONTACT",
             "TELEMETRY",
             "REFUSED",
-            "BLADE_NOT_ALLOWED"
+            "BLADE_NOT_ALLOWED",
+            "BATTERY_LOW",
+            "BATTERY_CRITICAL",
+            "BATTERY_HOT",
+            "MOTOR_HOT"
           ],
           "type": "string"
         },
@@ -8063,6 +8164,11 @@
           "description": "When it happened",
           "type": "number",
           "x-unit": "unix s"
+        },
+        "temperature": {
+          "description": "The temperature it measured",
+          "type": "number",
+          "x-unit": "°C"
         },
         "type": {
           "const": "MANUAL_BLADE_OFF",
@@ -11889,6 +11995,7 @@
               "REVERSING_WITHOUT_SIGHT",
               "WAITING_FOR_SIGHT",
               "BACKWARDS_START",
+              "DRIVE_ON_START",
               "STUCK",
               "METHODS_CHANGED",
               "SETUP_STEP",
@@ -33138,11 +33245,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:138",
+  "$id": "urn:mowbite-os:api:139",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 138,
+  "x-api": 139,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -33208,7 +33315,7 @@
     "manual_mowing.blade_on": {
       "action": null,
       "actions": [],
-      "description": "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on the docking station, without telemetry and on every way out; only a new blade_on starts it again",
+      "description": "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on the docking station, without telemetry, with the battery or the blade motor beyond the limits that send mowing home and on every way out; only a new blade_on starts it again",
       "params": "#/$defs/manual_mowing.blade_on.params",
       "refused": "MANUAL_MOWING_REFUSED",
       "result": "#/$defs/manual_mowing.blade_on.result"
@@ -34421,7 +34528,7 @@
       "result": "#/$defs/manual_mowing.blade_off.result"
     },
     "manual_mowing.blade_on": {
-      "description": "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on the docking station, without telemetry and on every way out; only a new blade_on starts it again",
+      "description": "Switches the blade on in MANUAL_MOWING for whoever holds the token: it goes off for good without manual_mowing.alive within lease_s, without teleop other than zero within idle_s, in an emergency, on the docking station, without telemetry, with the battery or the blade motor beyond the limits that send mowing home and on every way out; only a new blade_on starts it again",
       "home_only": true,
       "node": "mowbite_logic",
       "offered": "only where the platform offers manual mowing (manual_mowing)",
@@ -39300,6 +39407,37 @@
           }
         }
       },
+      "BATTERY_CRITICAL": {
+        "class": "cause",
+        "description": "The battery voltage is critically low",
+        "fields": {
+          "battery_voltage": "V",
+          "limit": "V"
+        },
+        "resume": "user",
+        "severity": "warning"
+      },
+      "BATTERY_HOT": {
+        "class": "cause",
+        "description": "The battery is too hot",
+        "fields": {
+          "limit": "°C",
+          "temperature": "°C"
+        },
+        "resume": "user",
+        "severity": "warning"
+      },
+      "BATTERY_LOW": {
+        "class": "cause",
+        "description": "The battery is too low",
+        "fields": {
+          "battery_percentage": "%",
+          "battery_voltage": "V",
+          "limit": "V"
+        },
+        "resume": "user",
+        "severity": "warning"
+      },
       "BLADE_NOT_ALLOWED": {
         "class": "cause",
         "description": "The blade may not turn now",
@@ -39353,6 +39491,16 @@
             "name": "30 seconds without driving"
           }
         }
+      },
+      "MOTOR_HOT": {
+        "class": "cause",
+        "description": "The blade motor is too hot",
+        "fields": {
+          "limit": "°C",
+          "temperature": "°C"
+        },
+        "resume": "user",
+        "severity": "warning"
       },
       "PAUSE": {
         "class": "cause",
@@ -39477,6 +39625,37 @@
         "resume": "user",
         "severity": "info"
       },
+      "BATTERY_CRITICAL": {
+        "class": "cause",
+        "description": "The battery voltage is critically low",
+        "fields": {
+          "battery_voltage": "V",
+          "limit": "V"
+        },
+        "resume": "user",
+        "severity": "warning"
+      },
+      "BATTERY_HOT": {
+        "class": "cause",
+        "description": "The battery is too hot",
+        "fields": {
+          "limit": "°C",
+          "temperature": "°C"
+        },
+        "resume": "user",
+        "severity": "warning"
+      },
+      "BATTERY_LOW": {
+        "class": "cause",
+        "description": "The battery is too low",
+        "fields": {
+          "battery_percentage": "%",
+          "battery_voltage": "V",
+          "limit": "V"
+        },
+        "resume": "user",
+        "severity": "warning"
+      },
       "BLADE_HELD": {
         "class": "cause",
         "description": "The blade is on already, kept alive by the one who switched it on",
@@ -39579,6 +39758,16 @@
         },
         "resume": "user",
         "severity": "info"
+      },
+      "MOTOR_HOT": {
+        "class": "cause",
+        "description": "The blade motor is too hot",
+        "fields": {
+          "limit": "°C",
+          "temperature": "°C"
+        },
+        "resume": "user",
+        "severity": "warning"
       },
       "NOT_MANUAL": {
         "class": "cause",

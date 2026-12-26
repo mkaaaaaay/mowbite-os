@@ -460,7 +460,8 @@ void SoundService::OnEvent(const Json& event, double now) {
     Announce("RAIN_DETECTED", now);
   } else if (type == "DOCKING_FAILED") {
     Announce("DOCKING_FAILED", now);
-  } else if (type == "SCHEDULE_START" || type == "CONTINUE_START" || type == "REMOTE_START") {
+  } else if (type == "SCHEDULE_START" || type == "CONTINUE_START" || type == "REMOTE_START" ||
+             type == "DRIVE_ON_START") {
     Announce("SCHEDULE_START", now);
   } else if (type == "HOME_START") {
     Announce("SCHEDULE_START", now);

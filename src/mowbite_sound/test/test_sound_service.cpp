@@ -160,7 +160,8 @@ TEST(SoundService, EveryAnnouncementOfADriveIsHeard) {
   f.service->OnEvent(f.Event("REMOTE_START", {{"command", "mowing.start"}, {"seconds", 10}}), 1);
   f.service->OnEvent(f.Event("REMOTE_CANCELED", {{"source", "rpc"}}), 2);
   f.service->OnEvent(f.Event("REMOTE_START", {{"command", "docking.start"}, {"seconds", 10}}), 3);
-  EXPECT_EQ(f.sink.calls, (std::vector<std::string>(2, "play SCHEDULE_START")));
+  f.service->OnEvent(f.Event("DRIVE_ON_START", {{"seconds", 3}}), 4);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>(3, "play SCHEDULE_START")));
   f.sink.calls.clear();
   f.service->OnEvent(f.Event("BACKWARDS_START", {{"seconds", 2}}), 4);
   f.service->OnEvent(f.Event("BACKWARDS_START", {{"seconds", 2}}), 9);
