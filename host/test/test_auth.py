@@ -719,7 +719,7 @@ class BrokerBase(Base):
         import paho.mqtt.client as mqtt
         self.mqtt = mqtt
         self.auth.files.ports = tuple(support.free_port() for _ in range(5))
-        self.internal, self.outer, _, self.remote, self.tls = self.auth.files.ports
+        self.internal, self.outer, self.app, self.remote, self.tls = self.auth.files.ports
         # mosquitto reads its files as the user mosquitto, after it gave up root.
         os.chmod(self.root, 0o755)
         self.process = None
@@ -811,6 +811,39 @@ class RealBroker(BrokerBase):
         while not any(int(p) >= 2 for _, p in got) and time.time() < deadline:
             time.sleep(0.2)
         self.assertTrue(any(int(p) >= 2 for _, p in got), got)
+
+    def test_a_reload_keeps_the_broker_while_clients_come_and_go(self):
+        # Some versions of mosquitto do not: eclipse-mosquitto/mosquitto#3499.
+        done = threading.Event()
+        # The broker takes connections before it catches the signal, so the first reload waits for an answer.
+        answered = threading.Event()
+
+        def visit():
+            while not done.is_set():
+                c = self.mqtt.Client(protocol=self.mqtt.MQTTv311, transport="websockets")
+                c.on_connect = lambda *_: answered.set()
+                try:
+                    c.connect("127.0.0.1", self.app)
+                except (OSError, ValueError):
+                    time.sleep(0.05)
+                    continue
+                end = time.time() + secrets.randbelow(20) / 1000
+                while time.time() < end and c.loop(0.01) == self.mqtt.MQTT_ERR_SUCCESS:
+                    pass
+                c.disconnect()
+
+        visitors = [threading.Thread(target=visit, daemon=True) for _ in range(4)]
+        for t in visitors:
+            t.start()
+        try:
+            self.assertTrue(answered.wait(5), "no client got in")
+            for reloads in range(1, 31):
+                self.auth.files.reload()
+                self.assertIsNone(self.process.poll(), f"the broker ended after {reloads} reloads")
+        finally:
+            done.set()
+            for t in visitors:
+                t.join(5)
 
     def test_internal_needs_its_key(self):
         _, _, state = self.connect(self.internal)
