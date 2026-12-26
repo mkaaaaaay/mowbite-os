@@ -117,6 +117,7 @@ struct AvoidCircle {
 inline constexpr double kAheadSpare = 0.10;
 
 // The polygon around a circle of radius r (pass_r for the inner one): corners outside it, its edges touching it.
+inline constexpr int kKeepOutCorners = 24;
 Ring KeepOutRing(const AvoidCircle& circle, bool inner = false);
 
 // keep_out/json for the map of the app: {"circles": [{x, y, r, source, since}]} in the map frame (m), r the circle the

@@ -88,19 +88,14 @@ Reason LogicNode::PlanWay(Purpose purpose, const WayGoal& goal) {
   drive.start = PoseAt(state.pose_x, state.pose_y, state.pose_heading);
   drive.start_heading = state.pose_heading;
   drive.areas = ToFollowAreas(drivable, obstacles, hard);
-  auto plan = std::make_shared<PlanTransit::Request>();
-  plan->start = drive.start;
-  plan->goal = PoseAt(goal.x, goal.y, goal.heading);
+  auto plan = TransitQuestion(drive.start, PoseAt(goal.x, goal.y, goal.heading), drivable, obstacles);
   plan->use_goal_heading = goal.use_heading;
-  for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
-  for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
   // The way home alone may first go on along the lane the mower stands on, where the core allows it.
   if (purpose == Purpose::kDock && !leave) {
     for (const JobPose& pose : core_.View().DriveOnPoses()) {
       plan->drive_on.push_back(PoseAt(pose.x, pose.y, pose.heading));
     }
   }
-  plan->max_outside = transit_max_outside_;
   drive.drive_on = !plan->drive_on.empty();
   drive_ = std::move(drive);
   AddKeepOuts(plan.get());
@@ -112,6 +107,20 @@ Reason LogicNode::PlanWay(Purpose purpose, const WayGoal& goal) {
     AskTransit(plan);
   }
   return {};
+}
+
+std::shared_ptr<LogicNode::PlanTransit::Request> LogicNode::TransitQuestion(const geometry_msgs::msg::Pose& start,
+                                                                            const geometry_msgs::msg::Pose& goal,
+                                                                            const std::vector<Ring>& drivable,
+                                                                            const std::vector<Ring>& obstacles) const {
+  auto plan = std::make_shared<PlanTransit::Request>();
+  plan->start = start;
+  plan->goal = goal;
+  plan->use_goal_heading = true;
+  for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
+  for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
+  plan->max_outside = transit_max_outside_;
+  return plan;
 }
 
 // Sends the question for the way of the current drive to the planner. Called with the mutex held.

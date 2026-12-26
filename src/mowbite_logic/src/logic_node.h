@@ -198,6 +198,11 @@ class LogicNode : public rclcpp::Node {
     bool left_inactive = false;
   };
   Reason PlanWay(Purpose purpose, const WayGoal& goal);
+  // The question for a way over the drivable areas, arriving as goal faces, the keep-outs not yet in it.
+  std::shared_ptr<PlanTransit::Request> TransitQuestion(const geometry_msgs::msg::Pose& start,
+                                                        const geometry_msgs::msg::Pose& goal,
+                                                        const std::vector<Ring>& drivable,
+                                                        const std::vector<Ring>& obstacles) const;
   void AskTransit(const std::shared_ptr<PlanTransit::Request>& plan);
   bool AskNextExit();
   static Reason StandsOnInactive();
@@ -425,6 +430,8 @@ class LogicNode : public rclcpp::Node {
     // The poses of the follower's path at which a way around objects begins and the path goes on behind them.
     std::optional<std::pair<uint32_t, uint32_t>> around;
   };
+  // Adds a pose of the plan (index in its path) to a path for the follower; not one on the pose before (false).
+  static bool AddPose(FollowPath::Goal* goal, Drive* drive, const JobPose& p, uint8_t kind, size_t index);
 
   // The goal of calibration/run on its way or running; its number tells late answers apart.
   struct Calibration {

@@ -554,8 +554,7 @@ bool SoundService::Announce(const std::string& situation, double now) {
   }
   if (!Active(situation)) return false;
   // Every drive that is announced is heard, also one soon after another that was canceled.
-  const bool drive = situation == "SCHEDULE_START" || situation == "BACKWARDS_START";
-  const auto last = drive ? last_played_.end() : last_played_.find(situation);
+  const auto last = warning ? last_played_.end() : last_played_.find(situation);
   if (last != last_played_.end() && now - last->second < config_.min_gap) return false;
   last_played_[situation] = now;
   sink_->Play(CueOf(situation, gain));

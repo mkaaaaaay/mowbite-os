@@ -1183,6 +1183,17 @@ void LogicNode::Approach(const JobStep& step) {
               step.area_id.empty() ? "" : " within the area, the blade on");
 }
 
+bool LogicNode::AddPose(FollowPath::Goal* goal, Drive* drive, const JobPose& p, uint8_t kind, size_t index) {
+  if (!goal->poses.empty() &&
+      std::hypot(p.x - goal->poses.back().position.x, p.y - goal->poses.back().position.y) < 1e-6) {
+    return false;
+  }
+  goal->poses.push_back(PoseAt(p.x, p.y, p.heading));
+  goal->kinds.push_back(kind);
+  drive->path_index.push_back(index);
+  return true;
+}
+
 // Hands a path of the plan to the follower from start_index on. Poses on the one before are left out, the follower
 // refuses them; feedback and result are counted back in poses of the path. Called with the mutex held.
 void LogicNode::FollowJobPath(const JobPath& path, size_t start_index) {
@@ -1200,14 +1211,9 @@ void LogicNode::FollowJobPath(const JobPath& path, size_t start_index) {
   goal.reverse = path.reverse;
   for (size_t i = 0; i < path.poses.size(); ++i) {
     const JobPose& p = path.poses[i];
-    if (!goal.poses.empty() &&
-        std::hypot(p.x - goal.poses.back().position.x, p.y - goal.poses.back().position.y) < 1e-6) {
-      continue;
+    if (AddPose(&goal, &drive_, p, p.kind, i) && i <= start_index) {
+      goal.start_index = static_cast<uint32_t>(goal.poses.size() - 1);
     }
-    if (i <= start_index) goal.start_index = static_cast<uint32_t>(goal.poses.size());
-    goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
-    goal.kinds.push_back(p.kind);
-    drive_.path_index.push_back(i);
   }
   // Nothing left to drive on this path.
   if (goal.poses.size() < 3 || goal.start_index + 1 >= goal.poses.size()) {

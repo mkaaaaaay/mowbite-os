@@ -384,13 +384,8 @@ void LogicNode::AskAheadWay(const JobStep& step) {
     core_.Call<&LogicCore::OnAheadWay>(failed);
     return;
   }
-  auto plan = std::make_shared<PlanTransit::Request>();
-  plan->start = PoseAt(step.from->x, step.from->y, step.from->heading);
-  plan->goal = PoseAt(step.goal.x, step.goal.y, step.goal.heading);
-  plan->use_goal_heading = true;
-  for (const auto& ring : drivable) plan->drivable_areas.push_back(ToPolygon(ring));
-  for (const auto& ring : obstacles) plan->obstacles.push_back(ToPolygon(ring));
-  plan->max_outside = transit_max_outside_;
+  auto plan = TransitQuestion(PoseAt(step.from->x, step.from->y, step.from->heading),
+                              PoseAt(step.goal.x, step.goal.y, step.goal.heading), drivable, obstacles);
   ahead_ask_.station = StationRing();
   KeepOutOf(step.circles, ahead_ask_.station, plan.get());
   ahead_ask_.active = true;
@@ -457,13 +452,7 @@ void LogicNode::FollowOn(const JobStep& step) {
   FollowPath::Goal goal;
   goal.replace = true;
   const auto add = [&goal, &drive](const JobPose& p, uint8_t kind, size_t index) {
-    if (!goal.poses.empty() &&
-        std::hypot(p.x - goal.poses.back().position.x, p.y - goal.poses.back().position.y) < 1e-6) {
-      return;
-    }
-    goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
-    goal.kinds.push_back(kind);
-    drive.path_index.push_back(index);
+    AddPose(&goal, &drive, p, kind, index);
   };
   const std::vector<JobPose>& poses = step.path.poses;
   const size_t leave = step.way.empty() ? poses.size() - 1 : step.leave;

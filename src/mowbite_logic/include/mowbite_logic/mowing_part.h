@@ -227,8 +227,6 @@ class MowingPart {
     enum class Kind { kNone, kCut, kOn, kAsk, kTake };
     Kind kind = Kind::kNone;
     std::vector<AvoidCircle> added;
-    // From the one the mower is on.
-    std::vector<JobPiece> pieces;
     bool gap = false;
     // The poses of the path the way goes from and to, and the last one driven after it.
     size_t leave = 0;
@@ -242,9 +240,10 @@ class MowingPart {
   bool MayGoAround(CoreFacts core) const;
   // Those of the objects the mower would come upon within kAheadReach.
   std::vector<ObjectAhead> InTheWay(CoreFacts core, const std::vector<ObjectAhead>& objects) const;
-  // The pieces of the plan left to mow without the poses the circles bar, and those before and after them from where
-  // the mower may turn any way.
-  std::vector<JobPiece> PiecesAround(CoreFacts core, const std::vector<AvoidCircle>& circles) const;
+  // The pieces of the plan left to mow from the one the mower is on, without the poses the circles bar, and those
+  // before and after them from where the mower may turn any way; none where it is in no piece. path_only: those of its
+  // path alone.
+  std::vector<JobPiece> PiecesAround(CoreFacts core, const std::vector<AvoidCircle>& circles, bool path_only) const;
   // ahead_ is for these objects: each lies with all it is kept out of within the circle asked with.
   bool StillAsked(const std::vector<ObjectAhead>& near) const;
   bool AheadRefused(CoreFacts core, double x, double y) const;
@@ -439,12 +438,11 @@ class MowingPart {
   bool cut_open_ = false;
   // The last pose of its path the follower was given.
   size_t follow_to_ = 0;
-  // The way around objects ahead asked for: for which leg and plan, the circles it keeps out of besides the ones kept
+  // The way around objects ahead asked for: for which leg, the circles it keeps out of besides the ones kept
   // (none: from one piece of the cut to the next), the poses it goes from and to, and its poses once it came.
   struct AheadWay {
     int id = 0;
     FollowOf of;
-    std::string fingerprint;
     std::vector<AvoidCircle> added;
     size_t leave = 0;
     size_t join = 0;

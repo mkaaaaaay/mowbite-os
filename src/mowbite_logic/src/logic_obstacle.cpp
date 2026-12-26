@@ -28,9 +28,6 @@ Reason ObstacleWhy(const std::string& worst_kind) {
   return Reason("OBSTACLE", "An obstacle is in the way (" + kind + ")").With("kind", kind);
 }
 
-// Corners of KeepOutRing.
-constexpr int kKeepOutCorners = 24;
-
 // m between the places of the trail, and how many it keeps.
 constexpr double kTrailStep = 0.02;
 constexpr size_t kTrailPlaces = 32;
