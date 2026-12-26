@@ -1,6 +1,7 @@
 #ifndef MOWBITE_FOLLOWER_PATH_FOLLOWER_H
 #define MOWBITE_FOLLOWER_PATH_FOLLOWER_H
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <deque>
@@ -154,8 +155,10 @@ class PathFollower {
   // Asked when the room refuses the turn at the start of the path: the way out of escape() for the logic.
   void SetEscape(Escape escape) { escape_ = std::move(escape); }
 
-  // Empty if the path can be followed from start_index, else why not.
-  std::string Start(const std::vector<Pose2>& poses, const std::vector<Kind>& kinds, size_t start_index);
+  // Empty if the path can be followed from start_index, else why not. pose_speeds: as SpeedPlan has them, empty or one
+  // per pose.
+  std::string Start(const std::vector<Pose2>& poses, const std::vector<Kind>& kinds, size_t start_index,
+                    const std::vector<double>& pose_speeds = {});
   // The command for the pose of base_link, dt s after the last step; wheel_turn is the rad the wheels turned the
   // base by since then, by their odometry, NaN without. Without a fresh fix behind the pose the mower does not turn
   // on the spot: wheels that slip there move it unseen. It stands until the fix is back, at most phase_timeout, which
@@ -166,6 +169,10 @@ class PathFollower {
   void Cancel();
   // The mower stood for the gate of the logic: it starts again from the floor of the speed plan, with its ramp.
   void Halted() { speed_ = 0; }
+  // m/s the mower drives at along the path now.
+  double speed() const { return speed_; }
+  // After Start, taking over from a path the mower drives along at speed m/s: it goes on at that, not from the floor.
+  void TakeOver(double speed) { speed_ = std::isfinite(speed) ? std::max(0.0, speed) : 0.0; }
   // m/s the mower drives at most (SlopeCap), braking onto it at the deceleration, infinite for no such cap; turns on
   // the spot keep their rate.
   void SetSpeedCap(double cap) { speed_cap_ = cap; }

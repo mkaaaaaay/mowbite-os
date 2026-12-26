@@ -20,6 +20,8 @@
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <std_msgs/msg/bool.hpp>
@@ -281,10 +283,10 @@ class FollowerNode : public rclcpp::Node {
 
     server_ = rclcpp_action::create_server<FollowPath>(
         this, "follow_path",
-        [this](const rclcpp_action::GoalUUID&, const std::shared_ptr<const FollowPath::Goal>&) {
+        [this](const rclcpp_action::GoalUUID&, const std::shared_ptr<const FollowPath::Goal>& goal) {
           std::lock_guard<std::mutex> lock(mutex_);
-          // One path at a time: the logic cancels the old one before it sends a new one.
-          if (active_) {
+          // One path at a time: the logic cancels the old one before it sends a new one, or has it replaced.
+          if (active_ && !MayReplace(*goal)) {
             RCLCPP_WARN(get_logger(), "Rejecting a path while another one is followed");
             return rclcpp_action::GoalResponse::REJECT;
           }
@@ -375,7 +377,39 @@ class FollowerNode : public rclcpp::Node {
                 response->escape.size());
   }
 
+  // A goal that comes while a path is followed may take its place (FollowPath replace). Called with the mutex held.
+  bool MayReplace(const FollowPath::Goal& goal) const {
+    const auto now = active_->get_goal();
+    const auto plain = [](const FollowPath::Goal& g) {
+      return g.frame == FollowPath::Goal::FRAME_MAP && !g.reverse && !g.straight;
+    };
+    return goal.replace && !next_ && !active_->is_canceling() && plain(goal) && plain(*now);
+  }
+
   void OnAccepted(const std::shared_ptr<GoalHandle>& handle) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (active_) {
+      next_ = handle;
+      return;
+    }
+    Begin(handle, 0.0);
+  }
+
+  // The goal that waits takes the place of the path followed now, at its speed. Called with the mutex held.
+  void Replace() {
+    const double speed = follower_->speed();
+    auto result = std::make_shared<FollowPath::Result>();
+    result->reason = FollowPath::Result::REASON_CANCELED;
+    result->message = "replaced";
+    result->index = static_cast<uint32_t>(follower_->index());
+    RCLCPP_INFO(get_logger(), "Path replaced at pose %u, at %.2f m/s", result->index, speed);
+    active_->abort(result);
+    active_.reset();
+    Begin(std::exchange(next_, nullptr), speed);
+  }
+
+  // The path of the goal from here on, the mower driving at speed m/s along it already. Called with the mutex held.
+  void Begin(const std::shared_ptr<GoalHandle>& handle, double speed) {
     const auto goal = handle->get_goal();
     std::vector<Pose2> poses;
     for (const auto& p : goal->poses) poses.push_back({p.position.x, p.position.y, Yaw(p.orientation)});
@@ -402,8 +436,6 @@ class FollowerNode : public rclcpp::Node {
     if (!goal->body.points.empty() && body.size() < 3) problem = "a body needs at least 3 points";
     const auto finite = [](const Point2& p) { return std::isfinite(p.x) && std::isfinite(p.y); };
     if (!std::all_of(body.begin(), body.end(), finite)) problem = "a point of the body is no number";
-
-    std::lock_guard<std::mutex> lock(mutex_);
     FollowerConfig config = follower_config_;
     SpeedLimits& v = config.speed;
     v.max_linear = std::min(v.max_linear, driver_max_linear_);
@@ -457,7 +489,9 @@ class FollowerNode : public rclcpp::Node {
         planned_.assign(poses.size(), std::nan(""));
       }
     }
-    if (problem.empty()) problem = follower_->Start(poses, kinds, goal->start_index);
+    const std::vector<double> pose_speeds(goal->max_speeds.begin(), goal->max_speeds.end());
+    if (problem.empty()) problem = follower_->Start(poses, kinds, goal->start_index, pose_speeds);
+    follower_->TakeOver(speed);
     active_ = handle;
     gated_ = false;
     last_step_ = MonotonicSeconds();
@@ -483,7 +517,7 @@ class FollowerNode : public rclcpp::Node {
     if (!active_) return;
     const double dt = now - last_step_;
     last_step_ = now;
-    if (active_->is_canceling()) {
+    if (active_->is_canceling() || (next_ && next_->is_canceling())) {
       Finish(FollowPath::Result::REASON_CANCELED, "canceled", follower_->index());
       return;
     }
@@ -493,6 +527,10 @@ class FollowerNode : public rclcpp::Node {
       RCLCPP_WARN(get_logger(), "The follower stood still for %.2f s", dt);
       Stand();
       return;
+    }
+    if (next_ && follower_->phase() == Phase::kFollowing) {
+      Replace();
+      if (!active_) return;
     }
     // The pose and accuracy limit of the frame of the path; guard and controller are the same in both.
     const PoseInput& pose = dock_frame_ ? dock_pose_ : map_pose_;
@@ -638,6 +676,10 @@ class FollowerNode : public rclcpp::Node {
     feedback->cross_track = static_cast<float>(follower_->CrossTrack(pose));
     feedback->back = back;
     active_->publish_feedback(feedback);
+    if (!next_) return;
+    auto waits = std::make_shared<FollowPath::Feedback>();
+    waits->index = next_->get_goal()->start_index;
+    next_->publish_feedback(waits);
   }
 
   // The path may move as far as ask_back goes. Called with the mutex held.
@@ -696,7 +738,8 @@ class FollowerNode : public rclcpp::Node {
     turns_.slide = std::max(turns_.slide, turn.slide);
   }
 
-  // Ends the active goal with one zero command. Called with the mutex held.
+  // Ends the active goal with one zero command, and one that waits to replace it with the same reason; after a path
+  // done that one begins. Called with the mutex held.
   // beyond_hard: the pose of a stop beyond a hard edge, whose ways out are those back into the room of a way.
   void Finish(uint8_t reason, const std::string& message, size_t index,
               const std::optional<Pose2>& beyond_hard = std::nullopt) {
@@ -723,12 +766,30 @@ class FollowerNode : public rclcpp::Node {
       active_->succeed(result);
     } else if (reason == FollowPath::Result::REASON_CANCELED) {
       RCLCPP_INFO(get_logger(), "Path canceled at pose %zu", index);
-      active_->canceled(result);
+      End(*active_, result);
     } else {
       RCLCPP_WARN(get_logger(), "Stopped at pose %zu: %s", index, message.c_str());
       active_->abort(result);
     }
     active_.reset();
+    const std::shared_ptr<GoalHandle> next = std::exchange(next_, nullptr);
+    if (!next) return;
+    if (reason == FollowPath::Result::REASON_DONE) {
+      Begin(next, 0.0);
+      return;
+    }
+    auto same = std::make_shared<FollowPath::Result>(*result);
+    same->index = next->get_goal()->start_index;
+    End(*next, same);
+  }
+
+  // Canceled where that was asked for, else aborted.
+  static void End(GoalHandle& handle, const std::shared_ptr<FollowPath::Result>& result) {
+    if (handle.is_canceling()) {
+      handle.canceled(result);
+    } else {
+      handle.abort(result);
+    }
   }
 
   // The last pose of one frame.
@@ -793,6 +854,8 @@ class FollowerNode : public rclcpp::Node {
   std::unique_ptr<PathFollower> follower_;
   Geofence fence_;
   std::shared_ptr<GoalHandle> active_;
+  // The goal that waits to take the place of the active one (FollowPath replace).
+  std::shared_ptr<GoalHandle> next_;
   double last_step_ = 0;
   double last_feedback_ = 0;
   // The turns on the spot of the active path: how many were reported, the rad of wheels and heading over those with

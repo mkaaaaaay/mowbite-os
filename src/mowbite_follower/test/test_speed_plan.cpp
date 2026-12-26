@@ -42,6 +42,27 @@ TEST(SpeedPlan, FastOnALineBrakingToTheEnd) {
   EXPECT_DOUBLE_EQ(plan.Floor(10), 0.06);
 }
 
+// A limit per pose holds on the stretch that leads to it, the mower brakes onto it before; poses merged away count too.
+TEST(SpeedPlan, SlowerOnTheStretchesWithALimit) {
+  std::vector<Pose2> poses = Line(0, 0, 0, 6.0);
+  std::vector<double> speeds(poses.size(), 0.0);
+  for (size_t i = 21; i <= 30; i++) speeds[i] = 0.1;
+  SpeedPlan plan(Built(poses), SpeedLimits(), speeds);
+  EXPECT_DOUBLE_EQ(plan.cap(19), 0.3);
+  EXPECT_DOUBLE_EQ(plan.cap(20), 0.1);
+  EXPECT_DOUBLE_EQ(plan.cap(29), 0.1);
+  EXPECT_DOUBLE_EQ(plan.cap(30), 0.3);
+  EXPECT_DOUBLE_EQ(plan.at_pose(20), 0.1);
+  EXPECT_NEAR(plan.at_pose(19), std::sqrt(0.01 + 0.02), 1e-12);
+  // A pose 0.1 mm behind another one goes into it, its limit stays.
+  poses.insert(poses.begin() + 41, Pose2{4.0001, 0, 0});
+  speeds.assign(poses.size(), 0.0);
+  speeds[41] = 0.1;
+  const Path merged = Built(poses);
+  ASSERT_EQ(merged.size() + 1, poses.size());
+  EXPECT_DOUBLE_EQ(SpeedPlan(merged, SpeedLimits(), speeds).cap(40), 0.1);
+}
+
 TEST(SpeedPlan, SlowWhereThePathBendsWithinAMetre) {
   std::vector<Pose2> poses = Line(0, 0, 0, 3.0);
   Append(poses, Line(3.0, 0, 25.0 * kDeg, 3.0), true);

@@ -343,6 +343,40 @@ TEST(PathFollower, SpeedsUpAtTheAcceleration) {
   EXPECT_NEAR(last, 0.3, 1e-9);
 }
 
+// A path that takes over from another one goes on at its speed; one limit per pose or none.
+TEST(PathFollower, TakesOverAtTheSpeedOfThePathBefore) {
+  PathFollower before{FollowerConfig()};
+  ASSERT_EQ(before.Start(Line(0, 0, 0, 10.0), {}, 0), "");
+  Robot robot;
+  for (int i = 0; i < 100; i++) robot.Move(before.Step(robot.pose, kDt), kDt);
+  ASSERT_NEAR(robot.last_linear, 0.3, 1e-9);
+  const size_t at = before.index();
+  std::vector<Pose2> poses = Line(0, 0, 0, 3.0);
+  Append(poses, Arc(poses.back(), 0.5, 45 * kDeg));
+  Append(poses, Line(poses.back().x, poses.back().y, 45 * kDeg, 2.0), true);
+  PathFollower next{FollowerConfig()};
+  ASSERT_EQ(next.Start(poses, {}, at), "");
+  next.TakeOver(before.speed());
+  robot.Move(next.Step(robot.pose, kDt), kDt);
+  EXPECT_NEAR(robot.last_linear, 0.3, 1e-9);
+  double slowest = 1;
+  while (next.phase() == Phase::kFollowing && robot.pose.y < 1.0) {
+    robot.Move(next.Step(robot.pose, kDt), kDt);
+    slowest = std::min(slowest, robot.last_linear);
+  }
+  EXPECT_EQ(next.phase(), Phase::kFollowing);
+  EXPECT_GT(slowest, 0.1);
+  next.TakeOver(std::nan(""));
+  EXPECT_EQ(next.speed(), 0.0);
+  EXPECT_NE(next.Start(poses, {}, 0, {0.1}), "");
+  std::vector<double> speeds(poses.size(), 0.0);
+  EXPECT_EQ(next.Start(poses, {}, 0, speeds), "");
+  speeds[3] = std::nan("");
+  EXPECT_NE(next.Start(poses, {}, 0, speeds), "");
+  speeds[3] = -0.1;
+  EXPECT_NE(next.Start(poses, {}, 0, speeds), "");
+}
+
 // A cap of a slope holds once the mower braked onto it at the deceleration, and after it the ramp goes on from there.
 TEST(PathFollower, ACapOfASlopeHoldsThenTheRampGoesOn) {
   FollowerConfig config;

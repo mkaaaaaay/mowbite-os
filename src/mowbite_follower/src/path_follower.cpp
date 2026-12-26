@@ -59,8 +59,13 @@ std::string ParamsJson(const std::string& node, const EffectiveSpeeds& speeds) {
   return text;
 }
 
-std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vector<Kind>& kinds, size_t start_index) {
+std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vector<Kind>& kinds, size_t start_index,
+                                const std::vector<double>& pose_speeds) {
   phase_ = Phase::kIdle;
+  if (!pose_speeds.empty() && pose_speeds.size() != poses.size()) return "max_speeds must be empty or one per pose";
+  for (const double speed : pose_speeds) {
+    if (!(speed >= 0) || !std::isfinite(speed)) return "max_speeds must be 0 or more";
+  }
   std::string problem = path_.Build(poses, kinds, config_.corner_angle, config_.straight ? 0.0 : config_.min_arc_radius);
   if (!problem.empty()) return problem;
   if (start_index + 1 >= poses.size()) return "start_index must lie before the last pose";
@@ -78,7 +83,7 @@ std::string PathFollower::Start(const std::vector<Pose2>& poses, const std::vect
       }
     }
   }
-  plan_ = SpeedPlan(path_, config_.speed);
+  plan_ = SpeedPlan(path_, config_.speed, pose_speeds);
   failure_kind_ = Failure::kNone;
   failure_.clear();
   escape_ways_.clear();

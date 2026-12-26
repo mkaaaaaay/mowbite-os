@@ -36,6 +36,14 @@ bool[] hard_area_edges
 geometry_msgs/Polygon body
 # m/s at most on this path, below the limits of the follower and the driver; 0: those limits.
 float32 max_speed
+# The same for the stretch that leads to each pose, one per pose, 0 for none; empty: none.
+float32[] max_speeds
+# Takes the place of the path followed now without a stop: from the next step the mower is not turning on the spot on,
+# at the speed it has. Until then this goal waits and gives feedback with its start_index, and the path before goes on.
+# That one ends canceled ("replaced"); where it ends by itself first, or this goal is canceled, both end, this one with
+# the same reason and its start_index. Without a path followed now a goal like any other. Never while one waits already,
+# while the path before is being canceled, in another frame or on a path backwards or straight.
+bool replace
 # s the mower may stand while the follower drives it, then the path ends as stuck (REASON_TIMEOUT); 0: no such check.
 float32 stall_time
 # Straight ahead without steering, e.g. out of the docking station, where the wheels sit between guides: the poses

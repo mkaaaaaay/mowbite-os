@@ -64,7 +64,8 @@ constexpr double kSlopeGap = 0.5;
 class SpeedPlan {
  public:
   SpeedPlan() = default;
-  SpeedPlan(const Path& path, const SpeedLimits& limits);
+  // pose_speeds: m/s at most on the stretch that leads to each pose given to Path::Build, 0 for none; empty for none.
+  SpeedPlan(const Path& path, const SpeedLimits& limits, const std::vector<double>& pose_speeds = {});
 
   // m/s at most anywhere on the segment.
   double cap(size_t segment) const { return cap_[segment]; }

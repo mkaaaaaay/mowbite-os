@@ -5,7 +5,8 @@
 
 namespace mowbite_follower {
 
-SpeedPlan::SpeedPlan(const Path& path, const SpeedLimits& limits) : limits_(limits) {
+SpeedPlan::SpeedPlan(const Path& path, const SpeedLimits& limits, const std::vector<double>& pose_speeds)
+    : limits_(limits) {
   const size_t n = path.size();
   cap_.assign(n - 1, 0.0);
   for (size_t i = 0; i + 1 < n; i++) {
@@ -15,6 +16,10 @@ SpeedPlan::SpeedPlan(const Path& path, const SpeedLimits& limits) : limits_(limi
     if (path.kind(i + 1) == Kind::kTurn) cap = std::min(cap, limits.speed_turn);
     const double curvature = std::abs(path.curvature(i));
     if (curvature > 1e-6) cap = std::min(cap, limits.turn_rate / curvature);
+    // A segment stands for every stretch given between its two poses.
+    for (size_t k = path.source(i) + 1; k <= path.source(i + 1) && k < pose_speeds.size(); k++) {
+      if (pose_speeds[k] > 0) cap = std::min(cap, pose_speeds[k]);
+    }
     cap_[i] = std::min(cap, limits.max_linear);
   }
   at_pose_.assign(n, 0.0);

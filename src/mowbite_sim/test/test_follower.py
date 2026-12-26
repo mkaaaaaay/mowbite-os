@@ -174,11 +174,13 @@ class World(SimProbe):
             time.sleep(dt)
 
     def follow(self, poses, start_index=0, allowed=None, obstacles=(), wait=True, frame=FollowPath.Goal.FRAME_MAP,
-               reverse=False, body=(), hard_edges=(), hard=(), ask_back=False):
+               reverse=False, body=(), hard_edges=(), hard=(), ask_back=False, replace=False, max_speeds=()):
         goal = FollowPath.Goal()
         goal.frame = frame
         goal.reverse = reverse
         goal.ask_back = ask_back
+        goal.replace = replace
+        goal.max_speeds = list(max_speeds)
         goal.poses = poses
         goal.start_index = start_index
         goal.allowed_areas = [polygon(allowed or LAWN)]
@@ -334,6 +336,75 @@ class TestFollower(unittest.TestCase):
         self.assertFalse(second.accepted)
         first.cancel_goal_async()
         self.world.result(first)
+
+    def test_08b_a_path_takes_the_place_of_another_without_a_stop(self):
+        first = self.world.follow(line_poses(0, 0, 0, 6.0), wait=False)
+        time.sleep(3.0)
+        poses = line_poses(0, 0, 0, 3.0)
+        t = time.time()
+        # Slower from 2.0 m on.
+        second = self.world.follow(poses, start_index=5, replace=True, wait=False,
+                                   max_speeds=[0.0] * 21 + [0.1] * 10)
+        self.assertTrue(second.accepted)
+        old = self.world.result(first)
+        self.assertEqual((old.reason, old.message), (Result.REASON_CANCELED, "replaced"))
+        result = self.world.result(second)
+        self.assertEqual(result.reason, Result.REASON_DONE, result.message)
+        self.assertEqual(result.index, 30)
+        with self.world.lock:
+            self.assertAlmostEqual(self.world.x, 3.0, delta=0.15)
+        driven = [v for _, v, _ in self.world.commands_since(t)]
+        self.assertEqual([v for v in driven[:20] if v < 0.15], [], "it slowed down for the change")
+        self.assertEqual(driven.count(0.0), 1, "one zero at the end only")
+        self.assertLessEqual(max(driven[-60:]), 0.1 + 1e-6)
+
+    def test_08c_a_path_waits_for_the_end_of_a_turn_to_take_the_place(self):
+        self.world.place(0.0, 0.0, 2.0)
+        first = self.world.follow(line_poses(0, 0, 0, 6.0), wait=False)
+        time.sleep(1.0)
+        second = self.world.follow(line_poses(0, 0, 0, 2.0), replace=True, wait=False)
+        self.assertTrue(second.accepted)
+        # None beside the one that waits.
+        self.assertFalse(self.world.follow(line_poses(0, 0, 0, 2.0), replace=True, wait=False).accepted)
+        old = self.world.result(first)
+        self.assertEqual((old.reason, old.message), (Result.REASON_CANCELED, "replaced"))
+        with self.world.lock:
+            self.assertLess(abs(self.world.yaw), 0.1, "it changed amid the turn")
+        self.assertEqual(self.world.result(second).reason, Result.REASON_DONE)
+
+    def test_08d_what_ends_the_path_before_ends_the_one_that_waits(self):
+        for cause in ("emergency", "cancel the first", "cancel the second"):
+            with self.subTest(cause):
+                self.world.place(0.0, 0.0, 2.5)
+                first = self.world.follow(line_poses(0, 0, 0, 6.0), wait=False)
+                time.sleep(0.5)
+                second = self.world.follow(line_poses(0, 0, 0, 6.0), start_index=3, replace=True, wait=False)
+                self.assertTrue(second.accepted)
+                if cause == "emergency":
+                    with self.world.lock:
+                        self.world.emergency = True
+                else:
+                    (first if cause == "cancel the first" else second).cancel_goal_async()
+                reason = Result.REASON_EMERGENCY if cause == "emergency" else Result.REASON_CANCELED
+                self.assertEqual(self.world.result(first).reason, reason)
+                waited = self.world.result(second)
+                self.assertEqual((waited.reason, waited.index), (reason, 3))
+                time.sleep(0.2)
+                t = time.time()
+                time.sleep(0.5)
+                self.assertEqual(self.world.commands_since(t), [])
+                with self.world.lock:
+                    self.world.emergency = False
+                time.sleep(0.2)
+
+    def test_08e_an_invalid_path_in_the_place_of_another_stops(self):
+        first = self.world.follow(line_poses(0, 0, 0, 6.0), wait=False)
+        time.sleep(2.0)
+        result = self.world.follow(line_poses(0, 0, 0, 2.0), replace=True, max_speeds=[0.1])
+        self.assertEqual(result.reason, Result.REASON_INVALID, result.message)
+        self.assertEqual(self.world.result(first).reason, Result.REASON_CANCELED)
+        with self.world.lock:
+            self.assertEqual(self.world.cmds[-1][1:], (0.0, 0.0))
 
     def test_09_invalid_paths(self):
         result = self.world.follow(line_poses(0, 0, 0, 0.1))
