@@ -803,10 +803,9 @@ void LogicNode::AddKeepOuts(PlanTransit::Request* plan) {
   drive_.station = StationRing();
   KeepOutOf(core_.View().Circles(), drive_.station, plan);
   // The follower stops where base_link enters the inner circles: lanes pass them closer than a way around.
-  const auto inner = CirclePolygons(true);
-  drive_.obstacles.insert(drive_.obstacles.end(), inner.begin(), inner.end());
-  // The follower turns nowhere on the spot with the body in the ring of the station.
-  if (!drive_.station.empty()) drive_.obstacles.push_back(ToPolygon(drive_.station));
+  // It turns nowhere on the spot with the body in the ring of the station.
+  const auto keep_out = KeepOutPolygons(drive_.station);
+  drive_.obstacles.insert(drive_.obstacles.end(), keep_out.begin(), keep_out.end());
 }
 
 void LogicNode::KeepOutOf(const std::vector<AvoidCircle>& circles, const Ring& station, PlanTransit::Request* plan) {

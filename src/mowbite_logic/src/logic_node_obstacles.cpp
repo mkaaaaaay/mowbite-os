@@ -148,6 +148,12 @@ std::vector<geometry_msgs::msg::Polygon> LogicNode::CirclePolygons(bool inner) c
   return rings;
 }
 
+std::vector<geometry_msgs::msg::Polygon> LogicNode::KeepOutPolygons(const Ring& station) const {
+  auto rings = CirclePolygons(true);
+  if (!station.empty()) rings.push_back(ToPolygon(station));
+  return rings;
+}
+
 void LogicNode::Detour(const JobStep& step) {
   WayGoal goal{step.goal.x, step.goal.y, step.goal.heading};
   goal.only_area = step.area_id;
@@ -180,8 +186,8 @@ void LogicNode::BackOut(const JobPath& path, Purpose purpose) {
   for (const JobPose& p : path.poses) goal.poses.push_back(PoseAt(p.x, p.y, p.heading));
   goal.start_index = 0;
   ToFollowAreas(drivable, obstacles, hard).PutInto(&goal);
-  const auto circles = CirclePolygons(true);
-  goal.obstacles.insert(goal.obstacles.end(), circles.begin(), circles.end());
+  const auto keep_out = KeepOutPolygons(StationRing());
+  goal.obstacles.insert(goal.obstacles.end(), keep_out.begin(), keep_out.end());
   const double speed = core_.View().BackSpeed();
   goal.max_speed = static_cast<float>(speed);
   goal.stall_time = static_cast<float>(core_.View().BackStallTime());
@@ -224,7 +230,7 @@ void LogicNode::AskStuckWays(const JobStep& step) {
   auto ask = std::make_shared<WaysOut::Request>();
   ask->pose = PoseAt(step.goal.x, step.goal.y, step.goal.heading);
   ToFollowAreas(drivable, obstacles, hard).PutInto(ask.get());
-  ask->obstacles = CirclePolygons(true);
+  ask->obstacles = KeepOutPolygons(StationRing());
   Ring body;
   for (const auto& p : geometry_.BodyOutline()) body.push_back({p[0], p[1]});
   ask->body = ToPolygon(body);

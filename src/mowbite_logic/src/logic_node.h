@@ -205,6 +205,8 @@ class LogicNode : public rclcpp::Node {
   TransitRules OutOfHere() const;
   // The circles kept out of while mowing, as polygons: on the way around, or the inner ones of lanes passing them.
   std::vector<geometry_msgs::msg::Polygon> CirclePolygons(bool inner = false) const;
+  // For the follower: the inner circles and the ring of the station, empty without one.
+  std::vector<geometry_msgs::msg::Polygon> KeepOutPolygons(const Ring& station) const;
   // What no planned way may touch of the docking station of the map, clearance m around it; empty without a
   // station. Called with the mutex held.
   Ring StationRing(double clearance = kStationClearance) const;

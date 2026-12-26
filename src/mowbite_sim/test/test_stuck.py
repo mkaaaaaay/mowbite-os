@@ -3,8 +3,8 @@ fake_tron lets the base lose its motion on the ground (drive_slip) while the whe
 stuck, the follower ends the path with WHEELS_SLIPPING, the logic asks the follower for room and gets free 0.3 m with
 the blade off: the first try straight back, the second on an arc ahead, then back to the path by an approach; stuck
 there a third time, it pauses. Free again, mowing goes on; stuck both ways, getting free does not move the mower and
-mowing pauses after one try, or at once where no way is free. With the edge of the lawn right behind, it never backs
-out: the first try takes an arc, or it pauses where the tail would swing out on both.
+mowing pauses after one try, or at once where no way is free. With the edge of the lawn or the docking station right
+behind, it never backs out: the first try takes an arc, or it pauses where neither is free.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_stuck.py
 """
@@ -23,10 +23,12 @@ from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, SimProbe, sim_description, sim_files  # noqa: E402
+from sim_common import LATCHED, SimProbe, sim_description, sim_files, tron_geometry  # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="mowbite_stuck_")
 STATE, FLAGS, RX, _ = sim_files(WORK)
+REAR = float(tron_geometry("robot_rear"))
+CONTACT_X = float(tron_geometry("dock_contact_x"))
 CONFIG = os.path.join(WORK, "stuck.yaml")
 
 # The lawn of test_mowing.py, one loop around it.
@@ -42,7 +44,7 @@ with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
             "mowbite_logic:\n  ros__parameters:\n    mow_with_blade: true\n    gps_wait_time: 2.0\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
-            "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n")
+            f"    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n      dock_contact_x: {CONTACT_X}\n")
 
 
 def generate_test_description():
@@ -93,14 +95,31 @@ class TestStuck(unittest.TestCase):
         self.assertGreater(along(at, p.truth()), -0.40, p.truth())
         self.assertTrue(all(f["cutter"] == 0 for f in p.cutter_frames()[len(frames):]), "the blade ran backing out")
 
+    def put_map(self, *stations):
+        request = ReplaceMap.Request()
+        request.map = json.dumps(dict(GARDEN, docking_stations=list(stations)))
+        answer = self.probe.call(self.probe.replace_map, request)
+        self.assertTrue(answer.success, answer.message)
+
+    def never_backs_out(self, since, at):
+        """The first try since then takes an arc ahead of at, or mowing pauses without one."""
+        p = self.probe
+        stuck = p.event(since, "STUCK", 25, **{"try": 1})
+        p.flags()
+        if stuck is None:
+            paused = p.event(since, "STATE", 0.1, state="PAUSED")
+            self.assertIsNotNone(paused, [e["type"] for e in p.events[since:]])
+            self.assertEqual(paused["escape_result"], "none", paused)
+        else:
+            self.assertIn(stuck["escape_way"], ("left", "right"), (stuck, at))
+            self.assertTrue(p.wait(lambda: along(at, p.truth()) > 0.15, 15), (at, p.truth()))
+        self.assertGreater(along(at, p.truth()), -0.05, (at, p.truth()))
+
     def test_01_lawn_and_an_aligned_heading(self):
         p = self.probe
         self.assertTrue(p.wait(lambda: p.status is not None and p.status.datum_state != MapStatus.DATUM_UNKNOWN, 30),
                         "the map never learnt the datum")
-        request = ReplaceMap.Request()
-        request.map = json.dumps(GARDEN)
-        answer = p.call(p.replace_map, request)
-        self.assertTrue(answer.success, answer.message)
+        self.put_map()
         self.assertTrue(p.wait(lambda: p.status.mowing_allowed, 10), "the map does not fit the datum")
         request = SetPose.Request()
         request.pose.orientation.w = 1.0
@@ -202,21 +221,31 @@ class TestStuck(unittest.TestCase):
         # well within it, so 0.3 m back and the 0.3 m kept free do not fit behind.
         self.assertTrue(p.wait(lambda: edge_behind(p.truth()), 180), p.truth())
         p.flags(drive_slip=[1.0, 0.0])
+        self.never_backs_out(since, p.truth())
+
+    def test_08_with_the_station_right_behind_it_never_backs_out(self):
+        p = self.probe
+        since = len(p.events)
+        if p.robot.current_state == "PAUSED":
+            p.act("mowing.continue")
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "MOWING" and p.truth()["cutter"] > 0
+                               and open_behind(p.truth()), 240), ([e["type"] for e in p.events[since:]], p.truth()))
+        p.act("mowing.pause")
+        self.assertIsNotNone(p.event(since, "STATE", 10, state="PAUSED"), [e["type"] for e in p.events[since:]])
+        time.sleep(2.0)
+        # The contacts 0.2 m behind the tail: docked, the mower would face the same way 0.22 m further back.
         at = p.truth()
-        stuck = p.event(since, "STUCK", 25, **{"try": 1})
-        if stuck is None:
-            # The tail swings out on either arc too: the mower stays and waits for the user.
-            paused = p.event(since, "STATE", 0.1, state="PAUSED")
-            self.assertIsNotNone(paused, [e["type"] for e in p.events[since:]])
-            self.assertEqual(paused["escape_result"], "none", paused)
-            p.flags()
-            self.assertGreater(along(at, p.truth()), -0.05, (at, p.truth()))
-            return
-        # Else the first try takes an arc ahead.
-        self.assertIn(stuck["escape_way"], ("left", "right"), (stuck, at))
-        p.flags()
-        self.assertTrue(p.wait(lambda: along(at, p.truth()) > 0.15, 15), (at, p.truth()))
-        self.assertGreater(along(at, p.truth()), -0.05)
+        back = 0.2 + REAR + CONTACT_X
+        place = {"x": at["x"] - back * math.cos(at["yaw"]), "y": at["y"] - back * math.sin(at["yaw"])}
+        self.put_map({"id": "dock", "heading": math.atan2(-math.sin(at["yaw"]), -math.cos(at["yaw"])),
+                      "position": place})
+        since = len(p.events)
+        p.act("mowing.continue")
+        self.assertIsNotNone(p.event(since, "BLADES", 90, enabled=True), [e["type"] for e in p.events[since:]])
+        p.flags(drive_slip=[1.0, 0.0])
+        at = p.truth()
+        self.assertTrue(open_behind(at), at)
+        self.never_backs_out(since, at)
 
 
 def edge_behind(t):
@@ -229,6 +258,14 @@ def edge_behind(t):
     inside = min(t["x"] - x0, x1 - t["x"], t["y"] - y0, y1 - t["y"])
     bx = t["x"] - 0.6 * math.cos(t["yaw"])
     return inside >= 0.2 and not x0 <= bx <= x1
+
+
+def open_behind(t):
+    """Whether the mower at t faces along x within 5 degrees with 0.8 m of the lawn behind it and 0.6 m ahead."""
+    if t is None or abs(math.sin(t["yaw"])) > math.sin(math.radians(5)):
+        return False
+    ways = [t["x"] + m * math.cos(t["yaw"]) for m in (-0.8, 0.6)]
+    return all(LAWN[0][0] <= x <= LAWN[2][0] for x in ways)
 
 
 if __name__ == "__main__":
