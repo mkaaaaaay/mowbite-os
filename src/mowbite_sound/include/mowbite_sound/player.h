@@ -76,6 +76,7 @@ class Player : public Sink {
 
   void Play(const Cue& cue) override;
   void Stop() override;
+  bool Failed() const override { return failed_; }
   // Replaces a talk that waits or plays (that one ends kStopped).
   void Talk(LiveTalk talk);
   // Ends a talk that waits or plays with kStopped; nothing else.
@@ -101,6 +102,7 @@ class Player : public Sink {
   std::atomic<bool> stop_{false};
   // The TalkEnd for the talk that plays, -1 while it may go on: set by Play, Stop, Talk and EndTalk.
   std::atomic<int> end_live_{-1};
+  std::atomic<bool> failed_{false};
   std::thread thread_;
 };
 

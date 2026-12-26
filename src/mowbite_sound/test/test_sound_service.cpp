@@ -37,7 +37,11 @@ struct FakeSink : Sink {
   }
   std::vector<std::string> calls;
   std::vector<Cue> cues;
+  bool Failed() const override {
+    return failed;
+  }
   bool ready = true;
+  bool failed = false;
   bool alarm_ends = false;
   double test_gain = 0;
 };
@@ -157,6 +161,10 @@ TEST(SoundService, EveryAnnouncementOfADriveIsHeard) {
   f.service->OnEvent(f.Event("REMOTE_CANCELED", {{"source", "rpc"}}), 2);
   f.service->OnEvent(f.Event("REMOTE_START", {{"command", "docking.start"}, {"seconds", 10}}), 3);
   EXPECT_EQ(f.sink.calls, (std::vector<std::string>(2, "play SCHEDULE_START")));
+  f.sink.calls.clear();
+  f.service->OnEvent(f.Event("BACKWARDS_START", {{"seconds", 2}}), 4);
+  f.service->OnEvent(f.Event("BACKWARDS_START", {{"seconds", 2}}), 9);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>(2, "play BACKWARDS_START")));
 }
 
 // Someone may be bent over a mower that stood for minutes: its announcement sounds until it drives.
@@ -1192,6 +1200,11 @@ TEST(SoundService, TheToneOfDockingPlaysOnlyOutsideOfTheQuietTimeWithASpeaker) {
   f.sink.ready = false;
   EXPECT_FALSE(f.service->DockingTonePlays());
   f.sink.ready = true;
+  // Nor does a card that did not take the last sound.
+  f.sink.failed = true;
+  EXPECT_FALSE(f.service->DockingTonePlays());
+  f.sink.failed = false;
+  EXPECT_TRUE(f.service->DockingTonePlays());
   ASSERT_TRUE(f.service->Call("sound.volume", {{"volume", 0}}, 3)->ok);
   EXPECT_FALSE(f.service->DockingTonePlays());
   // A speaker asked for plays nothing until the owner confirms it.

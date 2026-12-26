@@ -6,6 +6,7 @@
 #include <deque>
 #include <future>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 #include "mowbite_sound/player.h"
@@ -25,6 +26,9 @@ class Recorder : public Output {
     size_t writes = 0;
     // Writes that may go through; unlimited when negative.
     long allowed = -1;
+    // The card cannot be opened, or takes no samples.
+    bool no_open = false;
+    bool no_write = false;
   };
 
   explicit Recorder(std::shared_ptr<Seen> seen) : seen_(std::move(seen)) {}
@@ -33,7 +37,7 @@ class Recorder : public Output {
     std::lock_guard<std::mutex> lock(seen_->mutex);
     seen_->opened.push_back(cue.situation);
     seen_->changed.notify_all();
-    return true;
+    return !seen_->no_open;
   }
   bool Write(const int16_t* samples, size_t count, std::string*) override {
     std::unique_lock<std::mutex> lock(seen_->mutex);
@@ -42,7 +46,7 @@ class Recorder : public Output {
     seen_->samples.insert(seen_->samples.end(), samples, samples + count);
     seen_->writes++;
     seen_->changed.notify_all();
-    return true;
+    return !seen_->no_write;
   }
   double Queued() override { return 0; }
   void Close(bool drop) override {
@@ -102,6 +106,27 @@ struct Fixture {
 
 std::vector<int16_t> Ones(size_t n, int16_t value = 1000) {
   return std::vector<int16_t>(n, value);
+}
+
+TEST(Player, TellsWhetherTheLastSoundReachedTheSpeaker) {
+  Fixture f;
+  EXPECT_FALSE(f.player.Failed());
+  // An alarm plays without a file.
+  const auto failed_after = [&f](bool no_open, bool no_write, bool failed) {
+    {
+      std::lock_guard<std::mutex> lock(f.seen->mutex);
+      f.seen->no_open = no_open;
+      f.seen->no_write = no_write;
+    }
+    f.player.Play({"EMERGENCY", "", 1.0, true, ""});
+    for (int i = 0; i < 500 && f.player.Failed() != failed; i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return f.player.Failed();
+  };
+  EXPECT_TRUE(failed_after(true, false, true));
+  EXPECT_FALSE(failed_after(false, false, false));
+  EXPECT_TRUE(failed_after(false, true, true));
 }
 
 TEST(PlayerTalk, PlaysWhatComesAndSilenceInItsGaps) {

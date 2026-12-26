@@ -78,6 +78,8 @@ class Sink {
   // Whether the cue would play now; false while its file is on its way to the device or the device does not
   // answer. An empty path asks for a tone.
   virtual bool Ready(const Cue&) const { return true; }
+  // Whether the last sound did not reach the speaker. Refuses nothing: only the next one tells whether it is back.
+  virtual bool Failed() const { return false; }
   // A short tone that tells the owner whether a speaker is there; the s it lasts.
   virtual double Test(double /*gain*/) { return 0; }
   // A tone of mowbite_api::LoginTones(); the s it lasts.

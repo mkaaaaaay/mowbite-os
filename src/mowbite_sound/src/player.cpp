@@ -210,7 +210,8 @@ void Player::PlayOne(const Cue& cue) {
   }
   if (!wav && cue.alarm) wav = AlarmTone();
   if (!wav) return;
-  if (!output_->Open(cue, wav->rate, &error)) {
+  failed_ = !output_->Open(cue, wav->rate, &error);
+  if (failed_) {
     log_(cue.situation + ": " + error);
     return;
   }
@@ -224,6 +225,7 @@ void Player::PlayOne(const Cue& cue) {
       buffer[i] = static_cast<int16_t>(std::clamp(value, -32768.0, 32767.0));
     }
     if (!output_->Write(buffer.data(), count, &error)) {
+      failed_ = true;
       log_(cue.situation + ": " + error);
       output_->Close(true);
       return;
@@ -236,7 +238,8 @@ void Player::PlayOne(const Cue& cue) {
 void Player::PlayLive(LiveTalk& talk) {
   TalkEnd why = TalkEnd::kFailed;
   std::string error;
-  if (!output_->Open(Cue{"talk", "", talk.gain, false, ""}, talk.rate, &error)) {
+  failed_ = !output_->Open(Cue{"talk", "", talk.gain, false, ""}, talk.rate, &error);
+  if (failed_) {
     log_("talk: " + error);
     if (talk.ended) talk.ended(why);
     return;
