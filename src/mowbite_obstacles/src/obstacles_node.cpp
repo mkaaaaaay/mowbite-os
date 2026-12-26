@@ -223,9 +223,6 @@ class ObstaclesNode : public rclcpp::Node {
     c.min_score_object = declare_parameter("min_score_object", c.min_score_object);
     c.confirm_hits = static_cast<int>(declare_parameter("confirm_hits", static_cast<int64_t>(c.confirm_hits)));
     c.confirm_frames = static_cast<int>(declare_parameter("confirm_frames", static_cast<int64_t>(c.confirm_frames)));
-    if (c.confirm_hits < 1 || c.confirm_frames < c.confirm_hits) {
-      throw std::runtime_error("confirm_hits is 1 to confirm_frames");
-    }
     c.match_distance = declare_parameter("match_distance", c.match_distance);
     c.match_max = declare_parameter("match_max", c.match_max);
     c.living_speed = declare_parameter("living_speed", c.living_speed);
@@ -246,6 +243,7 @@ class ObstaclesNode : public rclcpp::Node {
     c.view_margin = declare_parameter("view_margin", c.view_margin);
     c.zone_release = declare_parameter("zone_release", c.zone_release);
     c.unknown_stops = declare_parameter("unknown_stops", c.unknown_stops);
+    if (const std::string problem = c.Problem(); !problem.empty()) throw std::runtime_error(problem);
     return c;
   }
 

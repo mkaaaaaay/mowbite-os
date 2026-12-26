@@ -158,6 +158,8 @@ struct TrackerConfig {
   bool unknown_stops = false;
   // Finds with a box a track keeps for its photo.
   size_t shots = 10;
+  // Which value is out of its range, empty for none: one that is no number would switch its zone off.
+  std::string Problem() const;
 };
 
 // A find with its box in the image of its frame.

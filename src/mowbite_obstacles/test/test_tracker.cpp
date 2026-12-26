@@ -1167,6 +1167,32 @@ class WatchTest : public TrackerTest {
   }
 };
 
+// One that is no number would switch its zone off without a word.
+TEST(TrackerConfig, EveryValueHasItsRange) {
+  EXPECT_EQ(TrackerConfig().Problem(), "");
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  for (double TrackerConfig::*value :
+       {&TrackerConfig::min_score_person, &TrackerConfig::min_score_animal, &TrackerConfig::min_score_object,
+        &TrackerConfig::match_distance, &TrackerConfig::match_max, &TrackerConfig::living_speed,
+        &TrackerConfig::object_speed, &TrackerConfig::free_seen, &TrackerConfig::track_timeout,
+        &TrackerConfig::candidate_timeout, &TrackerConfig::pose_gap, &TrackerConfig::stale,
+        &TrackerConfig::stop_living_ahead, &TrackerConfig::stop_living_margin, &TrackerConfig::stop_living_around,
+        &TrackerConfig::stop_object_ahead, &TrackerConfig::stop_object_margin, &TrackerConfig::slow_ahead,
+        &TrackerConfig::zone_sigma, &TrackerConfig::view_margin, &TrackerConfig::zone_release}) {
+    for (const double wrong : {nan, -0.5, std::numeric_limits<double>::infinity()}) {
+      TrackerConfig config;
+      config.*value = wrong;
+      EXPECT_NE(config.Problem(), "") << wrong;
+    }
+  }
+  TrackerConfig config;
+  config.stop_living_ahead = 0.0;
+  EXPECT_EQ(config.Problem(), "stop_living_ahead is 0.1 to 10, not 0");
+  config = {};
+  config.confirm_hits = 4;
+  EXPECT_EQ(config.Problem(), "confirm_hits is 1 to confirm_frames");
+}
+
 }  // namespace
 
 TEST_F(WatchTest, AWatchSensorCountsOnlyForTheSightOfTheWatch) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 #include "mowbite_obstacles/ground.h"
@@ -121,6 +122,46 @@ bool Inside(const ViewSector& view, double x, double y, double radius) {
   const double span = Turn(view.angle_left - view.angle_right);
   const double at = Turn(std::atan2(dy, dx) - view.angle_right);
   return at - margin >= 0.0 && at + margin <= span;
+}
+
+std::string TrackerConfig::Problem() const {
+  struct Range {
+    const char* name;
+    double value;
+    double least;
+    double most;
+  };
+  // Where 0 would switch a check off, the least is above it.
+  const Range ranges[] = {
+      {"min_score_person", min_score_person, 0.0, 1.0},
+      {"min_score_animal", min_score_animal, 0.0, 1.0},
+      {"min_score_object", min_score_object, 0.0, 1.0},
+      {"match_distance", match_distance, 0.0, 10.0},
+      {"match_max", match_max, 0.0, 10.0},
+      {"living_speed", living_speed, 0.0, 10.0},
+      {"object_speed", object_speed, 0.0, 10.0},
+      {"free_seen", free_seen, 0.1, 600.0},
+      {"track_timeout", track_timeout, 1.0, 3600.0},
+      {"candidate_timeout", candidate_timeout, 0.1, 600.0},
+      {"pose_gap", pose_gap, 0.01, 10.0},
+      {"stale", stale, 0.1, 10.0},
+      {"stop_living_ahead", stop_living_ahead, 0.1, 10.0},
+      {"stop_living_margin", stop_living_margin, 0.0, 10.0},
+      {"stop_living_around", stop_living_around, 0.0, 10.0},
+      {"stop_object_ahead", stop_object_ahead, 0.1, 10.0},
+      {"stop_object_margin", stop_object_margin, 0.0, 10.0},
+      {"slow_ahead", slow_ahead, 0.0, 10.0},
+      {"zone_sigma", zone_sigma, 0.0, 10.0},
+      {"view_margin", view_margin, 0.0, 10.0},
+      {"zone_release", zone_release, 0.0, 10.0},
+  };
+  for (const Range& r : ranges) {
+    if (r.value >= r.least && r.value <= r.most) continue;
+    char text[96];
+    std::snprintf(text, sizeof(text), "%s is %g to %g, not %g", r.name, r.least, r.most, r.value);
+    return text;
+  }
+  return confirm_hits >= 1 && confirm_frames >= confirm_hits ? "" : "confirm_hits is 1 to confirm_frames";
 }
 
 Tracker::Tracker(TrackerConfig config) : config_(config) {}
