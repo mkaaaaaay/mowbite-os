@@ -3,8 +3,8 @@
 driver keeps motion and blade latched with FIRMWARE_INCOMPATIBLE until setup/firmware_measure opens its window. Every
 step of the stage runs as the app and the owner do it, with the inputs as flags of fake_tron. Without a variant every
 step passes, the step firmware writes the entry into the file of the setup program and asks mowbite-host for the
-restart. With MOWBITE_FW_VARIANT a board that fails: the run fails at the step that measures it, the steps before
-passed.
+restart; the same with the older pair of measurable_firmware (variant older_pair). With another MOWBITE_FW_VARIANT a
+board that fails: the run fails at the step that measures it, the steps before passed.
 
 Run in a sourced workspace: MOWBITE_FW_VARIANT=<variant> launch_test /ws/src/mowbite_sim/test/test_setup_firmware.py
 """
@@ -35,8 +35,9 @@ ORDER = [step["id"] for step in json.loads(SETUP["steps"])["steps"] if step.get(
 # The Tron as measured (T9), on firmware the driver does not list.
 BOARD = {"gps_fix": "fix", "real_rates": 1, "stop_latches": 1, "lift_latches": 1, "setpoint_hold": 3.6,
          "firmware": ["0.6.38", "0.6.34"]}
-# A board that fails: what it changes, and the step and reason it fails with.
+# What a variant changes, and the step and reason it fails with (none: it passes).
 VARIANTS = {
+    "older_pair": ({"firmware": ["0.6.36", "0.6.31"]}, None, None),
     "stop_delay": ({"stop_delay": 0.5}, "fw_stop_moving", "LIMIT"),
     "no_stop_latches": ({"stop_latches": 0}, "fw_latch", "LIMIT"),
     "clear_releases_held": ({"clear_releases_held": 1}, "fw_latch", "LIMIT"),
@@ -49,7 +50,7 @@ CHANGE, FAILS, REASON = VARIANTS[VARIANT] if VARIANT else ({}, None, None)
 FLAGGED = {**BOARD, **CHANGE}
 NODE = STEPS["fw_release"]["params"]["node"]
 CID = os.path.join(WORK, "cid")
-ENTRY_PREFIX = "0.6.38/0.6.34/"
+ENTRY_PREFIX = "/".join(FLAGGED["firmware"]) + "/"
 
 os.makedirs(DATA, exist_ok=True)
 with open(CID, "w") as f:

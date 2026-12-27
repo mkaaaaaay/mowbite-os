@@ -148,8 +148,10 @@ corrections from the expected source, otherwise `RTK_FLOAT`.
   (empty until known, then republished). Any other version latches `FIRMWARE_INCOMPATIBLE` and blocks drive and blade (a
   later matching report still requires a release); an empty list skips the check for that board. Set `firmware_source`
   in `hw/capabilities` to empty (not all boards have reported yet), `listed`, `older` (update required first),
-  `measured`, or `none`. A driver that only checks the major version (`xcore_driver`) leaves `firmware_source` empty;
-  the OS then only records a notice when firmware differs (section 5).
+  `measured`, or `none`. Older firmware owners may measure is named pair by pair (`tron_mcu`: `measurable_firmware`) and
+  reports `none`; name a pair only after comparing its board programs with the measured ones. A driver that only checks
+  the major version (`xcore_driver`) leaves `firmware_source` empty; the OS then only records a notice when firmware
+  differs (section 5).
 - **Safety measurement values:** Read the parameters `safety_measurement_date` and `failsafe_without_host` and publish
   them in `hw/capabilities` (`safety_measurement_date`, `failsafe_without_host_s`). The `summary` setup step writes them
   and verifies them after a restart (section 5); either both are set or neither is set (contract case `a`).

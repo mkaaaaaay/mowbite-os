@@ -93,6 +93,22 @@ std::optional<Version> ParseVersion(const std::string& text) {
   return Version{static_cast<uint8_t>(parts[0]), static_cast<uint8_t>(parts[1]), static_cast<uint8_t>(parts[2])};
 }
 
+std::vector<FirmwarePair> MeasurableFirmware(const std::vector<std::string>& entries,
+                                             std::vector<std::string>* malformed) {
+  std::vector<FirmwarePair> pairs;
+  for (const std::string& entry : entries) {
+    const size_t slash = entry.find('/');
+    const std::string cutter = entry.substr(0, slash);
+    const std::string chassis = slash == std::string::npos ? "" : entry.substr(slash + 1);
+    if (ParseVersion(cutter) && ParseVersion(chassis)) {
+      pairs.push_back({cutter, chassis});
+    } else if (malformed) {
+      malformed->push_back(entry);
+    }
+  }
+  return pairs;
+}
+
 std::vector<FirmwarePair> MeasuredFirmware(const std::vector<std::string>& entries, const std::string& device_hash,
                                            std::vector<std::string>* malformed, int* other_devices) {
   std::vector<FirmwarePair> pairs;
@@ -288,13 +304,15 @@ void McuControl::OnSetupMotion(bool active, double now) {
 bool McuControl::OnVersions(const VersionInfo& versions) {
   versions_ = versions;
   const FirmwarePair pair{VersionString(versions.cutter_board), VersionString(versions.chassis_board)};
+  const auto& measurable = config_.measurable_firmware;
   const auto& measured = config_.measured_firmware;
   if (VersionListed(config_.cutter_firmware, versions.cutter_board) &&
       VersionListed(config_.chassis_firmware, versions.chassis_board)) {
     firmware_source_ = FirmwareSource::kListed;
-  } else if (OlderThanListed(config_.cutter_firmware, versions.cutter_board) ||
-             OlderThanListed(config_.chassis_firmware, versions.chassis_board)) {
-    // Older firmware is never measured: an entry for it does not count.
+  } else if ((OlderThanListed(config_.cutter_firmware, versions.cutter_board) ||
+              OlderThanListed(config_.chassis_firmware, versions.chassis_board)) &&
+             std::find(measurable.begin(), measurable.end(), pair) == measurable.end()) {
+    // Not opened for a measurement: an entry of measured_firmware for it does not count.
     firmware_source_ = FirmwareSource::kOlder;
   } else if (!config_.device_hash.empty() && std::find(measured.begin(), measured.end(), pair) != measured.end()) {
     firmware_source_ = FirmwareSource::kMeasured;

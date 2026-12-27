@@ -326,6 +326,77 @@ TEST_F(MeasureTest, OlderFirmwareIsNeverMeasured) {
   EXPECT_FALSE(DrivesOrMows(0.5));
 }
 
+// One older pair opened for a measurement: the wheels of a listed blade board with an older chassis board.
+McuControlConfig OlderPairConfig(bool measured) {
+  McuControlConfig config = MeasureConfig();
+  config.measurable_firmware = {{"0.6.36", "0.6.31"}};
+  if (measured) config.measured_firmware = {{"0.6.36", "0.6.31"}, {"0.6.36", "0.6.30"}};
+  return config;
+}
+
+class OlderPairTest : public MeasureTest {
+ protected:
+  explicit OlderPairTest(bool measured = false) : MeasureTest(OlderPairConfig(measured)) {
+    versions_ = Versions("0.6.36", "0.6.31");
+    cutter_ = "0.6.36";
+    chassis_ = "0.6.31";
+  }
+};
+
+TEST_F(OlderPairTest, IsBlockedUntilTheMeasurementOpens) {
+  measure_ = false;
+  Run(0.1);
+  EXPECT_EQ(control_.Status(now_).firmware_source, FirmwareSource::kNone);
+  EXPECT_TRUE(control_.Status(now_).firmware_incompatible);
+  EXPECT_FALSE(DrivesOrMows(0.5));
+}
+
+TEST_F(OlderPairTest, TheSignalOpensTheWindowAndCapsEachWheel) {
+  Run(0.1);
+  EXPECT_TRUE(control_.Status(now_).measuring);
+  EXPECT_TRUE(DrivesOrMows(0.3, 0.3f, 0.5f));
+  ASSERT_FALSE(Moving().empty());
+  for (const auto& packet : Moving()) EXPECT_LE(FastestWheel(packet), kMeasureMaxWheelSpeed + 1e-6);
+}
+
+TEST_F(OlderPairTest, OnlyTheWholePairIsOpened) {
+  for (const auto& [cutter, chassis] : {std::pair{"0.6.36", "0.6.30"}, {"0.6.35", "0.6.31"}, {"0.6.38", "0.6.31"},
+                                        {"0.6.35", "0.6.34"}, {"0.6.34", "0.6.26"}}) {
+    control_.OnVersions(Versions(cutter, chassis));
+    EXPECT_EQ(control_.Status(now_).firmware_source, FirmwareSource::kOlder) << cutter << "/" << chassis;
+  }
+  control_.OnVersions(Versions("0.6.36", "0.6.34"));
+  EXPECT_EQ(control_.Status(now_).firmware_source, FirmwareSource::kListed);
+}
+
+class MeasuredOlderPairTest : public OlderPairTest {
+ protected:
+  MeasuredOlderPairTest() : OlderPairTest(true) {
+    measure_ = false;
+  }
+};
+
+TEST_F(MeasuredOlderPairTest, DrivesAfterItsMeasurement) {
+  Run(0.1);
+  EXPECT_EQ(control_.Status(now_).firmware_source, FirmwareSource::kMeasured);
+  EXPECT_TRUE(DrivesOrMows(0.3));
+}
+
+TEST_F(MeasuredOlderPairTest, AnEntryForAnotherOlderPairDoesNotCount) {
+  versions_ = Versions("0.6.36", "0.6.30");
+  Run(0.1);
+  EXPECT_EQ(control_.Status(now_).firmware_source, FirmwareSource::kOlder);
+  EXPECT_FALSE(DrivesOrMows(0.5));
+}
+
+TEST(MeasurableFirmware, TakesWholePairsOnly) {
+  std::vector<std::string> malformed;
+  const auto pairs = MeasurableFirmware(
+      {"0.6.36/0.6.31", "0.6.36", "0.6.36/", "/0.6.31", "0.6/0.6.31", "0.6.36/0.6.31/" + kHash, ""}, &malformed);
+  EXPECT_EQ(pairs, (std::vector<FirmwarePair>{{"0.6.36", "0.6.31"}}));
+  EXPECT_EQ(malformed.size(), 6u);
+}
+
 TEST_F(MeasureTest, ListedFirmwareIsNotCappedByTheSignal) {
   versions_ = Versions("0.6.36", "0.6.34");
   cutter_ = "0.6.36";
@@ -880,17 +951,21 @@ TEST_F(NoLastSetpointTest, WithoutItsLongestItIsRefused) {
 
 TEST(McuJournal, ConfigFromBeforeTheMeasurementReplays) {
   nlohmann::json j = McuControlConfig{};
+  j.erase("measurable_firmware");
   j.erase("measured_firmware");
   j.erase("device_hash");
   j.erase("silence_last_setpoint_max_s");
   const auto config = j.get<McuControlConfig>();
+  EXPECT_TRUE(config.measurable_firmware.empty());
   EXPECT_TRUE(config.measured_firmware.empty());
   EXPECT_TRUE(config.device_hash.empty());
   EXPECT_EQ(config.silence_last_setpoint_max_s, 0.0);
   McuControlConfig measured = MeasureConfig();
+  measured.measurable_firmware = {{"0.6.36", "0.6.31"}};
   measured.measured_firmware = {{"0.6.38", "0.6.34"}};
   measured.silence_last_setpoint_max_s = 5.0;
   const auto back = nlohmann::json(measured).get<McuControlConfig>();
+  EXPECT_EQ(back.measurable_firmware, measured.measurable_firmware);
   EXPECT_EQ(back.measured_firmware, measured.measured_firmware);
   EXPECT_EQ(back.device_hash, kHash);
   EXPECT_EQ(back.silence_last_setpoint_max_s, 5.0);

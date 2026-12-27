@@ -89,7 +89,10 @@ struct McuControlConfig {
   // check, motion and blade stay blocked until a version frame names a listed firmware; a release does not lift it.
   std::vector<std::string> cutter_firmware;
   std::vector<std::string> chassis_firmware;
-  // Pairs measured on this device, from measured_firmware of the driver (MeasuredFirmware). Not older than the lists.
+  // Pairs with a board older than its list an owner may measure (measurable_firmware); other older ones stay kOlder.
+  std::vector<FirmwarePair> measurable_firmware;
+  // Pairs measured on this device, from measured_firmware of the driver (MeasuredFirmware). An older one counts only
+  // while measurable_firmware names it.
   std::vector<FirmwarePair> measured_firmware;
   // sha256 (hex) of the id of this device; empty: no measurement opens.
   std::string device_hash;
@@ -227,6 +230,10 @@ const char* FirmwareSourceText(FirmwareSource source);
 
 // "major.minor.patch" with each part 0 to 255; nothing otherwise.
 std::optional<Version> ParseVersion(const std::string& text);
+
+// The pairs of measurable_firmware ("<cutter>/<chassis>"); entries of another form go to malformed.
+std::vector<FirmwarePair> MeasurableFirmware(const std::vector<std::string>& entries,
+                                             std::vector<std::string>* malformed = nullptr);
 
 // The pairs of measured_firmware ("<cutter>/<chassis>/<device_hash>", hash 64 lowercase hex) for device_hash, none
 // for an empty one. Entries of another form go to malformed, those of other devices are only counted.

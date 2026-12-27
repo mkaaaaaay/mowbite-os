@@ -475,7 +475,13 @@ class McuNode : public rclcpp::Node {
   void LoadMeasuredFirmware(tron::McuControlConfig& config, bool read_only) {
     const std::string id_file = declare_parameter("device_id_file", "");
     const std::vector<std::string> entries = declare_parameter("measured_firmware", std::vector<std::string>{});
+    const std::vector<std::string> older = declare_parameter("measurable_firmware", std::vector<std::string>{});
     if (read_only) return;
+    std::vector<std::string> not_pairs;
+    config.measurable_firmware = tron::MeasurableFirmware(older, &not_pairs);
+    for (const std::string& entry : not_pairs) {
+      RCLCPP_ERROR(get_logger(), "measurable_firmware entry '%s' is not <cutter>/<chassis>: ignored", entry.c_str());
+    }
     std::string error;
     if (!id_file.empty()) config.device_hash = DeviceHash(id_file, error);
     if (config.device_hash.empty()) {

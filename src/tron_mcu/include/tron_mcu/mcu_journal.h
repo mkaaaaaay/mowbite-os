@@ -46,6 +46,7 @@ inline void to_json(nlohmann::json& j, const McuControlConfig& c) {
   j["clear_min_interval_s"] = c.clear_min_interval_s;
   j["cutter_firmware"] = c.cutter_firmware;
   j["chassis_firmware"] = c.chassis_firmware;
+  j["measurable_firmware"] = c.measurable_firmware;
   j["measured_firmware"] = c.measured_firmware;
   j["device_hash"] = c.device_hash;
   j["stop_release"] = c.stop_release;
@@ -92,6 +93,7 @@ inline void from_json(const nlohmann::json& j, McuControlConfig& c) {
   j.at("clear_min_interval_s").get_to(c.clear_min_interval_s);
   c.cutter_firmware = FirmwareList(j, "cutter");
   c.chassis_firmware = FirmwareList(j, "chassis");
+  c.measurable_firmware = j.value("measurable_firmware", std::vector<FirmwarePair>{});
   c.measured_firmware = j.value("measured_firmware", std::vector<FirmwarePair>{});
   c.device_hash = j.value("device_hash", std::string());
   j.at("stop_release").get_to(c.stop_release);
@@ -122,7 +124,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BladeRequest, on, speed_percent, height_mm, l
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SubPacket, type, module, payload)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MotorInfo, rpm, current_raw, voltage_raw, temperature_c, status)
 
-static_assert(sizeof(McuControlConfig) == 384);
+static_assert(sizeof(McuControlConfig) == 408);
 static_assert(sizeof(SensorInfo) == 10);
 static_assert(sizeof(ImuCounts) == 18);
 static_assert(sizeof(VersionInfo) == 9);

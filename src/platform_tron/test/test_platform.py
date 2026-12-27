@@ -275,6 +275,8 @@ def test_the_driver_checks_the_firmware_against_the_measured_stands():
         mcu = yaml.safe_load(f)["tron_mcu"]["ros__parameters"]
     assert mcu["cutter_firmware"] == ["0.6.36"]
     assert mcu["chassis_firmware"] == ["0.6.34"]
+    # The one older pair owners may measure: factory state of autumn 2025 (vendor stand 1.1.1).
+    assert mcu["measurable_firmware"] == ["0.6.36/0.6.31"]
     assert "expected_cutter_version" not in mcu and "expected_chassis_version" not in mcu
 
 
