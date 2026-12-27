@@ -214,7 +214,8 @@ TEST(Steps, AChoiceWritesOnlyDimensionsBatteryAndCharge) {
   list["restart"] = "self";
   json& variant = list["steps"][0];
   variant["value_params"] = {{"rebuilt", {{"mowbite_logic", {{"geometry.robot_width", 0.6},
-                                                             {"battery_empty_voltage", 24.0}}},
+                                                             {"battery_empty_voltage", 24.0},
+                                                             {"show_robot_shape", false}}},
                                           {"mowbite_localization", {{"antenna_height", 0.3}}}}}};
   std::string why;
   const auto read = ParseSteps(list, &why);
@@ -240,6 +241,8 @@ TEST(Steps, AChoiceWritesOnlyDimensionsBatteryAndCharge) {
   refused({{"mowbite_logic", {{"geometry.robot_width", 30.0}}}});
   refused({{"mowbite_logic", {{"battery_empty_voltage", -1.0}}}});
   refused({{"mowbite_logic", {{"battery_empty_voltage", "24"}}}});
+  refused({{"mowbite_logic", {{"show_robot_shape", 0}}}});
+  refused({{"mowbite_logic", {{"docking_direct", true}}}});
 
   json other = list;
   other["steps"][0]["value_params"] = {{"older", json::object()}};

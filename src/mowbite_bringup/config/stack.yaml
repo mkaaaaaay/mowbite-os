@@ -139,6 +139,8 @@ mowbite_logic:
     battery_full_voltage: <platform>
     battery_low_window: 20.0
     dock_charge_voltage: <platform>
+    # The app shows how the mower of the platform looks (geometry.robot_shape); false on another mower with its board.
+    show_robot_shape: true
     # localization/pose older than this (s) counts as lost: accuracy 999, GPS 0.
     pose_timeout: 2.0
     # s without a sign of the follower (it sends feedback every 0.5 s) while it has a path: the logic ends the path

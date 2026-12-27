@@ -171,6 +171,7 @@ class TestMigrate(unittest.TestCase):
             self.assertAlmostEqual(settings[key]["value"], value, places=6, msg=key)
             self.assertTrue(settings[key]["stored"], key)
             self.assertIsNone(settings[key]["confirmed"], key)
+        self.assertIn("bumper_left", [part["id"] for part in settings["robot_shape"]["value"]])
         ntrip = os.path.join(DATA, "ntrip.yaml")
         self.assertEqual(stat.S_IMODE(os.stat(ntrip).st_mode), 0o600)
         # The lock stays shut: no date of a safety measurement came over.

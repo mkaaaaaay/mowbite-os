@@ -55,7 +55,8 @@ with open(FLAGS, "w") as f:
     json.dump({"gps_fix": "fix"}, f)
 os.makedirs(DATA, exist_ok=True)
 with open(MOWER, "w") as f:
-    f.write("xcore_driver:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n")
+    f.write("xcore_driver:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
+            "mowbite_logic:\n  ros__parameters:\n    show_robot_shape: false\n")
 with open(EXTRA, "w") as f:
     f.write("mowbite_logic:\n  ros__parameters:\n    gps_wait_time: 2.0\n")
 
@@ -197,6 +198,10 @@ class TestNx60iGoingHome(unittest.TestCase):
         after = board()
         self.assertLess(math.hypot(after["x"] - before["x"], after["y"] - before["y"]), 0.01, (before, after))
         set_flags()
+
+    def test_4b_another_mower_does_not_look_like_the_nx60i(self):
+        answer = self.probe.rpc("robot.geometry.get")
+        self.assertEqual(answer["result"]["settings"]["robot_shape"]["value"], [])
 
     def test_5_rain_mode_without_a_rain_sensor_is_told_once(self):
         p = self.probe

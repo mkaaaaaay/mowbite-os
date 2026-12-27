@@ -233,7 +233,9 @@ Geometry LogicNode::FactoryGeometry() {
                      {"points", points_of(name + ".points")},
                      {"closed", declare_parameter(name + ".closed", true)}});
   }
-  if (!shape.empty()) factory["robot_shape"] = std::move(shape);
+  // Another mower with the board of the platform does not look like the platform's.
+  const bool show = declare_parameter("show_robot_shape", true);
+  if (show && !shape.empty()) factory["robot_shape"] = std::move(shape);
   // The calibrated keys the calibration drive leaves as the platform has them.
   const auto fixed = declare_parameter(std::string("geometry.") + kCalibrationFixed, std::vector<std::string>());
   if (!fixed.empty()) factory[kCalibrationFixed] = fixed;

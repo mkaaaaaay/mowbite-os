@@ -17,6 +17,8 @@ steps:
     check: choice
     from: profiles
     params: {name: model, values: [own]}
+    # The sketch in geometry.yaml is the one of the NX series.
+    value_params: {own: {mowbite_logic: {show_robot_shape: false}}}
     value_texts:
       own:
         de:

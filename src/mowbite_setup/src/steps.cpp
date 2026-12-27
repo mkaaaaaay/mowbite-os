@@ -683,6 +683,7 @@ std::string LoadImage(const std::string& folder, const std::string& name, std::s
 }
 
 bool MayWrite(const std::string& node, const std::string& key, const json& value) {
+  if (node == "mowbite_logic" && key == "show_robot_shape") return value.is_boolean();
   if (!value.is_number() || !std::isfinite(value.get<double>()) || value.get<double>() < 0) return false;
   if (node == "mowbite_localization") return key == "antenna_height";
   if (node != "mowbite_logic") return false;

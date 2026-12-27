@@ -96,8 +96,8 @@ def profiles(home):
 
 def expanded(steps, home):
     """The step list with the profiles (profiles()) in front of the values of a step with from: profiles, with their
-    texts in value_texts, their parameters in value_params, empty ones as well (a step with value_params is the choice
-    of the mower), and their required steps in value_required."""
+    texts in value_texts, their parameters in value_params next to those of the list, empty ones as well (a step with
+    value_params is the choice of the mower), and their required steps in value_required."""
     for step in steps.get("steps") or []:
         source = step.pop("from", None) if isinstance(step, dict) else None
         if source is None:
@@ -108,7 +108,8 @@ def expanded(steps, home):
         params = step.get("params") or {}
         step["params"] = {**params, "values": [value for value, *_ in choices] + (params.get("values") or [])}
         step["value_texts"] = {**{value: texts for value, texts, *_ in choices}, **(step.get("value_texts") or {})}
-        step["value_params"] = {value: parameters for value, _, parameters, _ in choices}
+        step["value_params"] = {**{value: parameters for value, _, parameters, _ in choices},
+                                **(step.get("value_params") or {})}
         step["value_required"] = {value: required for value, *_, required in choices if required}
     return steps
 
