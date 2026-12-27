@@ -291,7 +291,7 @@ class SetupProgram(unittest.TestCase):
                 outside = [point for point in points if not inside(body, *point, 0.001)]
                 self.assertFalse(outside, (platform, name))
             self.assertLessEqual(total, limits["shape_points"], platform)
-        self.assertEqual(shaped, ["tron"])
+        self.assertEqual(shaped, ["nx60i", "tron"])
 
 
 if __name__ == "__main__":
