@@ -539,7 +539,7 @@ Step fields:
 | `value_texts`, `value_params`, `value_required` | for `choice`: labels, parameters written per answer, and steps that may not be skipped |
 | `from` | set to `profiles` to offer profiles from `profiles/` first |
 | `confirm` | items the user must tick first (`x-setup.points` or custom entries with texts), valid only on steps started via `setup.start`; wheel steps confirm `raised` and `hand_at_stop`, `ground` confirms `area_clear`, and `blade` confirms `blade_removed` and `hand_at_stop` |
-| `needs`, `skippable`, `skip_reasons` | prerequisite steps; `skippable: false` for mandatory steps; `skip_reasons` allowed only when `skippable` is true |
+| `needs`, `skippable`, `skip_reasons` | prerequisite steps; `skippable: false` for mandatory steps; `input`, `imu` and the firmware steps are always mandatory; `skip_reasons` allowed only when `skippable` is true |
 | `texts`, `note` | `de`/`en` strings (`name`, `help`, `fix`) where the check has no built-in text; `note` is a `de`/`en` text appended to `help`, e.g. on `dock_test` of a mower without `hw/obstacles`: it stops for people only once the bumper hits |
 | `image`, `accent`, `symbol`, `mark` | `image`: single-color SVG (max 64 KiB; no text, scripts, `on...` attributes, styles, `href`, `<image>`, `<use>`, or `url(`); `accent` only alongside `image`; `symbol` from `x-setup.symbols`; `mark`: part IDs from `robot_shape` |
 | `open` | target app screen to open |
@@ -575,8 +575,8 @@ Step categories:
   pass. Commands are capped at 0.1 m/s and 0.4 rad/s; the app that started the step calls `setup.keep` at least every
   second, from any other client it is refused (`NOT_STARTER`). If lifting the mower onto blocks triggers its lift
   sensor, explain in `note` how to support it.
-- **`ground`:** Straight drive, turn, stop, and bumper test on the lawn (`bumper_direction` indicates where the bumper
-  sits). Requires an RTK fix and passed `wheels` steps; capped at 0.3 m/s and 0.4 rad/s.
+- **`ground`:** Straight drive, turn, stop, and bumper test on the lawn (`bumper_direction` is the side the bumper
+  is measured to switch from). Requires an RTK fix and passed `wheels` steps; capped at 0.3 m/s and 0.4 rad/s.
 - **`blade`:** Run with the blade disc removed: on/off, lease expiry, silence with blade running, stop, lift, and
   bumper. The first run writes `allow_blade` and restarts the OS. Take time bounds from measurements (Tron: all within
   1.0 s).
