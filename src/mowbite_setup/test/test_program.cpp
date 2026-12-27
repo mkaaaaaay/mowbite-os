@@ -633,6 +633,24 @@ TEST(Program, TheEmergencyOfACheckedInputIsReleasedOnceItIsFree) {
   EXPECT_EQ(bench.releases[2].second.latch_count, 2u);
 }
 
+// An emergency from before the start hides every press: the part ends open, without the question whose yes would call
+// the sensor dead and close the lock.
+TEST(Program, AnEmergencyFromBeforeTheStartIsNoDeadInput) {
+  ReleaseBench bench;
+  bench.Latch(bench.stop);
+  ASSERT_EQ(bench.Refused(bench.Start("stop")), "");
+  bench.Run(1);
+  EXPECT_EQ(bench.StepState("stop")["blocked"][0]["reason"], "EMERGENCY");
+  bench.hardware.stop = true;
+  bench.Run(1);
+  bench.hardware.stop = false;
+  bench.Run(9);
+  const json step = bench.StepState("stop");
+  EXPECT_EQ(step["state"], "open");
+  EXPECT_EQ(step["result"]["reason"], "NOT_DONE");
+  EXPECT_TRUE(bench.releases.empty());
+}
+
 TEST(Program, AnInputLetGoEarlyWaitsItsTimeBeforeTheRelease) {
   ReleaseBench bench;
   ASSERT_EQ(bench.Refused(bench.Start("stop")), "");
@@ -1106,6 +1124,19 @@ TEST(Program, AnImuTheWrongWayRoundFails) {
     ASSERT_EQ(bench.Refused(bench.Start("imu")), "");
     bench.Run(3.3);
     EXPECT_EQ(bench.StepState("imu")["result"]["reason"], "NO_DATA");
+  }
+  {
+    // Still tilted from the part before: no move of the next one could count, so nothing is asked.
+    Bench bench;
+    ASSERT_EQ(bench.Refused(bench.Start("imu")), "");
+    bench.Run(0.8);
+    bench.imu.ax = 9.81 * std::sin(15 * M_PI / 180);
+    bench.imu.az = 9.81 * std::cos(15 * M_PI / 180);
+    bench.Run(13);
+    const json step = bench.StepState("imu");
+    EXPECT_EQ(step["parts"][0]["state"], "ok");
+    EXPECT_EQ(step["state"], "open");
+    EXPECT_EQ(step["result"]["reason"], "NOT_DONE");
   }
   {
     Bench bench;

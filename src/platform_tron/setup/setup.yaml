@@ -1,7 +1,7 @@
 # The steps of the setup program of the Tron (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image. mark names parts of robot_shape (geometry.yaml).
-catalog: 12
+catalog: 13
 # hardware, blade and summary restart the OS: mowbite-host restarts the service (host.restart_os).
 restart: host
 steps:
@@ -302,6 +302,13 @@ steps:
     stage: position
     check: position
     symbol: antenna
+  # Ahead of the wheels: they turn and are judged with the track.
+  - id: dimensions
+    stage: dimensions
+    check: geometry
+    params:
+      keys: [robot_width, robot_front, robot_rear, mower_width, blade_ahead, blade_offset, antenna_x, antenna_y, track]
+    mark: [outline]
   # With the mower jacked up, the inputs checked standing: the wheels, then how they stop. stop_max of silence:
   # the board of the Tron stops 0.15 to 0.28 s after the last setpoint.
   - id: wheels
@@ -379,12 +386,6 @@ steps:
     check: summary
     params: {node: tron_mcu}
     confirm: [seen_myself]
-  - id: dimensions
-    stage: dimensions
-    check: geometry
-    params:
-      keys: [robot_width, robot_front, robot_rear, mower_width, blade_ahead, blade_offset, antenna_x, antenna_y, track]
-    mark: [outline]
   - id: station
     stage: station
     check: done_when

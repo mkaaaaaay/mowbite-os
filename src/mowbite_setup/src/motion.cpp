@@ -608,7 +608,7 @@ void Program::TickDrive(double now, double wall) {
                   {{"speed", Rounded(std::max(std::abs(left_), std::abs(right_)), 1000)}}, now, wall);
       } else if (hardware_.emergency_reason == 0) {
         EnterDrive(Drive::kArm, now, wall);
-      } else if (!own_ || elapsed > kReleaseWithin) {
+      } else if (ReleaseLate(now)) {
         DriveFail("NOT_RELEASED", "The emergency stays: " +
                                       mowbite_api::EmergencyNames(static_cast<int>(hardware_.emergency_reason)),
                   json::object(), now, wall);
@@ -654,6 +654,16 @@ void Program::TickDrive(double now, double wall) {
       TickGoOn(now, wall);
       return;
   }
+}
+
+bool Program::ReleaseLate(double now) {
+  Run& run = *run_;
+  if (!own_) return true;
+  if (!own_->held && !own_->role.empty() && Signal(own_->role)) {
+    run.released = now;
+    return now - run.drive_began > mowbite_api::kSetupPressedTime;
+  }
+  return now - std::max(run.drive_began, run.released) > kReleaseWithin;
 }
 
 bool Program::CanGoOn(const Step& step) {

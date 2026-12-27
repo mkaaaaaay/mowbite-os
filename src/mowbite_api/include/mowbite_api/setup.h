@@ -143,11 +143,13 @@ const std::vector<SetupName>& SetupWheelValues();
 // kSetupPressedTime ends it open with NOT_DONE.
 const SetupName& SetupPressed();
 const std::vector<SetupName>& SetupPressedValues();
-constexpr double kSetupPressedTime = 30.0;
+constexpr double kSetupPressedTime = 120.0;
 // The question after an emergency of a press that a step stop_moving, ground or blade released itself, in inputs[] of
 // the step, and the values setup.answer takes: nothing moves until yes; no or no answer within kSetupPressedTime
 // ends the step open with STOPPED.
 const SetupName& SetupGoOn();
+// Its texts after the last press of a step stop_moving.
+const SetupName& SetupGoOnLast();
 const std::vector<SetupName>& SetupGoOnValues();
 // Whether a step of this check that fails with this reason of SETUP_STEP closes the lock.
 bool SetupClosesLock(const std::string& check, const std::string& reason);

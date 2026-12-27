@@ -27,7 +27,7 @@ constexpr double kArmZero = 0.3;
 constexpr double kServiceWait = 2.0;
 // The emergency of the trigger stands within this time once the wheels or the blade have to stand still no longer (s).
 constexpr double kLatchWait = 2.0;
-// The release of the program ends that emergency within this time (s).
+// The release of the program ends that emergency within this time once its input is free (s).
 constexpr double kReleaseWithin = 10.0;
 // A blade step of the firmware measurement with the blade off the mower: the logic keeps the blade order this long
 // after an emergency of the inputs of the board alone, so that the board has to stop the blade (s, decision of the

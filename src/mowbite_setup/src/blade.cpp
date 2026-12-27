@@ -233,7 +233,7 @@ void Program::TickBlade(double now, double wall) {
         started_again("before the release");
       } else if (hardware_.emergency_reason == 0) {
         EnterDrive(Drive::kArm, now, wall);
-      } else if (!own_ || elapsed > kReleaseWithin) {
+      } else if (ReleaseLate(now)) {
         DriveFail("NOT_RELEASED", "The emergency stays: " +
                                       mowbite_api::EmergencyNames(static_cast<int>(hardware_.emergency_reason)),
                   json::object(), now, wall);

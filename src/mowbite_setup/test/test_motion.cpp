@@ -813,7 +813,7 @@ TEST(Motion, OneWheelStandsAfterItsTurnAndNoAnswerIsNotDone) {
   ASSERT_EQ(none.Start("wheels"), "");
   ASSERT_TRUE(until_asked(none));
   const double asked = none.now;
-  const json failed = none.RunToEnd(45);
+  const json failed = none.RunToEnd(mowbite_api::kSetupPressedTime + 15);
   EXPECT_EQ(failed["reason"], "NOT_DONE") << failed.dump();
   EXPECT_GT(none.now - asked, 10 + mowbite_api::kSetupPressedTime - 1);
   EXPECT_EQ(none.StepState("wheels")["state"], "open");
@@ -883,6 +883,7 @@ TEST(Motion, StopMovingTurnsAgainOnlyAfterTheAnswerToGoOn) {
   EXPECT_EQ(mower.hardware.emergency_reason, 0u);
   EXPECT_TRUE(mower.StandsFor(5));
   ASSERT_TRUE(mower.program.running());
+  EXPECT_EQ(mower.GoOnInput("stop_moving")["texts"], mowbite_api::Texts(mowbite_api::SetupGoOn().texts));
   ASSERT_EQ(mower.GoOn("yes"), "");
   bool turned = false;
   for (const double end = mower.now + 3; mower.now < end && !turned;) {
@@ -893,6 +894,8 @@ TEST(Motion, StopMovingTurnsAgainOnlyAfterTheAnswerToGoOn) {
   mower.PressWhileTurning(2, &Hardware::bumper_left, "COLLISION", 0.1);
   ASSERT_TRUE(mower.RunToGoOn(10)) << mower.StepState("stop_moving").dump();
   EXPECT_TRUE(mower.StandsFor(2));
+  // The last answer of the step says that one short move is left.
+  EXPECT_EQ(mower.GoOnInput("stop_moving")["texts"], mowbite_api::Texts(mowbite_api::SetupGoOnLast().texts));
   ASSERT_EQ(mower.GoOn("yes"), "");
   const json end = mower.RunToEnd(20);
   ASSERT_FALSE(end.is_null());
@@ -1411,6 +1414,25 @@ TEST(Ground, AfterAPressItStandsUntilTheAnswerToGoOn) {
 }
 
 // yes of another client moves nothing and leaves the question to the one that started the step; its no ends it.
+// The mower stands against the obstacle: the user has the time to take it off, and only then the release counts.
+TEST(Ground, ABumperStillAgainstTheObstacleWaitsForTheUser) {
+  for (const double pressed : {40.0, mowbite_api::kSetupPressedTime + 5}) {
+    Mower mower(true, GroundList().c_str());
+    mower.PutOnGround();
+    ASSERT_EQ(mower.Start("ground", json::array({"area_clear"})), "");
+    mower.PressOnGround(3, &Hardware::stop, Bit("STOP"));
+    const size_t ends = mower.ends.size();
+    mower.PressOnGround(4, &Hardware::bumper_left, Bit("COLLISION"), pressed);
+    const json end = mower.EndSince(ends, 20);
+    ASSERT_FALSE(end.is_null());
+    const bool long_ago = pressed > mowbite_api::kSetupPressedTime;
+    EXPECT_EQ(end["state"], long_ago ? "failed" : "ok") << end.dump();
+    if (long_ago) {
+      EXPECT_EQ(end["reason"], "NOT_RELEASED");
+    }
+  }
+}
+
 TEST(Ground, OnlyTheClientThatStartedItLetsItGoOn) {
   const Caller other{"tablet", "anna"};
   for (const char* answer : {"yes", "no"}) {

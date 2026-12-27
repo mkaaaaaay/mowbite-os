@@ -41759,7 +41759,7 @@
         "texts": {
           "de": {
             "fix": "Schließe die genannten Schritte ab.",
-            "help": "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch die vom Messer.",
+            "help": "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch die fürs Messer.",
             "name": "Erst die anderen Prüfungen"
           },
           "en": {
@@ -42313,7 +42313,7 @@
         "texts": {
           "de": {
             "fix": "Schließe die genannten Schritte ab.",
-            "help": "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch die vom Messer.",
+            "help": "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch die fürs Messer.",
             "name": "Erst die anderen Prüfungen"
           },
           "en": {
@@ -46750,12 +46750,12 @@
         "texts": {
           "de": {
             "fix": "Steht der Motor nicht rechtzeitig oder läuft er unerwartet wieder an, lass den Mäher nicht mähen und prüfe Platine und Motor.",
-            "help": "Die Messerscheibe ist ab. Der Motor läuft mehrmals an und wird auf verschiedene Weise gestoppt: durch Abschalten, ohne Verlängerung, ohne Steuerung, dann mit STOP-Taste, Anheben und Stoßfänger. Er muss jedes Mal rechtzeitig stehen. Nach den automatischen Stopps läuft er von selbst wieder an. Das gehört zum Test. Nur wenn du ihn selbst gestoppt hast, wartet er, bis du auf „Weiter“ tippst. Fass den Motor erst an, wenn der Schritt beendet ist.",
+            "help": "Die Messerscheibe ist ab. Der Motor läuft mehrmals an und wird auf verschiedene Weise gestoppt: durch Abschalten, ohne Verlängerung, ohne Steuerung und zum Schluss von dir, wie angezeigt. Er muss jedes Mal rechtzeitig stehen. Nach den automatischen Stopps läuft er von selbst wieder an. Das gehört zum Test. Nur wenn du ihn selbst gestoppt hast, wartet er, bis du auf „Weiter“ tippst. Fass den Motor erst an, wenn der Schritt beendet ist.",
             "name": "Messer"
           },
           "en": {
             "fix": "If the motor doesn't stop in time or starts again unexpectedly, don't let it mow. Check the board and motor.",
-            "help": "The blade disc is off. The motor starts several times and is stopped in different ways: by switching it off, when the timer expires, when the controller goes silent, then with the STOP button, by lifting the mower, and with the bumper. It must stop in time each time. After the automatic stops, it starts again on its own. This is part of the test. If you stopped it yourself, it waits until you tap \"Go on\". Don't touch the motor until the step is finished.",
+            "help": "The blade disc is off. The motor starts several times and is stopped in different ways: by switching it off, when the timer expires, when the controller goes silent, and at the end by you, as shown. It must stop in time each time. After the automatic stops, it starts again on its own. This is part of the test. If you stopped it yourself, it waits until you tap \"Go on\". Don't touch the motor until the step is finished.",
             "name": "Blade"
           }
         },
@@ -47662,12 +47662,12 @@
         "texts": {
           "de": {
             "fix": "Stimmt eine Richtung nicht, ist der Sensor anders eingebaut als eingestellt. Prüfe dann die Einbaulage in den Einstellungen der Plattform.",
-            "help": "Kippe und drehe den Mäher von Hand, wie angezeigt. So zeigt sich, ob der Sensor richtig herum eingebaut ist.",
+            "help": "Kippe und drehe den Mäher von Hand, wie angezeigt. So zeigt sich, ob der Sensor richtig herum eingebaut ist. Steht danach noch ein Notaus an, hebe ihn in der App auf.",
             "name": "Lagesensor"
           },
           "en": {
             "fix": "If a direction is wrong, the sensor is mounted another way than set: check its mounting in the settings of the platform.",
-            "help": "Tilt and turn the mower by hand as shown. This shows whether the sensor is mounted the right way round.",
+            "help": "Tilt and turn the mower by hand as shown. This shows whether the sensor is mounted the right way round. If an emergency stop is still on afterwards, release it in the app.",
             "name": "Motion sensor"
           }
         },
@@ -48751,7 +48751,7 @@
         "params": {
           "answer_time": {
             "default": 10.0,
-            "description": "The part one_wheel turns the wheel at most this long while it waits for the answer, then it stands and the answer is taken for 30 s more",
+            "description": "The part one_wheel turns the wheel at most this long while it waits for the answer, then it stands and the answer is taken for 120 s more",
             "max": 10.0,
             "min": 3.0,
             "required": false,
@@ -49083,6 +49083,21 @@
     },
     "go_on": {
       "description": "Whether the step goes on after an emergency of a press that it released itself",
+      "last": {
+        "description": "go_on after the last press of a step stop_moving: one short move is left",
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "Der Stopp ist wieder gelöst. Tippe noch einmal auf Weiter. Der Mäher bewegt sich dann kurz, danach ist der Schritt fertig.",
+            "name": "Weiter?"
+          },
+          "en": {
+            "fix": "",
+            "help": "The stop is cleared. Tap Go on once more. Then the mower moves briefly, and the step is done.",
+            "name": "Go on?"
+          }
+        }
+      },
       "texts": {
         "de": {
           "fix": "",
@@ -49095,7 +49110,7 @@
           "name": "Go on?"
         }
       },
-      "time": 30.0,
+      "time": 120.0,
       "values": {
         "no": {
           "description": "The step ends open with STOPPED",
@@ -49138,12 +49153,12 @@
         "texts": {
           "de": {
             "fix": "",
-            "help": "Der Mäher fährt langsam gegen etwas Schweres mit Polster. Halte es nicht mit der Hand fest.",
+            "help": "Der Mäher fährt langsam gegen etwas Schweres mit Polster. Halte es nicht mit der Hand fest. Nimm das Hindernis danach weg, damit der Stoßfänger wieder frei ist.",
             "name": "Stoßfänger"
           },
           "en": {
             "fix": "",
-            "help": "The mower drives slowly against something heavy and padded. Do not hold it by hand.",
+            "help": "The mower drives slowly against something heavy and padded. Do not hold it by hand. Take it away afterwards, so that the bumper is free again.",
             "name": "Bumper"
           }
         }
@@ -49519,7 +49534,7 @@
           "name": "Did you do it?"
         }
       },
-      "time": 30.0,
+      "time": 120.0,
       "values": {
         "no": {
           "description": "The action was not done: the step ends open with NOT_DONE",
@@ -49574,12 +49589,12 @@
         "texts": {
           "de": {
             "fix": "Kommt kein Haken, prüfe die Schalter des Stoßfängers und ihre Kabel und versuche es dann erneut.",
-            "help": "Drücke den Stoßfänger ein, bis der Haken kommt, und lass dann los.",
+            "help": "Drücke den Stoßfänger ein, bis der Notaus auslöst. Der Haken erscheint, sobald du loslässt.",
             "name": "Stoßfänger"
           },
           "en": {
             "fix": "No tick: check the switches of the bumper and their cables, then try again.",
-            "help": "Press the bumper in until the tick comes, then let go.",
+            "help": "Press the bumper in until the emergency stop triggers. The checkmark appears once you let go.",
             "name": "Bumper"
           }
         }
@@ -49592,12 +49607,12 @@
         "texts": {
           "de": {
             "fix": "Kommt kein Haken, prüfe den linken Schalter des Stoßfängers und sein Kabel und versuche es dann erneut.",
-            "help": "Drücke den Stoßfänger links ein, bis der Haken kommt, und lass dann los.",
+            "help": "Drücke den Stoßfänger links ein, bis der Notaus auslöst. Der Haken erscheint, sobald du loslässt.",
             "name": "Stoßfänger links"
           },
           "en": {
             "fix": "No tick: check the left switch of the bumper and its cable, then try again.",
-            "help": "Press the bumper in on the left until the tick comes, then let go.",
+            "help": "Press the bumper in on the left until the emergency stop triggers. The checkmark appears once you let go.",
             "name": "Bumper left"
           }
         }
@@ -49610,12 +49625,12 @@
         "texts": {
           "de": {
             "fix": "Kommt kein Haken, prüfe den rechten Schalter des Stoßfängers und sein Kabel und versuche es dann erneut.",
-            "help": "Drücke den Stoßfänger rechts ein, bis der Haken kommt, und lass dann los.",
+            "help": "Drücke den Stoßfänger rechts ein, bis der Notaus auslöst. Der Haken erscheint, sobald du loslässt.",
             "name": "Stoßfänger rechts"
           },
           "en": {
             "fix": "No tick: check the right switch of the bumper and its cable, then try again.",
-            "help": "Press the bumper in on the right until the tick comes, then let go.",
+            "help": "Press the bumper in on the right until the emergency stop triggers. The checkmark appears once you let go.",
             "name": "Bumper right"
           }
         }
@@ -49628,12 +49643,12 @@
         "texts": {
           "de": {
             "fix": "Kommt kein Haken, prüfe die Hebesensoren und ihre Kabel und versuche es dann erneut.",
-            "help": "Hebe den Mäher an, bis der Haken kommt, und setze ihn wieder ab.",
+            "help": "Hebe den Mäher an, bis der Notaus auslöst. Der Haken erscheint, sobald du ihn absetzt.",
             "name": "Anheben"
           },
           "en": {
             "fix": "No tick: check the lift sensors and their cables, then try again.",
-            "help": "Lift the mower until the tick comes, then put it down.",
+            "help": "Lift the mower until the emergency stop triggers. The checkmark appears once you put it down.",
             "name": "Lifting"
           }
         }
@@ -49735,7 +49750,7 @@
     "stages": {
       "blade": {
         "description": "The blade and its stops",
-        "order": 5,
+        "order": 6,
         "texts": {
           "de": {
             "fix": "",
@@ -49783,7 +49798,7 @@
       },
       "dimensions": {
         "description": "The dimensions of the mower",
-        "order": 8,
+        "order": 4,
         "texts": {
           "de": {
             "fix": "",
@@ -49815,7 +49830,7 @@
       },
       "ground": {
         "description": "Driving and stopping on the ground",
-        "order": 6,
+        "order": 7,
         "texts": {
           "de": {
             "fix": "",
@@ -49879,7 +49894,7 @@
       },
       "safety": {
         "description": "The summary of the safety checks",
-        "order": 7,
+        "order": 8,
         "texts": {
           "de": {
             "fix": "",
@@ -49927,7 +49942,7 @@
       },
       "wheels": {
         "description": "Wheels and stops with the mower jacked up",
-        "order": 4,
+        "order": 5,
         "texts": {
           "de": {
             "fix": "",
@@ -49968,12 +49983,12 @@
       "texts": {
         "de": {
           "fix": "",
-          "help": "Jetzt sollte sich nur ein Rad drehen. Gib an, welches sich dreht.",
+          "help": "Jetzt sollte sich nur ein Rad drehen. Gib an, welches sich dreht, von hinten gesehen.",
           "name": "Welches Rad dreht?"
         },
         "en": {
           "fix": "",
-          "help": "Only one wheel should turn now. Tell which one turns.",
+          "help": "Only one wheel should turn now. Tell which one turns, seen from behind.",
           "name": "Which wheel turns?"
         }
       },

@@ -602,6 +602,9 @@ class Program {
   std::optional<Refusal> AnswerGoOn(const Step& step, const json& params, double now, double wall, const Caller& by);
   // NOT_STARTER unless by started the running step.
   std::optional<Refusal> StarterRefused(const Caller& by) const;
+  // Whether the release of the emergency of a press takes too long: kReleaseWithin from its input free, which the user
+  // has kSetupPressedTime for.
+  bool ReleaseLate(double now);
   // Whether a step of this check can ask go_on.
   static bool CanGoOn(const Step& step);
   // Whether a step of this check can ask pressed.

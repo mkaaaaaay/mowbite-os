@@ -595,8 +595,9 @@ only override values that vary between mower models (`geometry.*`, battery and c
 never motion, blade, or safety limits. A profile remains an assumption until its safety measurement passes.
 
 Startup validates the step list and its images (`mowbite_setup_check`) and halts with `PLATFORM_CONFIG` on the first
-error. Any values copied from another mower belong in a `dimensions` stage step that the user confirms once measured
-(NX60i: `tron_values`).
+error. Do not ask the user to confirm values copied from another mower: the steps check them (tilt limit in `imu`,
+wheel radius, track and braking in `ground`), docking and the follower after the summary in `dock_test` and `mow`. The
+`dimensions` stage comes ahead of `wheels`, which is judged with the track; the summary waits for it.
 
 `test_setup.py` (`test_setup_<name>`) runs the step list against the setup node, excluding `inputs_assign`, `summary`,
 `platform`, `hardware`, steps that move wheels or blade, and steps marked `firmware`. Those are covered by

@@ -1828,8 +1828,9 @@ void Program::TickInput(double now, double wall) {
       }
       Fail("LINE_SILENT", "Only lines of the parts before switched, not " + silent.dump(), {{"lines", silent}}, now,
            wall);
-    } else if (run.phase == Phase::kSwitched || run.phase == Phase::kWatch) {
-      // The input came but did not end its part in time: nothing to ask, the part stays open.
+    } else if (run.phase != Phase::kArmed) {
+      // The input came but did not end its part in time, or it or an emergency from before stood all the time, over
+      // which no press shows: nothing to ask, the part stays open.
       Fail("NOT_DONE", "The input " + part.role + " or its emergency did not come back in time", json::object(), now,
            wall);
     } else if (run.other.empty()) {
@@ -1984,6 +1985,11 @@ void Program::TickImu(double now, double wall) {
   }
   const bool tilt_stop = part.move == "tilt_stop";
   if (now - run.part_began > step.Number("time")) {
+    if (run.phase == Phase::kRest) {
+      // It never stood level, or an emergency TILT from before stood all the time: no move could count.
+      Fail("NOT_DONE", "The mower did not stand level without an emergency TILT", json::object(), now, wall);
+      return;
+    }
     // Without an emergency TILT or a move the user may not have done it: the step asks.
     AskPressed(tilt_stop ? "NO_EMERGENCY" : "NOT_SEEN",
                tilt_stop ? json{{"limit", step.Number("time")}} : json::object(), now, wall);
@@ -2616,7 +2622,9 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
                         {"values", std::move(values)}});
     }
     if (CanGoOn(step)) {
-      const mowbite_api::SetupName& question = mowbite_api::SetupGoOn();
+      const bool last = is_run && step.check == "stop_moving" && run_->part + 1 >= step.parts.size() &&
+                        run_->round + 1 >= Rounds(step);
+      const mowbite_api::SetupName& question = last ? mowbite_api::SetupGoOnLast() : mowbite_api::SetupGoOn();
       json values = json::array();
       for (const auto& value : mowbite_api::SetupGoOnValues()) {
         values.push_back({{"id", value.id}, {"texts", mowbite_api::Texts(value.texts)}});

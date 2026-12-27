@@ -973,6 +973,9 @@ TEST(Catalog, TheChecksOfTheSetupProgram) {
     EXPECT_EQ(catalog["checks"][check.name]["reasons"], Json(check.reasons)) << check.name;
   }
   EXPECT_EQ(catalog["stages"].size(), SetupStages().size());
+  // The step list holds this order: the summary waits for the dimensions, and the wheels are judged with the track.
+  EXPECT_LT(catalog["stages"]["dimensions"]["order"], catalog["stages"]["wheels"]["order"]);
+  EXPECT_LT(catalog["stages"]["dimensions"]["order"], catalog["stages"]["safety"]["order"]);
   EXPECT_EQ(catalog["limits"]["steps"], kSetupMaxSteps);
   EXPECT_EQ(catalog["limits"]["image_bytes"], kSetupImageBytes);
   EXPECT_EQ(catalog["limits"]["shape_points"], kShapeMaxPoints);

@@ -145,7 +145,7 @@ std::vector<ReasonEntry> DriveBlocks() {
                  {List("steps", "The steps to pass first", Type::kString, false)},
                  Both({"Erst die anderen Prüfungen",
                        "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch "
-                       "die vom Messer.",
+                       "die fürs Messer.",
                        "Schließe die genannten Schritte ab."},
                       {"The other checks first",
                        "Before the mower drives on the ground, every other safety check has to pass, the one of the "
@@ -280,11 +280,11 @@ const std::vector<SetupName>& SetupStages() {
        Named("Firmware messen", "Measure firmware")},
       {"inputs", "Every safety input by hand", Named("Eingänge", "Inputs")},
       {"position", "Correction data and a fix", Named("Position", "Position")},
+      {"dimensions", "The dimensions of the mower", Named("Maße", "Dimensions")},
       {"wheels", "Wheels and stops with the mower jacked up", Named("Räder aufgebockt", "Wheels off the ground")},
       {"blade", "The blade and its stops", Named("Messer", "Blade")},
       {"ground", "Driving and stopping on the ground", Named("Fahren am Boden", "Driving on the ground")},
       {"safety", "The summary of the safety checks", Named("Sicherheit", "Safety")},
-      {"dimensions", "The dimensions of the mower", Named("Maße", "Dimensions")},
       {"station", "The docking station", Named("Dock", "Dock")},
       {"map", "The areas to mow", Named("Karte", "Map")},
       {"calibration", "The calibration drive", Named("Kalibrierfahrt", "Calibration drive")},
@@ -304,28 +304,34 @@ const std::vector<SetupRole>& SetupRoles() {
              "No tick: check plug and cable of the button, then try again."})},
        "stop", "STOP"},
       {{"lift", "The mower is lifted",
-        Both({"Anheben", "Hebe den Mäher an, bis der Haken kommt, und setze ihn wieder ab.",
+        Both({"Anheben", "Hebe den Mäher an, bis der Notaus auslöst. Der Haken erscheint, sobald du ihn absetzt.",
              "Kommt kein Haken, prüfe die Hebesensoren und ihre Kabel und versuche es dann erneut."},
-            {"Lifting", "Lift the mower until the tick comes, then put it down.",
+            {"Lifting", "Lift the mower until the emergency stop triggers. The checkmark appears once you put it "
+                        "down.",
              "No tick: check the lift sensors and their cables, then try again."})},
        "lift", "LIFT"},
       {{"bumper", "The bumper is pressed, on any side",
-        Both({"Stoßfänger", "Drücke den Stoßfänger ein, bis der Haken kommt, und lass dann los.",
+        Both({"Stoßfänger", "Drücke den Stoßfänger ein, bis der Notaus auslöst. Der Haken erscheint, sobald du "
+                            "loslässt.",
              "Kommt kein Haken, prüfe die Schalter des Stoßfängers und ihre Kabel und versuche es dann erneut."},
-            {"Bumper", "Press the bumper in until the tick comes, then let go.",
+            {"Bumper", "Press the bumper in until the emergency stop triggers. The checkmark appears once you let go.",
              "No tick: check the switches of the bumper and their cables, then try again."})},
        "bumper", "COLLISION"},
       {{"bumper_left", "The left side of the bumper, on platforms that tell the sides apart",
-        Both({"Stoßfänger links", "Drücke den Stoßfänger links ein, bis der Haken kommt, und lass dann los.",
+        Both({"Stoßfänger links", "Drücke den Stoßfänger links ein, bis der Notaus auslöst. Der Haken erscheint, "
+                                  "sobald du loslässt.",
              "Kommt kein Haken, prüfe den linken Schalter des Stoßfängers und sein Kabel und versuche es dann erneut."},
-            {"Bumper left", "Press the bumper in on the left until the tick comes, then let go.",
+            {"Bumper left", "Press the bumper in on the left until the emergency stop triggers. The checkmark appears "
+                            "once you let go.",
              "No tick: check the left switch of the bumper and its cable, then try again."})},
        "bumper", "COLLISION"},
       {{"bumper_right", "The right side of the bumper, on platforms that tell the sides apart",
-        Both({"Stoßfänger rechts", "Drücke den Stoßfänger rechts ein, bis der Haken kommt, und lass dann los.",
+        Both({"Stoßfänger rechts", "Drücke den Stoßfänger rechts ein, bis der Notaus auslöst. Der Haken erscheint, "
+                                   "sobald du loslässt.",
              "Kommt kein Haken, prüfe den rechten Schalter des Stoßfängers und sein Kabel und versuche es dann "
              "erneut."},
-            {"Bumper right", "Press the bumper in on the right until the tick comes, then let go.",
+            {"Bumper right", "Press the bumper in on the right until the emergency stop triggers. The checkmark "
+                             "appears once you let go.",
              "No tick: check the right switch of the bumper and its cable, then try again."})},
        "bumper", "COLLISION"},
   };
@@ -596,8 +602,9 @@ const std::vector<SetupName>& SetupGroundParts() {
             {"Press STOP", "The mower drives back towards the start. Press the STOP button now.", ""})},
       {"bumper", "Slowly in bumper_direction against a heavy, padded obstacle, until the bumper stops it",
        Both({"Stoßfänger", "Der Mäher fährt langsam gegen etwas Schweres mit Polster. Halte es nicht mit der Hand "
-                           "fest.", ""},
-            {"Bumper", "The mower drives slowly against something heavy and padded. Do not hold it by hand.", ""})},
+                           "fest. Nimm das Hindernis danach weg, damit der Stoßfänger wieder frei ist.", ""},
+            {"Bumper", "The mower drives slowly against something heavy and padded. Do not hold it by hand. Take it "
+                       "away afterwards, so that the bumper is free again.", ""})},
   };
   return parts;
 }
@@ -631,8 +638,9 @@ const std::vector<SetupName>& SetupBladeParts() {
 const SetupName& SetupWheelQuestion() {
   static const SetupName question = {
       "wheel", "Which wheel turns while the part one_wheel runs",
-      Both({"Welches Rad dreht?", "Jetzt sollte sich nur ein Rad drehen. Gib an, welches sich dreht.", ""},
-           {"Which wheel turns?", "Only one wheel should turn now. Tell which one turns.", ""})};
+      Both({"Welches Rad dreht?", "Jetzt sollte sich nur ein Rad drehen. Gib an, welches sich dreht, von hinten "
+                                  "gesehen.", ""},
+           {"Which wheel turns?", "Only one wheel should turn now. Tell which one turns, seen from behind.", ""})};
   return question;
 }
 
@@ -671,6 +679,17 @@ const SetupName& SetupGoOn() {
       Both({"Weiter?",
             "Der Stopp ist wieder gelöst. Der Mäher bewegt sich erst wieder, wenn du auf Weiter tippst.", ""},
            {"Go on?", "The stop is released again. The mower moves again only when you tap Go on.", ""})};
+  return question;
+}
+
+const SetupName& SetupGoOnLast() {
+  static const SetupName question = {
+      "go_on", "go_on after the last press of a step stop_moving: one short move is left",
+      Both({"Weiter?",
+            "Der Stopp ist wieder gelöst. Tippe noch einmal auf Weiter. Der Mäher bewegt sich dann kurz, danach ist "
+            "der Schritt fertig.", ""},
+           {"Go on?", "The stop is cleared. Tap Go on once more. Then the mower moves briefly, and the step is done.",
+            ""})};
   return question;
 }
 
@@ -818,12 +837,12 @@ const std::vector<SetupCheck>& SetupChecks() {
        {"NOT_SEEN", "WRONG_SIGN", "NO_EMERGENCY", "NO_DATA", "STOPPED", "INTERRUPTED", "NOT_DONE"},
        Both({"Lagesensor",
              "Kippe und drehe den Mäher von Hand, wie angezeigt. So zeigt sich, ob der Sensor richtig herum eingebaut "
-             "ist.",
+             "ist. Steht danach noch ein Notaus an, hebe ihn in der App auf.",
              "Stimmt eine Richtung nicht, ist der Sensor anders eingebaut als eingestellt. Prüfe dann die Einbaulage "
              "in den Einstellungen der Plattform."},
             {"Motion sensor",
              "Tilt and turn the mower by hand as shown. This shows whether the sensor is mounted the right way "
-             "round.",
+             "round. If an emergency stop is still on afterwards, release it in the app.",
              "If a direction is wrong, the sensor is mounted another way than set: check its mounting in the "
              "settings of the platform."})},
       {"position", "measure", true, true,
@@ -1062,7 +1081,7 @@ const std::vector<SetupCheck>& SetupChecks() {
         "NOT_DONE", "LOGIC_REFUSED", "RELEASED", "EMERGENCY", "NO_DATA", "STOPPED", "INTERRUPTED"},
        Both({"Messer",
              "Die Messerscheibe ist ab. Der Motor läuft mehrmals an und wird auf verschiedene Weise gestoppt: durch "
-             "Abschalten, ohne Verlängerung, ohne Steuerung, dann mit STOP-Taste, Anheben und Stoßfänger. Er muss "
+             "Abschalten, ohne Verlängerung, ohne Steuerung und zum Schluss von dir, wie angezeigt. Er muss "
              "jedes Mal rechtzeitig stehen. Nach den automatischen Stopps läuft er von selbst wieder an. Das gehört "
              "zum Test. Nur wenn du ihn selbst gestoppt hast, wartet er, bis du auf „Weiter“ tippst. Fass den Motor "
              "erst an, wenn der Schritt beendet ist.",
@@ -1070,8 +1089,8 @@ const std::vector<SetupCheck>& SetupChecks() {
              "prüfe Platine und Motor."},
             {"Blade",
              "The blade disc is off. The motor starts several times and is stopped in different ways: by switching it "
-             "off, when the timer expires, when the controller goes silent, then with the STOP button, by lifting the "
-             "mower, and with the bumper. It must stop in time each time. After the automatic stops, it starts again "
+             "off, when the timer expires, when the controller goes silent, and at the end by you, as shown. "
+             "It must stop in time each time. After the automatic stops, it starts again "
              "on its own. This is part of the test. If you stopped it yourself, it waits until you tap \"Go on\". "
              "Don't touch the motor until the step is finished.",
              "If the motor doesn't stop in time or starts again unexpectedly, don't let it mow. Check the board and "
@@ -1267,6 +1286,7 @@ Json SetupCatalog() {
                   {"time", kSetupPressedTime}};
   Json go_on = {{"description", SetupGoOn().text},
                 {"texts", Texts(SetupGoOn().texts)},
+                {"last", {{"description", SetupGoOnLast().text}, {"texts", Texts(SetupGoOnLast().texts)}}},
                 {"values", named(SetupGoOnValues())},
                 {"time", kSetupPressedTime}};
   Json delay = {{"description", SetupDelay().text},

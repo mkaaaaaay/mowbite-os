@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <set>
@@ -509,10 +510,11 @@ TEST(Summary, AResetWhoseFileIsNotWrittenIsTriedAgain) {
 
 TEST(Summary, TheDimensionsComeFirst) {
   json list = json::parse(kList);
-  list["steps"].push_back({{"id", "dimensions"},
-                           {"stage", "dimensions"},
-                           {"check", "geometry"},
-                           {"params", {{"keys", {"track"}}}}});
+  auto& steps = list["steps"];
+  const auto wheels = std::find_if(steps.begin(), steps.end(), [](const json& step) { return step["stage"] == "wheels"; });
+  const json dimensions = {
+      {"id", "dimensions"}, {"stage", "dimensions"}, {"check", "geometry"}, {"params", {{"keys", {"track"}}}}};
+  steps.insert(wheels, dimensions);
   Bench bench;
   bench.list = list.dump();
   bench.Boot();
