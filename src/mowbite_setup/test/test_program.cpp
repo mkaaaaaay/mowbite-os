@@ -1942,6 +1942,19 @@ TEST(Program, AStepThatEndsWhileLearningLeavesTheLearning) {
   both.Run(10.2);
   EXPECT_EQ(both.StepState("assign")["result"]["reason"], "AMBIGUOUS");
   EXPECT_EQ(both.Events()[0]["lines"], json::array({"GPIO1", "GPIO5"}));
+
+  // Tilted while learning: the restart waits for the release, and the steps tell what they wait for.
+  AssignBench tilted;
+  tilted.ToTheParts();
+  tilted.hardware.emergency_reason |= EmergencyBit("TILT");
+  tilted.Run(10.2);
+  EXPECT_EQ(tilted.StepState("assign")["result"]["reason"], "NO_LINE");
+  EXPECT_EQ(tilted.restarts, 1);
+  EXPECT_EQ(tilted.StepState("assign")["blocked"][0]["reason"], "EMERGENCY");
+  EXPECT_EQ(tilted.StepState("stop")["blocked"][0]["reason"], "EMERGENCY");
+  tilted.hardware.emergency_reason &= ~EmergencyBit("TILT");
+  tilted.Run(0.2);
+  EXPECT_EQ(tilted.restarts, 2);
 }
 
 // The record is lost while the driver learns: the learning of the program's own file goes, one a file kept by hand

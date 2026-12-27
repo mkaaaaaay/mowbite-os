@@ -749,17 +749,21 @@ void Program::LayerWritten(bool written, double now, double wall) {
 
 // Only a mower that stands and that no update holds, and never to get rid of an emergency: none may be on but the
 // one of learning itself.
-bool Program::RestartAllowed(double now) const {
-  // Without drivers there is no hw/status and nothing can move: the restart of the step hardware needs IDLE and the
-  // restart hold released, as mowbite-host asks for.
-  if (HoldRefused()) return false;
-  if (HardwareRestart() && !drivers_on_) return world_.state == "IDLE" && !world_.restart_held;
+uint32_t Program::ReasonsAgainstRestart() const {
   const uint32_t reason = hardware_.emergency_reason;
   const bool learning = (reason & LearningBit()) != 0;
   uint32_t allowed = learning ? LearningBit() | LatchBit() : 0;
   // Firmware the driver does not let drive stays latched over any restart.
   if ((reason & FirmwareBit()) != 0) allowed |= FirmwareBit() | LatchBit();
-  return Fresh(hardware_at_, now, kFresh) && world_.state == "IDLE" && (reason & ~allowed) == 0;
+  return reason & ~allowed;
+}
+
+bool Program::RestartAllowed(double now) const {
+  // Without drivers there is no hw/status and nothing can move: the restart of the step hardware needs IDLE and the
+  // restart hold released, as mowbite-host asks for.
+  if (HoldRefused()) return false;
+  if (HardwareRestart() && !drivers_on_) return world_.state == "IDLE" && !world_.restart_held;
+  return Fresh(hardware_at_, now, kFresh) && world_.state == "IDLE" && ReasonsAgainstRestart() == 0;
 }
 
 void Program::WantRestart() {
@@ -2431,7 +2435,13 @@ json Program::Blocked(const Step& step, double now) const {
   if (!world_.state.empty() && world_.state != "IDLE") add("BUSY", "The mower is in " + world_.state);
   // This step restarts the OS, so it does not go without the logic either.
   if (IsAssign(step) && world_.state.empty()) add("BUSY", "The state of the mower is not known yet");
-  if (learning_ && !run_) add("BUSY", "The driver learns its inputs");
+  if (learning_ && !run_) {
+    if (ReasonsAgainstRestart() != 0) {
+      add("EMERGENCY", "An emergency stands, the OS restarts once it is released");
+    } else {
+      add("BUSY", "The driver learns its inputs");
+    }
+  }
   if (!run_ && step.kind == "measure" && ValuesWait()) {
     if (layer_failed_ >= 0) {
       add("STORAGE_NOT_WRITABLE", kLayerNotWritten);

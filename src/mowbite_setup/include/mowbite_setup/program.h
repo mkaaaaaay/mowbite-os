@@ -629,6 +629,8 @@ class Program {
   void EndMotion(const Step& step);
   // Takes inputs.learn of the step out of the parameter file, if the program put it there.
   void ForgetLearning(const Step& step);
+  // The reasons of the emergency that hold back a restart of the OS: all but those a restart ends or leaves alone.
+  uint32_t ReasonsAgainstRestart() const;
   bool RestartAllowed(double now) const;
   void WantRestart();
   void TickLearning(double now);
