@@ -1653,11 +1653,45 @@ TEST(Program, ARecordWithBytesThatAreNoTextIsWritten) {
   EXPECT_TRUE(next.Load(text, kWall, &why)) << why;
 }
 
+TEST(Program, TheChecksOfTheInputsAreNotSkipped) {
+  Bench bench;
+  const auto skip = [&](const char* step) {
+    return bench.Refused(
+        bench.program.Skip({{"step", step}, {"version", bench.program.version()}, {"reason", "later"}}, kWall));
+  };
+  json record = json::parse(bench.program.Text());
+  for (const char* step : {"stop", "lift", "left", "imu"}) {
+    EXPECT_EQ(bench.StepState(step)["skippable"], false) << step;
+    EXPECT_EQ(bench.StepState(step)["skip_reasons"], json::array()) << step;
+    EXPECT_EQ(skip(step), "NOT_SKIPPABLE") << step;
+    record["steps"][step]["state"] = "skipped";
+    record["steps"][step]["result"] = {{"skip", "not_fitted"}};
+  }
+  EXPECT_EQ(skip("station"), "");
+
+  // Skipped with an OS that let it: open again, the step that may be skipped stays.
+  record["steps"]["station"]["state"] = "skipped";
+  ASSERT_TRUE(bench.program.Load(record.dump(), kWall, nullptr));
+  bench.Run(0.2);
+  for (const char* step : {"stop", "lift", "left", "imu"}) {
+    EXPECT_EQ(json::parse(bench.program.Text())["steps"][step]["state"], "open") << step;
+    EXPECT_TRUE(bench.StepState(step)["result"].is_null()) << step;
+  }
+  EXPECT_EQ(bench.StepState("station")["state"], "skipped");
+
+  // A passed check stays passed.
+  record["steps"]["stop"] = {{"state", "ok"}};
+  ASSERT_TRUE(bench.program.Load(record.dump(), kWall, nullptr));
+  bench.Run(0.2);
+  EXPECT_EQ(skip("stop"), "NOT_SKIPPABLE");
+  EXPECT_EQ(bench.StepState("stop")["state"], "ok");
+}
+
 TEST(Program, TheRecordOutlivesARestart) {
   Bench bench;
   bench.PassBoard();
   ASSERT_FALSE(
-      bench.program.Skip({{"step", "lift"}, {"version", bench.program.version()}, {"reason", "later"}}, kWall));
+      bench.program.Skip({{"step", "station"}, {"version", bench.program.version()}, {"reason", "later"}}, kWall));
   ASSERT_EQ(bench.Refused(bench.Start("stop")), "");
   bench.Run(0.3);
   const std::string text = bench.program.Text();
@@ -1676,7 +1710,7 @@ TEST(Program, TheRecordOutlivesARestart) {
   const json state = next.State(0, {});
   EXPECT_EQ(state["steps"][1]["state"], "ok");
   EXPECT_EQ(state["steps"][1]["values"], bench.StepState("board")["values"]);
-  EXPECT_EQ(state["steps"][3]["state"], "skipped");
+  EXPECT_EQ(state["steps"][11]["state"], "skipped");
   // The step that ran is open again and never goes on by itself.
   EXPECT_EQ(state["steps"][2]["state"], "open");
   EXPECT_EQ(state["steps"][2]["result"]["reason"], "INTERRUPTED");
@@ -2079,8 +2113,11 @@ TEST(Program, TheDelaysOfAFoundTableGetShorterOnly) {
   ASSERT_EQ(bench.restarts, 2);
   bench.Restart(false, AssignBench::Table());
   ASSERT_EQ(bench.StepState("assign")["state"], "ok");
-  ASSERT_FALSE(bench.program.Skip({{"step", "stop"}, {"version", bench.program.version()}, {"reason", "later"}},
-                                  kWall + bench.now));
+  json passed = json::parse(bench.program.Text());
+  passed["steps"]["stop"]["state"] = "ok";
+  ASSERT_TRUE(bench.program.Load(passed.dump(), kWall + bench.now, nullptr));
+  bench.Run(0.2);
+  ASSERT_EQ(bench.StepState("stop")["state"], "ok");
   // One delay per part beside the question of the step, with the one of the list as its largest value.
   json input = bench.StepState("assign")["inputs"][2];
   EXPECT_EQ(input["name"], "delay_lift_left");
@@ -2457,11 +2494,11 @@ TEST(Lock, AFailedSafetyStepClosesTheLockUntilItPassesAgain) {
   EXPECT_EQ(safety["closed"][0]["step"], "left");
   EXPECT_EQ(safety["closed"][0]["reason"], "NO_EMERGENCY");
 
-  // Skipped or reset, the step keeps the lock closed.
+  // It is not to be skipped, and reset it keeps the lock closed.
   bench.hardware.emergency_reason = 0;
-  ASSERT_EQ(bench.Refused(bench.program.Skip(
+  EXPECT_EQ(bench.Refused(bench.program.Skip(
                 {{"step", "left"}, {"version", bench.program.version()}, {"reason", "later"}}, kWall)),
-            "");
+            "NOT_SKIPPABLE");
   EXPECT_EQ(bench.Safety()["open"], false);
   ASSERT_EQ(bench.Refused(bench.program.Reset({{"version", bench.program.version()}})), "");
   EXPECT_EQ(bench.Safety()["open"], false);

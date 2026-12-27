@@ -27,7 +27,7 @@ const char* const kList = R"({
                {"id": "rear", "texts": {"de": {"name": "STOP hinten"}, "en": {"name": "STOP at the rear"}}}],
      "mark": ["stop_top"], "note": {"de": "Zwei Tasten.", "en": "Two buttons."}},
     {"id": "lift", "stage": "inputs", "check": "input", "params": {"role": "lift", "within": 3, "short_max": 1.5},
-     "parts": [{"id": "hold"}, {"id": "bump", "mode": "short"}], "skip_reasons": ["not_fitted"]},
+     "parts": [{"id": "hold"}, {"id": "bump", "mode": "short"}]},
     {"id": "imu", "stage": "inputs", "check": "imu"},
     {"id": "raised", "stage": "inputs", "check": "confirm",
      "confirm": ["raised", {"id": "switch", "texts": {"de": {"name": "Schalter an"}, "en": {"name": "Switch on"}}}],
@@ -87,8 +87,8 @@ TEST(Steps, AListOfEveryCheckIsRead) {
   EXPECT_EQ(lift.Word("emergency"), "LIFT");
   EXPECT_EQ(lift.parts[0].texts["de"]["name"], "Anheben");
   EXPECT_EQ(lift.parts[1].texts["de"]["name"], "Kurz auslösen");
-  ASSERT_EQ(lift.skip_reasons.size(), 1u);
-  EXPECT_EQ(lift.skip_reasons[0].id, "not_fitted");
+  EXPECT_FALSE(lift.skippable);
+  EXPECT_TRUE(lift.skip_reasons.empty());
 
   const Step& imu = *list->Find("imu");
   ASSERT_EQ(imu.parts.size(), 3u);
@@ -172,7 +172,11 @@ TEST(Steps, WhatBreaksTheRulesIsNamed) {
   EXPECT_EQ(Problem("/steps/2/accent", "stop-accent.svg"), "stop: accent needs an image and an image name");
   EXPECT_EQ(Problem("/steps/1/symbol", "star"), "board: star is no symbol");
   EXPECT_EQ(Problem("/steps/6/open", "settings"), "ntrip: open is no screen");
-  EXPECT_EQ(Problem("/steps/3/skip_reasons/0", "bored"), "lift.skip_reasons: bored is not in the catalog");
+  EXPECT_EQ(Problem("/steps/1/skip_reasons", json::array({"bored"})),
+            "board.skip_reasons: bored is not in the catalog");
+  EXPECT_EQ(Problem("/steps/2/skippable", true), "stop: input is not skippable");
+  EXPECT_EQ(Problem("/steps/4/skippable", true), "imu: imu is not skippable");
+  EXPECT_EQ(Problem("/steps/3/skip_reasons", json::array({"not_fitted"})), "lift: skip_reasons without skippable");
   EXPECT_EQ(Problem("/steps/5/skip_reasons", json::array({"later"})), "raised: skip_reasons without skippable");
   EXPECT_EQ(Problem("/steps/8/params/max", 0.05), "length: min is not below max");
   EXPECT_EQ(Problem("/steps/9/params/keys/0", "robot_shape"), "dimensions: robot_shape is no key the user sets");

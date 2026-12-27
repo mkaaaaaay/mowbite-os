@@ -1404,9 +1404,13 @@ bool Program::Required(const Step& step) const {
   return false;
 }
 
+bool Program::MaySkip(const Step& step) const {
+  return step.skippable && !Required(step);
+}
+
 void Program::ReopenRequired() {
   for (const Step& step : list_.steps) {
-    if (RecordOf(step).state != "skipped" || !Required(step)) continue;
+    if (RecordOf(step).state != "skipped" || MaySkip(step)) continue;
     RecordOf(step) = Record();
     Changed();
   }
@@ -1589,7 +1593,7 @@ std::optional<Refusal> Program::Skip(const json& params, double wall) {
   const Step* found = nullptr;
   if (auto refusal = Common(params, &found)) return refusal;
   const Step& step = *found;
-  if (!step.skippable || Required(step)) return Refuse("NOT_SKIPPABLE", step.id + " cannot be skipped");
+  if (!MaySkip(step)) return Refuse("NOT_SKIPPABLE", step.id + " cannot be skipped");
   // Values that change under a running step would let it pass with the ones before.
   if (IsRun(step) || (run_ && (step.check == "driving_values" || !step.value_params.empty()))) {
     return Refuse("BUSY", StepOf(*run_).id + " is running", {{"step", StepOf(*run_).id}});
@@ -2686,7 +2690,7 @@ json Program::State(double now, const std::map<std::string, std::pair<std::strin
     if (is_run && run_->pressed_at >= 0) ends_at = std::floor(run_->pressed_wall + mowbite_api::kSetupPressedTime);
     if (is_run && AsksGoOn()) ends_at = std::floor(run_->drive_wall + mowbite_api::kSetupPressedTime);
     json picture = ImageOf(images, step.image, false);
-    const bool skippable = step.skippable && !Required(step);
+    const bool skippable = MaySkip(step);
     if (!picture.is_null()) picture["accent"] = ImageOf(images, step.accent, true);
     steps.push_back({{"id", step.id},
                      {"stage", step.stage},

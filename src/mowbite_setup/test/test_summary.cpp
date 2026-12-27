@@ -228,7 +228,7 @@ TEST(Summary, WritesTheDateRestartsAndOpensTheLock) {
 }
 
 TEST(Summary, NamesWhatKeepsItFromStarting) {
-  Bench bench(R"({"schema": 1, "platform": "tron", "steps": {"stop": {"state": "ok"}, "lift": {"state": "skipped"},
+  Bench bench(R"({"schema": 1, "platform": "tron", "steps": {"stop": {"state": "ok"}, "blade": {"state": "skipped"},
                   "silence": {"state": "ok", "values": [{"id": "round_1", "value": 0.2}]}}})");
   bench.program->OnClock(false, "never_synced");
   bench.hardware.emergency_reason = EmergencyBit("STOP");
@@ -236,7 +236,7 @@ TEST(Summary, NamesWhatKeepsItFromStarting) {
   EXPECT_EQ(bench.Blocked(), (std::vector<std::string>{"SAFETY_STEPS", "CLOCK_UNSAFE", "EMERGENCY"}));
   const json blocked = bench.Step("summary")["blocked"];
   EXPECT_EQ(blocked.at(0).value("steps", json()), json::array({"lift", "bumper", "blade"}));
-  EXPECT_EQ(blocked.at(0).value("skipped", json()), json::array({"lift"}));
+  EXPECT_EQ(blocked.at(0).value("skipped", json()), json::array({"blade"}));
   EXPECT_EQ(blocked.at(1).value("clock_reason", ""), "never_synced");
   EXPECT_EQ(bench.Start(), "SAFETY_STEPS");
   const auto refusal =
@@ -244,9 +244,30 @@ TEST(Summary, NamesWhatKeepsItFromStarting) {
                            kWall + bench.now);
   ASSERT_TRUE(refusal);
   EXPECT_EQ(refusal->data["steps"], json::array({"lift", "bumper", "blade"}));
-  EXPECT_EQ(refusal->data["skipped"], json::array({"lift"}));
+  EXPECT_EQ(refusal->data["skipped"], json::array({"blade"}));
   EXPECT_EQ(bench.restarts, 0);
   EXPECT_TRUE(bench.layer_text.empty());
+}
+
+// A safety step that failed closes the lock; skipping it afterwards does not open it.
+TEST(Summary, ASkippedStepKeepsTheLockClosed) {
+  Bench bench;
+  ASSERT_EQ(bench.Start(), "");
+  bench.Run(0.2);
+  bench.Boot();
+  ASSERT_EQ(bench.Safety()["open"], true);
+  mowbite_hold::LockCause cause;
+  cause.step = "blade";
+  cause.reason = "NO_STOP";
+  bench.lock_text = mowbite_hold::SafetyLockText({1, {cause}});
+  bench.Boot();
+  ASSERT_EQ(bench.Safety()["open"], false);
+  const auto refusal = bench.program->Skip(
+      {{"step", "blade"}, {"version", bench.program->version()}, {"reason", "later"}}, kWall + bench.now);
+  ASSERT_FALSE(refusal);
+  bench.Run(0.2);
+  EXPECT_EQ(bench.Step("blade")["state"], "skipped");
+  EXPECT_EQ(bench.Safety()["open"], false);
 }
 
 TEST(Summary, ADateKeptByHandCountsAndResetLeavesTheLock) {

@@ -452,6 +452,11 @@ Step ReadStep(const json& entry, const std::vector<Step>& before, size_t* stage_
     throw Wrong(where + ": firmware is not skippable");
   }
   if (step.firmware) step.skippable = false;
+  // STOP, lift, bumper and tilt are checked on every mower, whatever its list says.
+  if (step.check == "input" || step.check == "imu") {
+    if (step.skippable && entry.contains("skippable")) throw Wrong(where + ": " + step.check + " is not skippable");
+    step.skippable = false;
+  }
   if (step.skippable) {
     json reasons = json::array();
     if (entry.contains("skip_reasons")) {

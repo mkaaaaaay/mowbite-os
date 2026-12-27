@@ -119,11 +119,11 @@ steps:
       de: >-
         Nur nötig, wenn die Sensoren anders angeschlossen sind als in der Anleitung des Umbaus, sonst überspringen.
         Lösen beide Seiten des Stoßfängers zusammen aus, lassen sie sich hier nicht zuordnen. Nach der Zuordnung bleibt
-        der Mäher im Notaus, bis er in der App aufgehoben wird.
+        der Mäher im Notaus, bis er in der App aufgehoben wird. Danach werden alle Sensoren in jedem Fall geprüft.
       en: >-
         Only needed where the sensors are wired another way than the guide of the conversion says, otherwise skip it.
         Where both sides of the bumper switch together they cannot be assigned here. After it the mower stays in
-        emergency stop until it is released in the app.
+        emergency stop until it is released in the app. All sensors are checked afterwards in any case.
   - id: stop
     stage: inputs
     check: input

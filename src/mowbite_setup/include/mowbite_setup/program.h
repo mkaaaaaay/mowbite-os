@@ -638,7 +638,9 @@ class Program {
   std::string ChoiceOf(const Step& choice) const;
   // An answered choice names the step in value_required: setup.skip does not take it.
   bool Required(const Step& step) const;
-  // A step skipped before it was required is open again.
+  // setup.skip takes the step.
+  bool MaySkip(const Step& step) const;
+  // A step skipped before it was required, or with an OS that let it, is open again.
   void ReopenRequired();
   // What the answered choices with value_params and the answered driving_values write, {node: {key: value}}, a later
   // step winning. A driving value above the one of the platform counts only as loosened (Record); one the file kept by
