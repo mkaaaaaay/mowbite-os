@@ -33245,11 +33245,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:139",
+  "$id": "urn:mowbite-os:api:140",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 139,
+  "x-api": 140,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -46572,7 +46572,7 @@
     "checks": {
       "blade": {
         "auto": false,
-        "description": "The parts of blade_parts in one run, the blade taken off and the wheels without a command. Where hw/capabilities has blade_allowed false, setup.start writes allow_blade for node into the parameter file of the program and restarts the OS (restart of the step): after it a second setup.start runs the step, never the restart itself; a blade the driver still does not allow blocks with BLADE_NOT_ALLOWED. Each part starts the blade at percent and height through the logic (setup/motion blade) until it turns at rpm within spin_up s. on_off: off, it stands (below still_rpm) within off_max s. lease: one request on lease s that is not renewed, the driver switches it off: it stands within lease plus lease_extra s of that request. silent: hw/silence with blade: the board stops it within silent_max s of the answer, then the driver shows emergencies of the list and LATCH only and the program releases them itself. stop, lift and bumper: the user triggers the input of the role within time s: it stands within stop_max s of the input, the emergency of the role follows and the program releases it itself. After every stand nothing turns for hold s, after a release again. A part the step saw nothing of within time asks pressed. Needs the inputs checked standing (SAFETY_INPUTS) and a driver that offers hw/silence; the mower is in IDLE off the charging contacts, without emergency or hold, in the sub state SETUP meanwhile, the blade turns only there and goes off when it ends. setup.start confirms blade_removed and hand_at_stop; setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED). After a press nothing turns until the answer yes to go_on of that client; any other may answer no.",
+        "description": "The parts of blade_parts in one run (a list may leave out bumper alone), the blade taken off and the wheels without a command. Where hw/capabilities has blade_allowed false, setup.start writes allow_blade for node into the parameter file of the program and restarts the OS (restart of the step): after it a second setup.start runs the step, never the restart itself; a blade the driver still does not allow blocks with BLADE_NOT_ALLOWED. Each part starts the blade at percent and height through the logic (setup/motion blade) until it turns at rpm within spin_up s. on_off: off, it stands (below still_rpm) within off_max s. lease: one request on lease s that is not renewed, the driver switches it off: it stands within lease plus lease_extra s of that request. silent: hw/silence with blade: the board stops it within silent_max s of the answer, then the driver shows emergencies of the list and LATCH only and the program releases them itself. stop, lift and bumper: the user triggers the input of the role within time s: it stands within stop_max s of the input, the emergency of the role follows and the program releases it itself. After every stand nothing turns for hold s, after a release again. A part the step saw nothing of within time asks pressed. Needs the inputs checked standing (SAFETY_INPUTS) and a driver that offers hw/silence; the mower is in IDLE off the charging contacts, without emergency or hold, in the sub state SETUP meanwhile, the blade turns only there and goes off when it ends. setup.start confirms blade_removed and hand_at_stop; setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED). After a press nothing turns until the answer yes to go_on of that client; any other may answer no.",
         "kind": "blade",
         "params": {
           "emergency": {
@@ -47356,7 +47356,7 @@
       },
       "ground": {
         "auto": false,
-        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a soft obstacle the user holds, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
+        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a heavy, padded obstacle, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "angle": {
@@ -47502,12 +47502,12 @@
         "texts": {
           "de": {
             "fix": "Bleibt der Mäher nicht rechtzeitig stehen, lass ihn nicht mähen. Die Werte zeigen, wo es hakt; prüfe Räder, Bremsweg und Platine. Weicht nur die Drehung ab, rutschen meist die Räder. Wiederhole den Schritt dann auf festem Boden oder trockenem, kurzem Rasen.",
-            "help": "Der Mäher fährt etwa 2 m geradeaus und bleibt von selbst stehen, dreht sich nach links und zurück, fährt zurück, bis du STOP drückst, und zum Schluss langsam gegen ein weiches Hindernis, das du hältst.",
+            "help": "Der Mäher fährt etwa 2 m geradeaus und bleibt von selbst stehen, dreht sich nach links und zurück, fährt zurück, bis du STOP drückst, und zum Schluss langsam gegen etwas Schweres mit Polster.",
             "name": "Fahren am Boden"
           },
           "en": {
             "fix": "If the mower does not stop in time, don't let it mow. The values show where it fails; check wheels, braking distance and board. If only the turn differs, the wheels mostly slip: repeat on firm ground or dry, short grass.",
-            "help": "The mower drives about 2 m straight on and stops by itself, turns to the left and back, drives back until you press STOP, and at the end slowly against a soft obstacle you hold.",
+            "help": "The mower drives about 2 m straight on and stops by itself, turns to the left and back, drives back until you press STOP, and at the end slowly against something heavy and padded.",
             "name": "Driving on the ground"
           }
         },
@@ -49133,17 +49133,17 @@
     },
     "ground_parts": {
       "bumper": {
-        "description": "Slowly in bumper_direction against a soft obstacle the user holds, until the bumper stops it",
+        "description": "Slowly in bumper_direction against a heavy, padded obstacle, until the bumper stops it",
         "order": 3,
         "texts": {
           "de": {
             "fix": "",
-            "help": "Der Mäher fährt langsam an. Halte ein weiches Hindernis vor den Stoßfänger und lass es andrücken.",
+            "help": "Der Mäher fährt langsam gegen etwas Schweres mit Polster. Halte es nicht mit der Hand fest.",
             "name": "Stoßfänger"
           },
           "en": {
             "fix": "",
-            "help": "The mower drives slowly. Hold a soft obstacle against the bumper and let it press.",
+            "help": "The mower drives slowly against something heavy and padded. Do not hold it by hand.",
             "name": "Bumper"
           }
         }
