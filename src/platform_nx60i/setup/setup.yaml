@@ -1,7 +1,7 @@
 # The steps of the setup program of the NX60i (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image.
-catalog: 11
+catalog: 12
 # inputs_assign, blade, summary and an answer of model or driving that changes values restart the OS: the launch ends
 # and whatever runs it starts it again.
 restart: self
@@ -42,28 +42,6 @@ steps:
           Which mower carries the board? The values of a known mower come with it, for another one the dimensions of
           the step dimensions count.
         fix: When in doubt pick another mower and measure the dimensions.
-  - id: variant
-    stage: device
-    check: choice
-    params: {name: variant, values: [standard, other]}
-    value_texts:
-      standard:
-        de: {name: Verkabelt nach Standard}
-        en: {name: Wired as standard}
-      other:
-        de: {name: Anders verkabelt}
-        en: {name: Wired another way}
-    texts:
-      de:
-        name: Verkabelung
-        help: >-
-          Sind STOP-Tasten, Hebesensoren und Stoßfänger so an die Platine angeschlossen wie in der Anleitung des
-          Umbaus?
-        fix: Im Zweifel Standard wählen. Die Prüfung der Eingänge zeigt, ob jeder Sensor ankommt.
-      en:
-        name: Wiring
-        help: Are the STOP buttons, lift sensors and bumper connected to the board as the guide of the conversion says?
-        fix: When in doubt pick standard. The check of the inputs shows whether every sensor arrives.
   - id: board
     stage: device
     check: board
@@ -139,11 +117,13 @@ steps:
     symbol: board
     note:
       de: >-
-        Bei Verkabelung nach Standard kann dieser Schritt übersprungen werden. Nach der Zuordnung bleibt der Mäher im
-        Notaus, bis er in der App aufgehoben wird.
+        Nur nötig, wenn die Sensoren anders angeschlossen sind als in der Anleitung des Umbaus, sonst überspringen.
+        Lösen beide Seiten des Stoßfängers zusammen aus, lassen sie sich hier nicht zuordnen. Nach der Zuordnung bleibt
+        der Mäher im Notaus, bis er in der App aufgehoben wird.
       en: >-
-        Wired as standard, this step can be skipped. After it the mower stays in emergency stop until it is released
-        in the app.
+        Only needed where the sensors are wired another way than the guide of the conversion says, otherwise skip it.
+        Where both sides of the bumper switch together they cannot be assigned here. After it the mower stays in
+        emergency stop until it is released in the app.
   - id: stop
     stage: inputs
     check: input
@@ -201,6 +181,8 @@ steps:
       en: >-
         The emergency stop mostly comes at once, at the latest after a good two seconds. Put down again, the mower
         releases it itself.
+  # Pressed from the front both lines switch, up to 0.4 s apart; from the side none did (04.11.). Each part waits for
+  # its own line, so that a dead one shows.
   - id: bumper
     stage: inputs
     check: input
@@ -208,8 +190,22 @@ steps:
     parts:
       - id: left
         role: bumper_left
+        texts:
+          de:
+            name: Stoßfänger, linker Sensor
+            help: Drücke mittig von vorn auf die Haube, bis der Notaus kommt. Der Haken kommt, sobald du loslässt.
+          en:
+            name: Bumper, left sensor
+            help: Press the hood at the middle of the front until the emergency stop comes. Let go for the tick.
       - id: right
         role: bumper_right
+        texts:
+          de:
+            name: Stoßfänger, rechter Sensor
+            help: Drücke noch einmal genauso. Diesmal zählt der rechte Sensor.
+          en:
+            name: Bumper, right sensor
+            help: Press once more the same way. This time the right sensor counts.
     image: bumper.svg
     accent: bumper-accent.svg
     symbol: bumper
