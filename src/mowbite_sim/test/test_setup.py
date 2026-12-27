@@ -41,7 +41,7 @@ WORK = tempfile.mkdtemp(prefix="mowbite_setup_")
 FILE = os.path.join(WORK, "setup.json")
 SETUP = layers.setup(PLATFORM)
 LIST = json.loads(SETUP["steps"]) if SETUP["steps"] else {"catalog": 0, "steps": []}
-DRIVE = ("wheels", "stop_moving", "no_command", "silence", "driver_end", "ground", "blade")
+DRIVE = ("wheels", "stop_moving", "no_command", "silence", "driver_end", "blade", "ground")
 # inputs_assign and summary restart the OS; summary needs the step silence before it as well. The steps platform
 # (test_platform_choice.py) and hardware (the drivers run here) are ok by themselves. Steps with firmware are hidden
 # while the driver lists the firmware (test_setup_firmware.py).

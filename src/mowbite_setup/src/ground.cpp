@@ -53,15 +53,16 @@ std::vector<Refusal> Program::GroundProblems(double now) const {
     problems.push_back(Refuse("NO_RTK", "No RTK fix: the step compares its way with the GNSS"));
   }
   if (LockOpen()) return problems;
-  // Second rule of the program: with the lock closed the mower drives on the ground only after every step jacked up
-  // passed; skipped does not count. The steps of the firmware measurement decide on the firmware, not on the lock.
+  // Second rule of the program: with the lock closed the mower drives on the ground only after every other safety step
+  // passed, the blade too; skipped does not count. SAFETY_INPUTS names the inputs. The steps of the firmware
+  // measurement decide on the firmware, not on the lock.
   json missing = json::array();
   for (const Step& other : list_.steps) {
-    const bool raised = IsDrive(other) && !IsGround(other) && !IsBlade(other) && !other.firmware;
-    if (raised && records_.at(other.id).state != "ok") missing.push_back(other.id);
+    if (!mowbite_api::FindSetupCheck(other.check)->safety || other.firmware || IsGround(other)) continue;
+    if (other.check != "input" && records_.at(other.id).state != "ok") missing.push_back(other.id);
   }
   if (!missing.empty()) {
-    problems.push_back(Refuse("SAFETY_AIR", "The lock is closed and the steps jacked up are not all passed: " +
+    problems.push_back(Refuse("SAFETY_AIR", "The lock is closed and the other safety steps are not all passed: " +
                                                 missing.dump(),
                               {{"steps", missing}}));
   }

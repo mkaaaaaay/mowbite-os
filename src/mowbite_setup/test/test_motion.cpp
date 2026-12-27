@@ -1513,6 +1513,35 @@ TEST(Ground, NeedsAFixAndWithTheLockClosedTheStepsJackedUp) {
   EXPECT_EQ(open.StepState("ground")["blocked"], json::array());
 }
 
+// The ground comes last: the IMU and the blade have to pass before it as well.
+TEST(Ground, WithTheLockClosedEveryOtherSafetyStepComesFirst) {
+  json list = json::parse(BladeList());
+  list["steps"].insert(list["steps"].begin() + 3,
+                       json{{"id", "imu"}, {"stage", "inputs"}, {"check", "imu"}});
+  list["steps"].push_back({{"id", "ground"}, {"stage", "ground"}, {"check", "ground"}, {"confirm", {"area_clear"}}});
+  const std::string text = list.dump();
+  const auto blocked = [&text](const char* imu, const char* blade) {
+    Mower mower(false, text.c_str());
+    json record = json::parse(kInputsPassed);
+    for (const char* step : {"wheels", "stop_moving", "no_command", "silence", "driver_end"}) {
+      record["steps"][step] = {{"state", "ok"}};
+    }
+    record["steps"]["imu"] = {{"state", imu}};
+    record["steps"]["blade"] = {{"state", blade}};
+    EXPECT_TRUE(mower.program.Load(record.dump(), kWall, nullptr));
+    mower.PutOnGround(false);
+    return mower.StepState("ground")["blocked"];
+  };
+  EXPECT_EQ(blocked("ok", "ok"), json::array());
+  for (const char* state : {"open", "failed", "skipped"}) {
+    const json both = blocked(state, state);
+    ASSERT_EQ(both.size(), 1u) << both.dump();
+    EXPECT_EQ(both[0]["reason"], "SAFETY_AIR");
+    EXPECT_EQ(both[0]["steps"], json::array({"imu", "blade"})) << both.dump();
+    EXPECT_EQ(blocked("ok", state)[0]["steps"], json::array({"blade"}));
+  }
+}
+
 TEST(Ground, AMowerThatDoesNotStandClosesTheLock) {
   {
     Mower runs_on(true, GroundList().c_str());

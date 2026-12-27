@@ -141,14 +141,16 @@ std::vector<ReasonEntry> DriveBlocks() {
                       {"No exact position", "Driving on the ground needs an exact position (RTK fix).",
                        "Put the mower under the open sky and wait until the position is exact."})),
           Reason("SAFETY_AIR", "info", "user",
-                 "The lock is closed: a step on the ground needs every safety step jacked up passed first",
+                 "The lock is closed: a step on the ground needs every other safety step passed first",
                  {List("steps", "The steps to pass first", Type::kString, false)},
-                 Both({"Erst aufgebockt prüfen",
-                       "Bevor der Mäher am Boden fährt, müssen die Prüfungen mit aufgebocktem Mäher bestanden sein.",
-                       "Schließe die genannten Schritte mit aufgebocktem Mäher ab."},
-                      {"Check jacked up first",
-                       "Before the mower drives on the ground, the checks with the mower jacked up have to pass.",
-                       "Finish the steps named with the mower jacked up."})),
+                 Both({"Erst die anderen Prüfungen",
+                       "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch "
+                       "die vom Messer.",
+                       "Schließe die genannten Schritte ab."},
+                      {"The other checks first",
+                       "Before the mower drives on the ground, every other safety check has to pass, the one of the "
+                       "blade too.",
+                       "Finish the steps named."})),
           Reason("BLADE_NOT_ALLOWED", "info", "user",
                  "hw/capabilities has blade_allowed false although the parameter file of the program sets allow_blade: "
                  "the file kept by hand or the driver overrules it",
@@ -279,8 +281,8 @@ const std::vector<SetupName>& SetupStages() {
       {"inputs", "Every safety input by hand", Named("Eingänge", "Inputs")},
       {"position", "Correction data and a fix", Named("Position", "Position")},
       {"wheels", "Wheels and stops with the mower jacked up", Named("Räder aufgebockt", "Wheels off the ground")},
-      {"ground", "Driving and stopping on the ground", Named("Fahren am Boden", "Driving on the ground")},
       {"blade", "The blade and its stops", Named("Messer", "Blade")},
+      {"ground", "Driving and stopping on the ground", Named("Fahren am Boden", "Driving on the ground")},
       {"safety", "The summary of the safety checks", Named("Sicherheit", "Safety")},
       {"dimensions", "The dimensions of the mower", Named("Maße", "Dimensions")},
       {"station", "The docking station", Named("Dock", "Dock")},
@@ -979,8 +981,8 @@ const std::vector<SetupCheck>& SetupChecks() {
        "press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts "
        "for hold s. bumper: at bumper_speed in bumper_direction against a heavy, padded obstacle, the same as "
        "stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of "
-       "within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up "
-       "of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without "
+       "within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every other safety step of "
+       "the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without "
        "pose and fence. " + DriveRules(),
        {Amount("speed", "m/s", 0.05, kSetupGroundSpeed, kSetupGroundSpeed, "Speed of straight and stop"),
         Amount("distance", "m", 1, 2.5, 2, "How far straight goes before the program falls silent"),

@@ -462,27 +462,7 @@ class TestSetupMotion(unittest.TestCase):
         time.sleep(0.5)
         set_flags()
 
-    def test_13_ground(self):
-        p = self.probe
-        if PLATFORM == "nx60i":
-            # The lock is closed: the steps jacked up that ended failed above come first.
-            blocked = p.step("ground")["blocked"]
-            self.assertEqual([b["reason"] for b in blocked], ["SAFETY_AIR"], blocked)
-            self.assertEqual(blocked[0]["steps"], ["wheels", "stop_moving"], blocked)
-            self.wheels()
-            self.test_03_stop_moving()
-        refused = p.change("setup.start", "ground", confirm=CONFIRM)
-        self.assertEqual(refused["error"]["data"]["reason"], "CONFIRM_MISSING", refused)
-        self.start("ground", confirm=["area_clear"])
-        self.press_while(3, -1, "stop")
-        self.go_on("ground")
-        self.press_while(4, -1 if STEPS["ground"]["params"]["bumper_direction"] == "backward" else 1, "bumper")
-        entry = self.passed("ground", 30)
-        for value in entry["values"]:
-            self.assertTrue(value["ok"], value)
-        self.assertFalse(os.path.exists(LOCK))
-
-    def test_14_blade(self):
+    def test_13_blade(self):
         p = self.probe
         entry = p.step("blade")
         self.assertEqual((entry["kind"], entry["restart"], entry["motion"]["blade"]), ("blade", False, True), entry)
@@ -507,6 +487,26 @@ class TestSetupMotion(unittest.TestCase):
         for value in entry["values"]:
             self.assertTrue(value["ok"], value)
         self.assertEqual(p.status.blade_motor.rpm, 0)
+
+    def test_14_ground(self):
+        p = self.probe
+        if PLATFORM == "nx60i":
+            # The lock is closed: the steps that ended failed above come first.
+            blocked = p.step("ground")["blocked"]
+            self.assertEqual([b["reason"] for b in blocked], ["SAFETY_AIR"], blocked)
+            self.assertEqual(blocked[0]["steps"], ["wheels", "stop_moving"], blocked)
+            self.wheels()
+            self.test_03_stop_moving()
+        refused = p.change("setup.start", "ground", confirm=CONFIRM)
+        self.assertEqual(refused["error"]["data"]["reason"], "CONFIRM_MISSING", refused)
+        self.start("ground", confirm=["area_clear"])
+        self.press_while(3, -1, "stop")
+        self.go_on("ground")
+        self.press_while(4, -1 if STEPS["ground"]["params"]["bumper_direction"] == "backward" else 1, "bumper")
+        entry = self.passed("ground", 30)
+        for value in entry["values"]:
+            self.assertTrue(value["ok"], value)
+        self.assertFalse(os.path.exists(LOCK))
 
     def test_15_summary(self, proc_info, system):
         p = self.probe

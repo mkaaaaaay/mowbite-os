@@ -354,6 +354,8 @@ Optional keys:
 - `robot_shape`: visual shape for the app (parts with `kind` from `x-setup.shape_kinds` in
   `src/mowbite_api/api.schema.json`, `points`, `closed`; at most 32 parts, 200 points each, 1000 points total, within
   1.5 m). Display only; every part must fit inside the bounding box or `robot_outline` (`test_config_consistency.py`).
+  Another mower with the board of the platform hides it: `show_robot_shape: false` of `mowbite_logic`, which the choice
+  of the mower can write (`value_params` of `own` on the NX60i).
 - `dock_footprint`: top-down footprint of the upright part of the station in `base_link` of the docked mower, evaluated
   as its convex hull. No planned path enters it (plus 0.10 m margin). Default: a box 0.6 m deep and 0.35 m to each side.
   Measure it carefully; an undersized footprint allows turns to clip the station.
@@ -575,12 +577,14 @@ Step categories:
   pass. Commands are capped at 0.1 m/s and 0.4 rad/s; the app that started the step calls `setup.keep` at least every
   second, from any other client it is refused (`NOT_STARTER`). If lifting the mower onto blocks triggers its lift
   sensor, explain in `note` how to support it.
-- **`ground`:** Straight drive, turn, stop, and bumper test on the lawn (`bumper_direction` is the side the bumper
-  is measured to switch from). Requires an RTK fix and passed `wheels` steps; capped at 0.3 m/s and 0.4 rad/s.
 - **`blade`:** Run with the blade disc removed: on/off, lease expiry, silence with blade running, stop, lift, and
   bumper. Where pressing the bumper takes both hands (NX60i), leave it out of `parts` here and of `stop_moving`: nobody
-  is at the stop button then, and `bumper` standing and `ground` check it. The first run writes `allow_blade` and restarts the OS. Take time bounds from measurements (Tron: all within
-  1.0 s).
+  is at the stop button then, and `bumper` standing and `ground` check it. The mower can stay jacked up from the
+  `wheels` stage. The first run writes `allow_blade` and restarts the OS. Take time bounds from measurements (Tron: all
+  within 1.0 s).
+- **`ground`:** Straight drive, turn, stop, and bumper test on the lawn (`bumper_direction` is the side the bumper
+  is measured to switch from). Comes last: requires an RTK fix and, while the lock is closed, every other safety step
+  passed, `blade` included; capped at 0.3 m/s and 0.4 rad/s.
 - **`firmware` stage (optional, owner-measured firmware, 1.3):** Steps marked `firmware`, placed after a `link` step,
   with exactly one `firmware` step as the final step among them.
 

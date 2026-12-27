@@ -41750,7 +41750,7 @@
       },
       "SAFETY_AIR": {
         "class": "cause",
-        "description": "The lock is closed: a step on the ground needs every safety step jacked up passed first",
+        "description": "The lock is closed: a step on the ground needs every other safety step passed first",
         "fields": {
           "steps": ""
         },
@@ -41758,14 +41758,14 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Schließe die genannten Schritte mit aufgebocktem Mäher ab.",
-            "help": "Bevor der Mäher am Boden fährt, müssen die Prüfungen mit aufgebocktem Mäher bestanden sein.",
-            "name": "Erst aufgebockt prüfen"
+            "fix": "Schließe die genannten Schritte ab.",
+            "help": "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch die vom Messer.",
+            "name": "Erst die anderen Prüfungen"
           },
           "en": {
-            "fix": "Finish the steps named with the mower jacked up.",
-            "help": "Before the mower drives on the ground, the checks with the mower jacked up have to pass.",
-            "name": "Check jacked up first"
+            "fix": "Finish the steps named.",
+            "help": "Before the mower drives on the ground, every other safety check has to pass, the one of the blade too.",
+            "name": "The other checks first"
           }
         }
       },
@@ -42304,7 +42304,7 @@
       },
       "SAFETY_AIR": {
         "class": "cause",
-        "description": "The lock is closed: a step on the ground needs every safety step jacked up passed first",
+        "description": "The lock is closed: a step on the ground needs every other safety step passed first",
         "fields": {
           "steps": ""
         },
@@ -42312,14 +42312,14 @@
         "severity": "info",
         "texts": {
           "de": {
-            "fix": "Schließe die genannten Schritte mit aufgebocktem Mäher ab.",
-            "help": "Bevor der Mäher am Boden fährt, müssen die Prüfungen mit aufgebocktem Mäher bestanden sein.",
-            "name": "Erst aufgebockt prüfen"
+            "fix": "Schließe die genannten Schritte ab.",
+            "help": "Bevor der Mäher am Boden fährt, müssen alle anderen Sicherheitsprüfungen bestanden sein, auch die vom Messer.",
+            "name": "Erst die anderen Prüfungen"
           },
           "en": {
-            "fix": "Finish the steps named with the mower jacked up.",
-            "help": "Before the mower drives on the ground, the checks with the mower jacked up have to pass.",
-            "name": "Check jacked up first"
+            "fix": "Finish the steps named.",
+            "help": "Before the mower drives on the ground, every other safety check has to pass, the one of the blade too.",
+            "name": "The other checks first"
           }
         }
       },
@@ -47356,7 +47356,7 @@
       },
       "ground": {
         "auto": false,
-        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a heavy, padded obstacle, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
+        "description": "On the ground, the parts of ground_parts in one run. straight: about distance m forwards at speed, then the program sends nothing: the mower stands within quiet_max s and goes quiet_way m at most after the last command, and the way by odometry and by gps/absolute_pose differ by the share ratio at most. turn: angle deg to the left on the spot at turn_rate, then back to the right: the IMU turns with the sign of each command and by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts for hold s. bumper: at bumper_speed in bumper_direction against a heavy, padded obstacle, the same as stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every other safety step of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without pose and fence. Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The mower is in the sub state SETUP meanwhile. setup.keep at least every 1 s from the client that started it keeps it going (else RELEASED), setup.abort and any emergency it did not ask for stop it; a single move lasts 10 s at most; motion of the step names its bounds. After an emergency of a press that the step released itself nothing moves until the answer yes to go_on. That yes and the answer to wheel count from that client too, any other may answer no",
         "kind": "drive",
         "params": {
           "angle": {
@@ -49735,7 +49735,7 @@
     "stages": {
       "blade": {
         "description": "The blade and its stops",
-        "order": 6,
+        "order": 5,
         "texts": {
           "de": {
             "fix": "",
@@ -49815,7 +49815,7 @@
       },
       "ground": {
         "description": "Driving and stopping on the ground",
-        "order": 5,
+        "order": 6,
         "texts": {
           "de": {
             "fix": "",
