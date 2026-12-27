@@ -1,0 +1,10 @@
+# The YardForce NX100i: the build of the NX60i with a larger battery of the same voltage, so with its values.
+texts:
+  de:
+    name: YardForce NX100i
+    help: Baugleich mit dem NX60i. Dessen Werte sind in MowBite OS hinterlegt.
+  en:
+    name: YardForce NX100i
+    help: The same build as the NX60i. Its values come with MowBite OS.
+measured: []
+parameters: {}

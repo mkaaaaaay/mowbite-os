@@ -1,7 +1,8 @@
-# The dimensions of the YardForce NX60i (OpenMower v2 carrier), read by mowbite_logic as the parameters geometry.*,
-# like the one of the Tron. base_link is the middle of the axle of the drive wheels, x points forward and y to the left, in m.
-# Body and blade as the user measured them (03.11.); antenna, track and ticks from the calibration drives on the mower
-# (04.11.), as OpenMower drives it since. The wheel radius, the tread and the contacts are assumptions until measured.
+# The dimensions of the YardForce NX60i, NX80i and NX100i (one build; OpenMower v2 carrier), read by mowbite_logic as
+# the parameters geometry.*, like the one of the Tron. base_link is the middle of the axle of the drive wheels, x points
+# forward and y to the left, in m.
+# Measured on one NX60i with a ruler: body and blade (03.11.), wheels, tread and contacts (27.12.). Antenna, track and
+# ticks come from its calibration drives (04.11.) with spikes on the wheels: a mower without them needs its own drive.
 # On a mower that ran OpenMower the first start takes antenna, track and ticks from its mower_params.yaml.
 mowbite_logic:
   ros__parameters:
@@ -17,11 +18,12 @@ mowbite_logic:
       blade_offset: 0.0
       antenna_x: -0.078
       antenna_y: 0.0
+      # As it turns on the lawn; the middles of the treads are 0.325 apart.
       track: 0.3014
-      wheel_radius: 0.10
-      # Width of the tread of the drive wheels: an assumption until measured.
+      # Without spikes, which add 0.017.
+      wheel_radius: 0.0925
       wheel_width: 0.04
-      dock_contact_x: 0.35
+      dock_contact_x: 0.38
       ticks_per_m: 1815.1
       # The IMU sits about 4.5 degrees nose up (gravity at rest, M2 03.11.); roll level.
       imu_roll: 0.0
@@ -29,5 +31,6 @@ mowbite_logic:
 
 mowbite_localization:
   ros__parameters:
-    # The height of the GPS antenna above the ground (m), level lever until it is measured on the device.
-    antenna_height: 0.0
+    # The height of the GPS antenna above the ground (m): its top is at 0.30 on hard ground (27.12.), the point that
+    # receives is taken as a little lower.
+    antenna_height: 0.28

@@ -53,6 +53,11 @@ def images(home):
     return os.path.join(home, "setup", "images")
 
 
+def by_number(name):
+    """The sort key that puts nx80i ahead of nx100i."""
+    return [int(part) if part.isdecimal() else part for part in re.split("([0-9]+)", name)]
+
+
 def profiles(home):
     """[(value, texts, parameters, required)] of the files profiles/<name>.yaml in the share folder home of a
     platform: a mower of the board of the platform with values of its own. A file has texts (de, en: name, help),
@@ -60,9 +65,9 @@ def profiles(home):
     measured (<node>.<key> of those measured on such a mower, every other one an assumption) and optionally
     required (ids of steps of the setup program this mower may not skip). ValueError for a file that is not one."""
     folder = os.path.join(home, "profiles")
-    names = sorted(name for name in os.listdir(folder) if name.endswith(".yaml")) if os.path.isdir(folder) else []
+    names = [name for name in os.listdir(folder) if name.endswith(".yaml")] if os.path.isdir(folder) else []
     choices = []
-    for name in names:
+    for name in sorted(names, key=by_number):
         path = os.path.join(folder, name)
         try:
             with open(path) as f:

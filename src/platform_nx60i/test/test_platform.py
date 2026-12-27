@@ -87,9 +87,9 @@ def test_a_datum_that_is_no_number_gives_no_datum(drivers, tmp_path, value):
     assert not (tmp_path / "datum.json").exists()
 
 
-def test_the_step_model_offers_the_nx60i_and_another_mower():
+def test_the_step_model_offers_the_nx_series_and_another_mower():
     steps = json.loads(layers.setup("nx60i", os.path.join(HERE, ".."))["steps"])["steps"]
     model = next(step for step in steps if step["id"] == "model")
-    assert model["params"]["values"] == ["nx60i", "own"]
-    # The NX60i keeps the values of its platform files.
-    assert model["value_params"] == {"nx60i": {}}
+    assert model["params"]["values"] == ["nx60i", "nx80i", "nx100i", "own"]
+    # One build: all three keep the values of the platform files.
+    assert model["value_params"] == {"nx60i": {}, "nx80i": {}, "nx100i": {}}

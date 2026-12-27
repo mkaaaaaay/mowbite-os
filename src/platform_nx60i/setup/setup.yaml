@@ -1,7 +1,7 @@
 # The steps of the setup program of the NX60i (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image.
-catalog: 12
+catalog: 13
 # inputs_assign, blade, summary and an answer of model or driving that changes values restart the OS: the launch ends
 # and whatever runs it starts it again.
 restart: self
