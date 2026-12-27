@@ -56,7 +56,7 @@ with open(FLAGS, "w") as f:
 os.makedirs(DATA, exist_ok=True)
 with open(MOWER, "w") as f:
     f.write("xcore_driver:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n"
-            "mowbite_logic:\n  ros__parameters:\n    show_robot_shape: false\n")
+            "mowbite_logic:\n  ros__parameters:\n    platform_body: false\n")
 with open(EXTRA, "w") as f:
     f.write("mowbite_logic:\n  ros__parameters:\n    gps_wait_time: 2.0\n")
 
@@ -202,6 +202,9 @@ class TestNx60iGoingHome(unittest.TestCase):
     def test_4b_another_mower_does_not_look_like_the_nx60i(self):
         answer = self.probe.rpc("robot.geometry.get")
         self.assertEqual(answer["result"]["settings"]["robot_shape"]["value"], [])
+        # Nor does it drive with its outline: the rectangle of its own dimensions counts.
+        outline = answer["result"]["settings"]["robot_outline"]
+        self.assertEqual((outline["value"], outline["default"]), ([], []))
 
     def test_5_rain_mode_without_a_rain_sensor_is_told_once(self):
         p = self.probe

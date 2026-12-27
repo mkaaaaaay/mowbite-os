@@ -219,11 +219,13 @@ Geometry LogicNode::FactoryGeometry() {
     for (size_t i = 0; i < flat.size(); i += 2) points.push_back(json::array({flat[i], flat[i + 1]}));
     return points;
   };
+  // Another mower with the board of the platform has neither its outline nor its looks.
+  const bool same_body = declare_parameter("platform_body", true);
   // The outline of the body and the footprint of the station, if the platform has them.
-  for (const char* key : {"robot_outline", "dock_footprint"}) {
-    json points = points_of(std::string("geometry.") + key);
-    if (!points.empty()) factory[key] = std::move(points);
-  }
+  json outline = points_of("geometry.robot_outline");
+  if (same_body && !outline.empty()) factory["robot_outline"] = std::move(outline);
+  json footprint = points_of("geometry.dock_footprint");
+  if (!footprint.empty()) factory["dock_footprint"] = std::move(footprint);
   // How the mower looks from above, for the app: the parts in their order, each with kind, points and closed.
   json shape = json::array();
   for (const std::string& id : declare_parameter("geometry.robot_shape.parts", std::vector<std::string>())) {
@@ -233,9 +235,7 @@ Geometry LogicNode::FactoryGeometry() {
                      {"points", points_of(name + ".points")},
                      {"closed", declare_parameter(name + ".closed", true)}});
   }
-  // Another mower with the board of the platform does not look like the platform's.
-  const bool show = declare_parameter("show_robot_shape", true);
-  if (show && !shape.empty()) factory["robot_shape"] = std::move(shape);
+  if (same_body && !shape.empty()) factory["robot_shape"] = std::move(shape);
   // The calibrated keys the calibration drive leaves as the platform has them.
   const auto fixed = declare_parameter(std::string("geometry.") + kCalibrationFixed, std::vector<std::string>());
   if (!fixed.empty()) factory[kCalibrationFixed] = fixed;

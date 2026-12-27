@@ -265,6 +265,20 @@ class SetupProgram(unittest.TestCase):
             self.assertTrue(follower["slope_speed"] == 0 or follower["slope_speed"] >= follower["max_linear"], platform)
         self.assertEqual(offers, ["nx60i"])
 
+    def test_the_rectangle_encloses_the_outline(self):
+        """It counts instead of the outline once the user changes one of its sides."""
+        outlined = []
+        for platform in layers.platforms():
+            geometry, _ = self.shape(platform)
+            flat = geometry.get("robot_outline")
+            if not flat:
+                continue
+            outlined.append(platform)
+            self.assertLessEqual(max(flat[::2]), geometry["robot_front"] + 0.0051, platform)
+            self.assertLessEqual(-min(flat[::2]), geometry["robot_rear"], platform)
+            self.assertLessEqual(2 * max(map(abs, flat[1::2])), geometry["robot_width"] + 0.0021, platform)
+        self.assertEqual(outlined, ["nx60i", "tron"])
+
     def test_the_outline_covers_the_shape_from_above(self):
         limits = self.catalog["limits"]
         shaped = []

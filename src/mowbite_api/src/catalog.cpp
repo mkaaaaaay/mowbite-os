@@ -3008,7 +3008,9 @@ const std::vector<GeometryEntry>& GeometryKeys() {
       {"robot_front", false, true, 0.0, 1.5, "m", false, "Front of the body ahead of the drive axle (base_link)"},
       {"robot_rear", false, true, 0.0, 1.5, "m", false, "Rear of the body behind the drive axle"},
       {"robot_outline", true, true, 0.0, 0.0, "m", false,
-       "Outline of the body as points [x, y] from the drive axle, each at most 1.5 m away"},
+       "Outline of the body as points [x, y] from the drive axle, each at most 1.5 m away; [] for the rectangle of "
+       "robot_width, robot_front and robot_rear, which also counts once one of them differs from its default and no "
+       "outline is stored"},
       {"mower_width", false, true, 0.05, 1.5, "m", false, "Width the blade cuts"},
       {"blade_ahead", false, true, -1.5, 1.5, "m", false, "Centre of the blade ahead of the drive axle"},
       {"blade_offset", false, true, -0.75, 0.75, "m", false, "Centre of the blade left of the middle"},

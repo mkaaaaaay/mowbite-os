@@ -336,7 +336,15 @@ Geometry::Geometry(std::string platform, const json& factory) : platform_(std::m
 Geometry::Values Geometry::Effective(const Entries& entries) const {
   Values values = factory_;
   for (const auto& [name, value] : entries.numbers) values.numbers[name] = value;
-  if (entries.outline) values.outline = *entries.outline;
+  // A width, front or rear entered for this mower beats the outline of the platform.
+  const auto entered = [this, &values](const char* key) {
+    return std::abs(values.numbers.at(key) - factory_.numbers.at(key)) > kEps;
+  };
+  if (entries.outline) {
+    values.outline = *entries.outline;
+  } else if (entered("robot_width") || entered("robot_front") || entered("robot_rear")) {
+    values.outline.clear();
+  }
   if (entries.fixed) values.fixed = *entries.fixed;
   return values;
 }

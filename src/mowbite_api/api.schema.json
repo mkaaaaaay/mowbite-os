@@ -33933,7 +33933,7 @@
     },
     "robot_outline": {
       "calibrated": false,
-      "description": "Outline of the body as points [x, y] from the drive axle, each at most 1.5 m away",
+      "description": "Outline of the body as points [x, y] from the drive axle, each at most 1.5 m away; [] for the rectangle of robot_width, robot_front and robot_rear, which also counts once one of them differs from its default and no outline is stored",
       "settable": true,
       "settable_by_platform": false,
       "type": "points",

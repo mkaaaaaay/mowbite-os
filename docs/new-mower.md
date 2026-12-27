@@ -343,7 +343,8 @@ footprint does not cover the drive wheels from above (`WHEELS_OUTSIDE`), or the 
 Optional keys:
 
 - `robot_outline`: top-down polygon contour (flat list `x0, y0, x1, ...`, at least 3 vertices), used instead of the
-  bounding box.
+  bounding box. It has to cover the whole body. A `robot_width`, `robot_front` or `robot_rear` the user changes beats
+  it: that mower drives with the rectangle, unless the user enters an outline too.
 - `calibration_fixed`: calibration keys that the calibration drive leaves untouched because they are mechanically fixed
   (Tron: `antenna_y`). Any key the calibration drive does not measure aborts startup. Only lock values confirmed on the
   mower; once fixed, calibration will not measure them again.
@@ -354,8 +355,8 @@ Optional keys:
 - `robot_shape`: visual shape for the app (parts with `kind` from `x-setup.shape_kinds` in
   `src/mowbite_api/api.schema.json`, `points`, `closed`; at most 32 parts, 200 points each, 1000 points total, within
   1.5 m). Display only; every part must fit inside the bounding box or `robot_outline` (`test_config_consistency.py`).
-  Another mower with the board of the platform hides it: `show_robot_shape: false` of `mowbite_logic`, which the choice
-  of the mower can write (`value_params` of `own` on the NX60i).
+  Another mower with the board of the platform has neither this shape nor `robot_outline`: `platform_body: false` of
+  `mowbite_logic`, which the choice of the mower can write (`value_params` of `own` on the NX60i).
 - `dock_footprint`: top-down footprint of the upright part of the station in `base_link` of the docked mower, evaluated
   as its convex hull. No planned path enters it (plus 0.10 m margin). Default: a box 0.6 m deep and 0.35 m to each side.
   Measure it carefully; an undersized footprint allows turns to clip the station.

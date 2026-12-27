@@ -17,8 +17,8 @@ steps:
     check: choice
     from: profiles
     params: {name: model, values: [own]}
-    # The sketch in geometry.yaml is the one of the NX series.
-    value_params: {own: {mowbite_logic: {show_robot_shape: false}}}
+    # The outline and the shape in geometry.yaml are those of the NX series.
+    value_params: {own: {mowbite_logic: {platform_body: false}}}
     value_texts:
       own:
         de:
@@ -308,6 +308,7 @@ steps:
     check: geometry
     params:
       keys: [robot_width, robot_front, robot_rear, mower_width, blade_ahead, blade_offset, antenna_x, antenna_y, track]
+    mark: [outline]
   # What this mower took over from the Tron ("Of the Tron" in platform.yaml) and the assumptions of geometry.yaml: the
   # summary waits until the user says they are measured on this mower.
   - id: tron_values

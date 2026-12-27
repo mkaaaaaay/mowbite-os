@@ -2,6 +2,8 @@
 
 #include <cmath>
 #include <functional>
+#include <map>
+#include <set>
 #include <stdexcept>
 
 #include "mowbite_logic/geometry.h"
@@ -393,6 +395,36 @@ TEST(Geometry, AnOutlineTakesTheBodyFromTheRectangle) {
   ASSERT_TRUE(reset.ok);
   EXPECT_EQ(geometry.Params()["robot_outline"], json::array());
   EXPECT_FALSE(geometry.Get()["settings"]["robot_outline"]["stored"].get<bool>());
+}
+
+TEST(Geometry, ANumberOfTheBodyEnteredBeatsTheOutlineOfThePlatform) {
+  json factory = TronValues();
+  factory["robot_outline"] =
+      json{{0.6, 0.15}, {0.54, 0.235}, {-0.12, 0.235}, {-0.12, -0.235}, {0.54, -0.235}, {0.6, -0.15}};
+  Geometry geometry("tron", factory);
+  ASSERT_EQ(geometry.BodyOutline().size(), 6u);
+  // The value of the platform entered again changes nothing.
+  ASSERT_TRUE(geometry.Set(Request(geometry, {{"robot_width", 0.47}})).ok);
+  EXPECT_EQ(geometry.BodyOutline().size(), 6u);
+  for (const auto& [key, value] : std::map<std::string, double>{
+           {"robot_width", 0.55}, {"robot_front", 0.70}, {"robot_rear", 0.20}}) {
+    Geometry wider("tron", factory);
+    const GeometryChange change = wider.Set(Request(wider, {{key, value}}));
+    ASSERT_TRUE(change.ok) << change.problem.message;
+    EXPECT_EQ(std::set<std::string>(change.changed.begin(), change.changed.end()),
+              (std::set<std::string>{key, "robot_outline"}));
+    EXPECT_EQ(wider.Params()["robot_outline"], json::array()) << key;
+    EXPECT_EQ(wider.BodyOutline().size(), 4u) << key;
+    // Read from the file it counts the same way, and a reset brings the outline back.
+    Geometry again("tron", factory);
+    ASSERT_TRUE(again.Load(wider.Text(), nullptr));
+    EXPECT_EQ(again.BodyOutline(), wider.BodyOutline()) << key;
+    ASSERT_TRUE(wider.Set(Request(wider, json::object(), {key})).ok);
+    EXPECT_EQ(wider.BodyOutline().size(), 6u) << key;
+  }
+  // The user's own outline stays with it.
+  ASSERT_TRUE(geometry.Set(Request(geometry, {{"robot_width", 0.55}, {"robot_outline", kRectangle}})).ok);
+  EXPECT_EQ(geometry.Params()["robot_outline"], kRectangle);
 }
 
 TEST(Geometry, TheBodyHasToCoverTheDriveWheels) {

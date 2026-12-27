@@ -93,4 +93,4 @@ def test_the_step_model_offers_the_nx_series_and_another_mower():
     assert model["params"]["values"] == ["nx60i", "nx80i", "nx100i", "own"]
     # One build: all three keep the values of the platform files. Another mower does not look like them.
     assert model["value_params"] == {"nx60i": {}, "nx80i": {}, "nx100i": {},
-                                     "own": {"mowbite_logic": {"show_robot_shape": False}}}
+                                     "own": {"mowbite_logic": {"platform_body": False}}}

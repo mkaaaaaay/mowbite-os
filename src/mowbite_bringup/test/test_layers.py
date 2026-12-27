@@ -337,7 +337,7 @@ def test_a_step_from_profiles_offers_every_profile_and_another_mower(tmp_path):
     own = {"de": {"name": "Anderer"}, "en": {"name": "Other"}}
     steps = {"steps": [{"id": "model", "check": "choice", "from": "profiles",
                         "params": {"name": "model", "values": ["own"]}, "value_texts": {"own": own},
-                        "value_params": {"own": {"mowbite_logic": {"show_robot_shape": False}}}},
+                        "value_params": {"own": {"mowbite_logic": {"platform_body": False}}}},
                        {"id": "board", "check": "board"}]}
     step = layers.expanded(steps, str(tmp_path))["steps"][0]
     assert "from" not in step
@@ -345,7 +345,7 @@ def test_a_step_from_profiles_offers_every_profile_and_another_mower(tmp_path):
     assert step["value_texts"]["big"]["en"]["name"] == "Big" and step["value_texts"]["own"] == own
     # A profile without values as well: the program takes the step for the choice of the mower.
     assert step["value_params"] == {"big": {"mowbite_logic": {"geometry.robot_width": 0.6, "geometry.track": 0.4}},
-                                    "plain": {}, "own": {"mowbite_logic": {"show_robot_shape": False}}}
+                                    "plain": {}, "own": {"mowbite_logic": {"platform_body": False}}}
     # Only a profile with steps it may not skip names some.
     assert step["value_required"] == {"big": ["calibration"]}
     assert layers.expanded({"steps": [{"id": "x", "from": "profiles", "params": {"values": ["own"]}}]},
