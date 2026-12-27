@@ -57,7 +57,7 @@ PARAMS = f"""ll:
       datum_long: {DATUM[1]}
       datum_height: {DATUM[2]}
     diff_drive:
-      wheel_distance_m: 0.36
+      wheel_distance_m: 0.34
       ticks_per_m: 2010.0
     power:
       charge_voltage: 29.0
@@ -73,7 +73,7 @@ xbot_positioning:
 mower_logic:
   undock_distance: 1.5
 """
-GEOMETRY = {"antenna_x": -0.11, "antenna_y": 0.02, "track": 0.36, "ticks_per_m": 2010.0}
+GEOMETRY = {"antenna_x": -0.11, "antenna_y": 0.02, "track": 0.34, "ticks_per_m": 2010.0}
 
 SCRIPT = os.path.join(WORK, "os.sh")
 with open(SCRIPT, "w") as f:
