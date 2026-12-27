@@ -5,6 +5,7 @@ and a failing access point or helper hold it, the switches follow it and are rea
 bound for a radar channel and given back, and name and key of the home WLAN go only into the profile.
   python3 -I platform/tron/rootfs/test_hotspot.py
 """
+import contextlib
 import json
 import os
 import signal
@@ -222,14 +223,23 @@ class Case(unittest.TestCase):
         return {path: self.get("net/" + path).strip() for path in SWITCHES}
 
     def start(self, **env):
+        # Whatever the tool calls inherits the pipe: it reads as ended once the last of them is gone.
+        alive, held = os.pipe()
         p = subprocess.Popen([TOOL, "run"], env=dict(self.env, **env), stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True)
+                             stderr=subprocess.STDOUT, text=True, pass_fds=(held,), start_new_session=True)
+        os.close(held)
+        p.alive = open(alive)
         self.addCleanup(self.end, p)
         return p
 
     def end(self, p):
-        p.kill()
+        if p.alive.closed:
+            return
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGKILL)
         p.wait()
+        p.alive.read()
+        p.alive.close()
         p.stdout.close()
 
     def wait(self, what, seconds=10):
