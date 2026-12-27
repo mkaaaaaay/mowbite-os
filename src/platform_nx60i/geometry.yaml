@@ -1,9 +1,9 @@
 # The dimensions of the YardForce NX60i, NX80i and NX100i (one build; OpenMower v2 carrier), read by mowbite_logic as
 # the parameters geometry.*, like the one of the Tron. base_link is the middle of the axle of the drive wheels, x points
 # forward and y to the left, in m.
-# Measured on one NX60i with a ruler: body and blade (03.11.), wheels, tread and contacts (27.12.). Antenna, track and
-# ticks come from its calibration drives (04.11.) with spikes on the wheels: a mower without them needs its own drive.
-# On a mower that ran OpenMower the first start takes antenna, track and ticks from its mower_params.yaml.
+# Measured on one NX60i with a ruler: body and blade (03.11.), rear, wheels, tread and contacts (27.12.). Antenna,
+# track and ticks come from its calibration drives (04.11.) with spikes on the wheels: a mower without them needs its
+# own drive. On a mower that ran OpenMower the first start takes antenna, track and ticks from its mower_params.yaml.
 mowbite_logic:
   ros__parameters:
     geometry:
@@ -12,7 +12,8 @@ mowbite_logic:
       settable: [wheel_radius, wheel_width, dock_contact_x]
       robot_width: 0.41
       robot_front: 0.43
-      robot_rear: 0.18
+      # Up to 0.158 in the photos, about 0.15 with the ruler.
+      robot_rear: 0.16
       mower_width: 0.18
       blade_ahead: 0.185
       blade_offset: 0.0
