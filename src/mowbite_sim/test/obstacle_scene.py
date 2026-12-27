@@ -142,14 +142,14 @@ class ObstacleProbe(SimProbe):
         took = track[-1]["t"] - track[0]["t"]
         return math.hypot(track[-1]["x"] - track[0]["x"], track[-1]["y"] - track[0]["y"]) / took if took > 0 else 0.0
 
-    def straight_run(self, room, timeout=120.0, ahead_inner=0.0):
-        """The true pose once the mower mows straight ahead with that much lawn before it, and the point room/2 ahead
-        at least ahead_inner from every edge; None if it never does."""
+    def straight_run(self, room, timeout=120.0, ahead_inner=0.0, poses=6):
+        """The true pose once the mower mows straight ahead, for that many poses (five a second), with that much lawn
+        before it, and the point room/2 ahead at least ahead_inner from every edge; None if it never does."""
         end = time.time() + timeout
         while time.time() < end:
             with self.lock:
-                track = list(self.track[-6:])
-            turned = abs(wrap(track[-1]["yaw"] - track[0]["yaw"])) if len(track) == 6 else 1
+                track = list(self.track[-poses:])
+            turned = abs(wrap(track[-1]["yaw"] - track[0]["yaw"])) if len(track) == poses else 1
             if (turned < 0.03 and self.robot is not None and self.robot.current_state == "MOWING"
                     and self.speed() > 0.25 and self.lawn.room_ahead(track[-1]) >= room
                     and self.lawn.inner(*point(track[-1], room / 2)) >= ahead_inner):

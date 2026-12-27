@@ -196,7 +196,7 @@ class TestFollowOn(ObstacleSim, unittest.TestCase):
             cls.follower.stop()
         super().tearDownClass()
 
-    def ball_ahead(self, mode, delay=0.0, gap=EARLY_GAP, aside=0.0, room=5.0):
+    def ball_ahead(self, mode, delay=0.0, gap=EARLY_GAP, aside=0.0, room=5.0, poses=6):
         """Mowing with a ball ahead, aside m to the left of the lane, until the path for it is asked for: the time of
         that, the events before and the ball."""
         p, f = self.probe, self.follower
@@ -205,7 +205,8 @@ class TestFollowOn(ObstacleSim, unittest.TestCase):
         # Out of view it is forgotten after track_timeout.
         self.assertTrue(p.wait(lambda: not p.obstacles.tracks, 45), "the ball of before is still known")
         self.mow_anew()
-        start = p.straight_run(room)
+        # The loop along the edge takes nearly 2 min and has no such run, only the lanes after it.
+        start = p.straight_run(room, timeout=300.0, poses=poses)
         self.assertIsNotNone(start, "no straight run")
         # The lanes run along the edges of the lawn.
         start = dict(start, yaw=round(start["yaw"] / (math.pi / 2)) * (math.pi / 2))
@@ -312,7 +313,8 @@ class TestFollowOn(ObstacleSim, unittest.TestCase):
         p, f = self.probe, self.follower
         # Beside the lane, passed without a way around it; moved while the mower does not hold for it yet.
         aside = SIDE + BALL_RADIUS + 0.17
-        asked, since, start = self.ball_ahead("wait", 1.6, gap=2.9, aside=aside, room=5.6)
+        # With that much room a lane is a straight run for about a second only: fewer poses have to be straight.
+        asked, since, start = self.ball_ahead("wait", 1.6, gap=2.9, aside=aside, room=5.6, poses=4)
         STAGE.place(ball(*point(start, FRONT + BALL_RADIUS + 2.9 + 0.12, aside)))
         driven = p.wait(lambda: f.since(asked, "driven", True), 6)
         self.assertIsNotNone(driven)
