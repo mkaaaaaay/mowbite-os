@@ -224,7 +224,7 @@ struct Mower {
         ++release_clears;
         Clear();
       }
-      if (release->latch_count == hardware.latch_count && !hardware.stop && !hardware.bumper_left &&
+      if (takes_release && release->latch_count == hardware.latch_count && !hardware.stop && !hardware.bumper_left &&
           !(fw && (hardware.lift || hardware.bumper_right))) {
         const uint32_t closed = fw && !program.MeasureNow() ? Bit("FIRMWARE_INCOMPATIBLE") : 0u;
         hardware.emergency_reason &= closed;
@@ -585,6 +585,7 @@ struct Mower {
   std::string answer_refused;
   // The answer yes to go_on as soon as the step asks; go_ons counts the questions answered so.
   bool go_on = true;
+  bool takes_release = true;  // the driver does what a release asks for
   int go_ons = 0;
   bool comes_back = true;
   // How long hw/status is away between the driver that ended and the new one, and whether that is a new one.
@@ -874,6 +875,24 @@ TEST(Motion, StopMovingTakesBothSidesOfTheBumperForOne) {
 }
 
 // The wheels turn again after the release only once the user said go on, after each press.
+// A release the driver does not take: after 3 s the step names the emergency, and the one of the user lets it go on.
+TEST(Motion, AReleaseThatHangsIsShownAndLeftToTheUser) {
+  Mower mower;
+  mower.takes_release = false;
+  ASSERT_EQ(mower.Start("stop_moving"), "");
+  mower.PressWhileTurning(1, &Hardware::stop, "STOP");
+  mower.Run(2);
+  EXPECT_TRUE(mower.StepState("stop_moving")["blocked"].empty());
+  mower.Run(3);
+  const json blocked = mower.StepState("stop_moving")["blocked"];
+  ASSERT_EQ(blocked.size(), 1u);
+  EXPECT_EQ(blocked[0]["reason"], "EMERGENCY");
+  mower.hardware.emergency_reason = 0;
+  mower.go_on = false;
+  EXPECT_TRUE(mower.RunToGoOn(5));
+  EXPECT_TRUE(mower.StepState("stop_moving")["blocked"].empty());
+}
+
 TEST(Motion, StopMovingTurnsAgainOnlyAfterTheAnswerToGoOn) {
   Mower mower;
   mower.go_on = false;

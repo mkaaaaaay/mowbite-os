@@ -29,6 +29,8 @@ constexpr double kServiceWait = 2.0;
 constexpr double kLatchWait = 2.0;
 // The release of the program ends that emergency within this time once its input is free (s).
 constexpr double kReleaseWithin = 10.0;
+// Not ended this long after its input is free, blocked names it: the user may release it as well (s).
+constexpr double kReleaseShown = 3.0;
 // A blade step of the firmware measurement with the blade off the mower: the logic keeps the blade order this long
 // after an emergency of the inputs of the board alone, so that the board has to stop the blade (s, decision of the
 // owner 27.11.; the driver holds no longer either).

@@ -2393,6 +2393,10 @@ json Program::Blocked(const Step& step, double now) const {
                            (step.check == "stop_moving" || IsGround(step) || IsBlade(step));
     if (releasing && Signal(role)) {
       add("INPUT_ACTIVE", "The input " + step.parts[run_->part].role + " is still switched");
+    } else if (run_->drive == Drive::kRelease && hardware_.emergency_reason != 0 &&
+               now - std::max(run_->drive_began, run_->released) > kReleaseShown) {
+      add("EMERGENCY", "The emergency " + mowbite_api::EmergencyNames(static_cast<int>(hardware_.emergency_reason)) +
+                           " is still latched");
     }
     return blocked;
   }
