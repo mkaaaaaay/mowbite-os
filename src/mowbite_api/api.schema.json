@@ -46478,12 +46478,12 @@
         "texts": {
           "de": {
             "fix": "",
-            "help": "Das Messer läuft. Drücke jetzt den Stoßfänger ein, bis der Haken kommt.",
+            "help": "Das Messer läuft. Drücke jetzt den Stoßfänger ein, bis der Notaus auslöst, und lass dann los.",
             "name": "Stoßfänger"
           },
           "en": {
             "fix": "",
-            "help": "The blade runs. Press the bumper in until the tick comes.",
+            "help": "The blade runs. Press the bumper in until the emergency stop triggers, then let go.",
             "name": "Bumper"
           }
         }
@@ -46510,12 +46510,12 @@
         "texts": {
           "de": {
             "fix": "",
-            "help": "Das Messer läuft. Hebe den Mäher jetzt vorn an, bis der Haken kommt, und setze ihn dann ab.",
+            "help": "Das Messer läuft. Hebe den Mäher jetzt vorn an, bis der Notaus auslöst, und setze ihn dann ab.",
             "name": "Anheben"
           },
           "en": {
             "fix": "",
-            "help": "The blade runs. Lift the mower at the front until the tick comes, then put it down.",
+            "help": "The blade runs. Lift the mower at the front until the emergency stop triggers, then put it down.",
             "name": "Lift"
           }
         }
@@ -47603,12 +47603,12 @@
         "start": true,
         "texts": {
           "de": {
-            "fix": "Kommt der Haken nach dem Neustart nicht, schalte den Mäher aus und wieder ein und wiederhole den Schritt.",
+            "fix": "Erscheint der Haken nach dem Neustart nicht, schalte den Mäher aus und wieder ein und wiederhole den Schritt.",
             "help": "Nach der Installation spricht MowBite OS die Platine noch nicht an. Mit einem Tipp startet es neu und schaltet die Treiber ein. Dabei bewegt sich nichts.",
             "name": "Hardware einschalten"
           },
           "en": {
-            "fix": "If the tick does not come after the restart: switch the mower off and on again and repeat the step.",
+            "fix": "If the checkmark does not appear after the restart: switch the mower off and on again and repeat the step.",
             "help": "After the installation MowBite OS does not talk to the board yet. One tap restarts it with the drivers on. Nothing moves.",
             "name": "Switch the hardware on"
           }
@@ -48699,12 +48699,12 @@
         "start": true,
         "texts": {
           "de": {
-            "fix": "Fehlt eine Prüfung, schließe sie zuerst ab. Kommt der Haken nach dem Neustart nicht, prüfe die von Hand gepflegte Gerätedatei.",
+            "fix": "Fehlt eine Prüfung, schließe sie zuerst ab. Erscheint der Haken nach dem Neustart nicht, prüfe die von Hand gepflegte Gerätedatei.",
             "help": "Sind alle Sicherheitsprüfungen bestanden, gibt der Mäher mit einem Tipp das selbstständige Fahren und Mähen frei. Dafür startet MowBite OS einmal neu.",
             "name": "Sicherheit freigeben"
           },
           "en": {
-            "fix": "If a check is missing, finish it first. If the tick does not come after the restart, check the device file kept by hand.",
+            "fix": "If a check is missing, finish it first. If the checkmark does not appear after the restart, check the device file kept by hand.",
             "help": "Once every safety check passed, one tap lets the mower drive and mow on its own. MowBite OS restarts once for it.",
             "name": "Release safety"
           }
@@ -48861,12 +48861,12 @@
         "texts": {
           "de": {
             "fix": "Fahre einmal ganz um die Fläche herum und speichere sie.",
-            "help": "Nimm eine Mähfläche auf. Der Haken kommt, sobald die Karte eine Fläche hat, auf der gemäht werden kann.",
+            "help": "Nimm eine Mähfläche auf. Der Haken erscheint, sobald die Karte eine Fläche hat, auf der gemäht werden kann.",
             "name": "Mähfläche aufnehmen"
           },
           "en": {
             "fix": "Drive around the whole area once and save it.",
-            "help": "Record an area to mow. The tick comes once the map has an area the mower can mow.",
+            "help": "Record an area to mow. The checkmark appears once the map has an area the mower can mow.",
             "name": "Record a mowing area"
           }
         }
@@ -48878,12 +48878,12 @@
         "texts": {
           "de": {
             "fix": "Eine neue Fahrt oder geänderte Werte öffnen den Schritt wieder. Er kann übersprungen werden.",
-            "help": "Mach eine Kalibrierfahrt und übernimm ihre Werte, oder bewusst keine. Der Haken kommt mit der Übernahme.",
+            "help": "Mach eine Kalibrierfahrt und übernimm ihre Werte, oder bewusst keine. Der Haken erscheint mit der Übernahme.",
             "name": "Kalibrierfahrt"
           },
           "en": {
             "fix": "A new drive or changed values open the step again. It can be skipped.",
-            "help": "Do a calibration drive and take its values, or none on purpose. The tick comes with taking them.",
+            "help": "Do a calibration drive and take its values, or none on purpose. The checkmark appears with taking them.",
             "name": "Calibration drive"
           }
         }
@@ -48895,12 +48895,12 @@
         "texts": {
           "de": {
             "fix": "Schlägt der Test fehl, nimm das Dock neu auf und wiederhole ihn.",
-            "help": "Starte den Andocktest. Der Haken kommt, wenn der Mäher von selbst wieder auf den Kontakten steht.",
+            "help": "Starte den Andocktest. Der Haken erscheint, wenn der Mäher von selbst wieder auf den Kontakten steht.",
             "name": "Andocken testen"
           },
           "en": {
             "fix": "If the test fails, record the dock again and repeat.",
-            "help": "Start the docking test. The tick comes when the mower is back on the contacts by itself.",
+            "help": "Start the docking test. The checkmark appears when the mower is back on the contacts by itself.",
             "name": "Test docking"
           }
         }
@@ -48912,12 +48912,12 @@
         "texts": {
           "de": {
             "fix": "Bleibt der Mäher stehen, zeigt die App den Grund. Starte danach erneut.",
-            "help": "Starte den Mähvorgang und lass den Mäher zum Dock zurückkehren. Der Haken kommt, wenn er nach dem Mähen wieder auf den Kontakten steht.",
+            "help": "Starte den Mähvorgang und lass den Mäher zum Dock zurückkehren. Der Haken erscheint, wenn er nach dem Mähen wieder auf den Kontakten steht.",
             "name": "Probelauf"
           },
           "en": {
             "fix": "If the mower stops, the app shows why. Then start again.",
-            "help": "Start mowing and let the mower return to the dock. The tick comes when it is back on the contacts after mowing.",
+            "help": "Start mowing and let the mower return to the dock. The checkmark appears when it is back on the contacts after mowing.",
             "name": "Trial run"
           }
         }
@@ -48929,12 +48929,12 @@
         "texts": {
           "de": {
             "fix": "Prüfe die Zugangsdaten, den Mountpoint und die Internetverbindung des Mähers.",
-            "help": "Trage den Zugang zum Korrekturdienst ein. Der Haken kommt, sobald Korrekturdaten ankommen.",
+            "help": "Trage den Zugang zum Korrekturdienst ein. Der Haken erscheint, sobald Korrekturdaten ankommen.",
             "name": "Korrekturdaten"
           },
           "en": {
             "fix": "Check the access data, the mountpoint and the internet connection of the mower.",
-            "help": "Enter the access to the correction service. The tick comes once correction data arrives.",
+            "help": "Enter the access to the correction service. The checkmark appears once correction data arrives.",
             "name": "Correction data"
           }
         }
@@ -48946,12 +48946,12 @@
         "texts": {
           "de": {
             "fix": "Schiebe den Mäher gerade auf die Kontakte, bis er lädt, und nimm dann das Dock auf. Hat der Mäher eine Dockkamera, muss sie laufen.",
-            "help": "Fahre den Mäher ins Dock und nimm das Dock auf. Der Haken kommt, sobald es in der Karte steht und der Mäher auf den Kontakten ist.",
+            "help": "Fahre den Mäher ins Dock und nimm das Dock auf. Der Haken erscheint, sobald es in der Karte steht und der Mäher auf den Kontakten ist.",
             "name": "Dock aufnehmen"
           },
           "en": {
             "fix": "Push the mower straight onto the contacts until it charges, then record the dock. A mower with a dock camera needs it running.",
-            "help": "Drive the mower onto the dock and record the dock. The tick comes once it is in the map and the mower is on the contacts.",
+            "help": "Drive the mower onto the dock and record the dock. The checkmark appears once it is in the map and the mower is on the contacts.",
             "name": "Record the dock"
           }
         }
@@ -49354,12 +49354,12 @@
           "de": {
             "fix": "",
             "help": "",
-            "name": "Weit kippen, bis der Notaus kommt"
+            "name": "Weit kippen, bis der Notaus auslöst"
           },
           "en": {
             "fix": "",
             "help": "",
-            "name": "Tilt far until the emergency stop comes"
+            "name": "Tilt far until the emergency stop triggers"
           }
         }
       },
@@ -49588,12 +49588,12 @@
         "order": 2,
         "texts": {
           "de": {
-            "fix": "Kommt kein Haken, prüfe die Schalter des Stoßfängers und ihre Kabel und versuche es dann erneut.",
+            "fix": "Erscheint kein Haken, prüfe die Schalter des Stoßfängers und ihre Kabel und versuche es dann erneut.",
             "help": "Drücke den Stoßfänger ein, bis der Notaus auslöst. Der Haken erscheint, sobald du loslässt.",
             "name": "Stoßfänger"
           },
           "en": {
-            "fix": "No tick: check the switches of the bumper and their cables, then try again.",
+            "fix": "No checkmark: check the switches of the bumper and their cables, then try again.",
             "help": "Press the bumper in until the emergency stop triggers. The checkmark appears once you let go.",
             "name": "Bumper"
           }
@@ -49606,12 +49606,12 @@
         "order": 3,
         "texts": {
           "de": {
-            "fix": "Kommt kein Haken, prüfe den linken Schalter des Stoßfängers und sein Kabel und versuche es dann erneut.",
+            "fix": "Erscheint kein Haken, prüfe den linken Schalter des Stoßfängers und sein Kabel und versuche es dann erneut.",
             "help": "Drücke den Stoßfänger links ein, bis der Notaus auslöst. Der Haken erscheint, sobald du loslässt.",
             "name": "Stoßfänger links"
           },
           "en": {
-            "fix": "No tick: check the left switch of the bumper and its cable, then try again.",
+            "fix": "No checkmark: check the left switch of the bumper and its cable, then try again.",
             "help": "Press the bumper in on the left until the emergency stop triggers. The checkmark appears once you let go.",
             "name": "Bumper left"
           }
@@ -49624,12 +49624,12 @@
         "order": 4,
         "texts": {
           "de": {
-            "fix": "Kommt kein Haken, prüfe den rechten Schalter des Stoßfängers und sein Kabel und versuche es dann erneut.",
+            "fix": "Erscheint kein Haken, prüfe den rechten Schalter des Stoßfängers und sein Kabel und versuche es dann erneut.",
             "help": "Drücke den Stoßfänger rechts ein, bis der Notaus auslöst. Der Haken erscheint, sobald du loslässt.",
             "name": "Stoßfänger rechts"
           },
           "en": {
-            "fix": "No tick: check the right switch of the bumper and its cable, then try again.",
+            "fix": "No checkmark: check the right switch of the bumper and its cable, then try again.",
             "help": "Press the bumper in on the right until the emergency stop triggers. The checkmark appears once you let go.",
             "name": "Bumper right"
           }
@@ -49642,12 +49642,12 @@
         "order": 1,
         "texts": {
           "de": {
-            "fix": "Kommt kein Haken, prüfe die Hebesensoren und ihre Kabel und versuche es dann erneut.",
+            "fix": "Erscheint kein Haken, prüfe die Hebesensoren und ihre Kabel und versuche es dann erneut.",
             "help": "Hebe den Mäher an, bis der Notaus auslöst. Der Haken erscheint, sobald du ihn absetzt.",
             "name": "Anheben"
           },
           "en": {
-            "fix": "No tick: check the lift sensors and their cables, then try again.",
+            "fix": "No checkmark: check the lift sensors and their cables, then try again.",
             "help": "Lift the mower until the emergency stop triggers. The checkmark appears once you put it down.",
             "name": "Lifting"
           }
@@ -49660,12 +49660,12 @@
         "order": 0,
         "texts": {
           "de": {
-            "fix": "Kommt kein Haken, prüfe Stecker und Kabel der Taste und versuche es dann erneut.",
+            "fix": "Erscheint kein Haken, prüfe Stecker und Kabel der Taste und versuche es dann erneut.",
             "help": "Drücke jede STOP-Taste einmal und lass sie wieder los. Der Mäher muss dabei sofort den Notaus melden.",
             "name": "STOP-Taste"
           },
           "en": {
-            "fix": "No tick: check plug and cable of the button, then try again.",
+            "fix": "No checkmark: check plug and cable of the button, then try again.",
             "help": "Press every STOP button once and let go. The mower has to report the emergency stop at once.",
             "name": "STOP button"
           }

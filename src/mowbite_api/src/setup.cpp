@@ -298,41 +298,42 @@ const std::vector<SetupRole>& SetupRoles() {
       {{"stop", "A STOP button",
         Both({"STOP-Taste", "Drücke jede STOP-Taste einmal und lass sie wieder los. Der Mäher muss dabei sofort den "
                             "Notaus melden.",
-             "Kommt kein Haken, prüfe Stecker und Kabel der Taste und versuche es dann erneut."},
+             "Erscheint kein Haken, prüfe Stecker und Kabel der Taste und versuche es dann erneut."},
             {"STOP button", "Press every STOP button once and let go. The mower has to report the emergency stop at "
                             "once.",
-             "No tick: check plug and cable of the button, then try again."})},
+             "No checkmark: check plug and cable of the button, then try again."})},
        "stop", "STOP"},
       {{"lift", "The mower is lifted",
         Both({"Anheben", "Hebe den Mäher an, bis der Notaus auslöst. Der Haken erscheint, sobald du ihn absetzt.",
-             "Kommt kein Haken, prüfe die Hebesensoren und ihre Kabel und versuche es dann erneut."},
+             "Erscheint kein Haken, prüfe die Hebesensoren und ihre Kabel und versuche es dann erneut."},
             {"Lifting", "Lift the mower until the emergency stop triggers. The checkmark appears once you put it "
                         "down.",
-             "No tick: check the lift sensors and their cables, then try again."})},
+             "No checkmark: check the lift sensors and their cables, then try again."})},
        "lift", "LIFT"},
       {{"bumper", "The bumper is pressed, on any side",
         Both({"Stoßfänger", "Drücke den Stoßfänger ein, bis der Notaus auslöst. Der Haken erscheint, sobald du "
                             "loslässt.",
-             "Kommt kein Haken, prüfe die Schalter des Stoßfängers und ihre Kabel und versuche es dann erneut."},
+             "Erscheint kein Haken, prüfe die Schalter des Stoßfängers und ihre Kabel und versuche es dann erneut."},
             {"Bumper", "Press the bumper in until the emergency stop triggers. The checkmark appears once you let go.",
-             "No tick: check the switches of the bumper and their cables, then try again."})},
+             "No checkmark: check the switches of the bumper and their cables, then try again."})},
        "bumper", "COLLISION"},
       {{"bumper_left", "The left side of the bumper, on platforms that tell the sides apart",
         Both({"Stoßfänger links", "Drücke den Stoßfänger links ein, bis der Notaus auslöst. Der Haken erscheint, "
                                   "sobald du loslässt.",
-             "Kommt kein Haken, prüfe den linken Schalter des Stoßfängers und sein Kabel und versuche es dann erneut."},
+             "Erscheint kein Haken, prüfe den linken Schalter des Stoßfängers und sein Kabel und versuche es dann "
+             "erneut."},
             {"Bumper left", "Press the bumper in on the left until the emergency stop triggers. The checkmark appears "
                             "once you let go.",
-             "No tick: check the left switch of the bumper and its cable, then try again."})},
+             "No checkmark: check the left switch of the bumper and its cable, then try again."})},
        "bumper", "COLLISION"},
       {{"bumper_right", "The right side of the bumper, on platforms that tell the sides apart",
         Both({"Stoßfänger rechts", "Drücke den Stoßfänger rechts ein, bis der Notaus auslöst. Der Haken erscheint, "
                                    "sobald du loslässt.",
-             "Kommt kein Haken, prüfe den rechten Schalter des Stoßfängers und sein Kabel und versuche es dann "
+             "Erscheint kein Haken, prüfe den rechten Schalter des Stoßfängers und sein Kabel und versuche es dann "
              "erneut."},
             {"Bumper right", "Press the bumper in on the right until the emergency stop triggers. The checkmark "
                              "appears once you let go.",
-             "No tick: check the right switch of the bumper and its cable, then try again."})},
+             "No checkmark: check the right switch of the bumper and its cable, then try again."})},
        "bumper", "COLLISION"},
   };
   return roles;
@@ -382,7 +383,7 @@ const std::vector<SetupName>& SetupMoves() {
        Named("Nach links drehen", "Turn to the left")},
       {"turn_right", "The mower turns right by the angle turn", Named("Nach rechts drehen", "Turn to the right")},
       {"tilt_stop", "The mower is tilted until the emergency TILT comes",
-       Named("Weit kippen, bis der Notaus kommt", "Tilt far until the emergency stop comes")},
+       Named("Weit kippen, bis der Notaus auslöst", "Tilt far until the emergency stop triggers")},
   };
   return moves;
 }
@@ -390,55 +391,55 @@ const std::vector<SetupName>& SetupMoves() {
 const std::vector<SetupCondition>& SetupConditions() {
   static const std::vector<SetupCondition> conditions = {
       {{"ntrip", "Correction data arrives from the caster",
-        Both({"Korrekturdaten", "Trage den Zugang zum Korrekturdienst ein. Der Haken kommt, sobald Korrekturdaten "
+        Both({"Korrekturdaten", "Trage den Zugang zum Korrekturdienst ein. Der Haken erscheint, sobald Korrekturdaten "
                                 "ankommen.",
              "Prüfe die Zugangsdaten, den Mountpoint und die Internetverbindung des Mähers."},
-            {"Correction data", "Enter the access to the correction service. The tick comes once correction data "
-                                "arrives.",
+            {"Correction data", "Enter the access to the correction service. The checkmark appears once correction "
+                                "data arrives.",
              "Check the access data, the mountpoint and the internet connection of the mower."})},
        "ntrip"},
       {{"station", "A docking station is in the map, the mower stands on its contacts and its dock camera runs",
-        Both({"Dock aufnehmen", "Fahre den Mäher ins Dock und nimm das Dock auf. Der Haken kommt, sobald es in "
+        Both({"Dock aufnehmen", "Fahre den Mäher ins Dock und nimm das Dock auf. Der Haken erscheint, sobald es in "
                                        "der Karte steht und der Mäher auf den Kontakten ist.",
              "Schiebe den Mäher gerade auf die Kontakte, bis er lädt, und nimm dann das Dock auf. Hat der Mäher eine "
              "Dockkamera, muss sie laufen."},
-            {"Record the dock", "Drive the mower onto the dock and record the dock. The tick comes once it "
+            {"Record the dock", "Drive the mower onto the dock and record the dock. The checkmark appears once it "
                                            "is in the map and the mower is on the contacts.",
              "Push the mower straight onto the contacts until it charges, then record the dock. A mower with a dock "
              "camera needs it running."})},
        "dock"},
       {{"area", "The map has an area and allows mowing",
-        Both({"Mähfläche aufnehmen", "Nimm eine Mähfläche auf. Der Haken kommt, sobald die Karte eine Fläche hat, auf "
-                                     "der gemäht werden kann.",
+        Both({"Mähfläche aufnehmen", "Nimm eine Mähfläche auf. Der Haken erscheint, sobald die Karte eine Fläche hat, "
+                                     "auf der gemäht werden kann.",
              "Fahre einmal ganz um die Fläche herum und speichere sie."},
-            {"Record a mowing area", "Record an area to mow. The tick comes once the map has an area the mower can "
-                                     "mow.",
+            {"Record a mowing area", "Record an area to mow. The checkmark appears once the map has an area the mower "
+                                     "can mow.",
              "Drive around the whole area once and save it."})},
        "recording"},
       {{"calibration",
         "The last calibration drive is evaluated, the user took its values or none on purpose (calibration.apply), and "
         "they are still set; a new drive or another value opens the step again (OUTDATED)",
-        Both({"Kalibrierfahrt", "Mach eine Kalibrierfahrt und übernimm ihre Werte, oder bewusst keine. Der Haken kommt "
-                                "mit der Übernahme.",
+        Both({"Kalibrierfahrt", "Mach eine Kalibrierfahrt und übernimm ihre Werte, oder bewusst keine. Der Haken "
+                                "erscheint mit der Übernahme.",
              "Eine neue Fahrt oder geänderte Werte öffnen den Schritt wieder. Er kann übersprungen werden."},
-            {"Calibration drive", "Do a calibration drive and take its values, or none on purpose. The tick comes "
-                                  "with taking them.",
+            {"Calibration drive", "Do a calibration drive and take its values, or none on purpose. The checkmark "
+                                  "appears with taking them.",
              "A new drive or changed values open the step again. It can be skipped."})},
        "calibration", true},
       {{"dock_test", "A docking test ended on the contacts",
-        Both({"Andocken testen", "Starte den Andocktest. Der Haken kommt, wenn der Mäher von selbst wieder auf den "
+        Both({"Andocken testen", "Starte den Andocktest. Der Haken erscheint, wenn der Mäher von selbst wieder auf den "
                                  "Kontakten steht.",
              "Schlägt der Test fehl, nimm das Dock neu auf und wiederhole ihn."},
-            {"Test docking", "Start the docking test. The tick comes when the mower is back on the contacts by "
+            {"Test docking", "Start the docking test. The checkmark appears when the mower is back on the contacts by "
                              "itself.",
              "If the test fails, record the dock again and repeat."})},
        "dock_test"},
       {{"mow", "The mower mowed and came back onto the contacts",
-        Both({"Probelauf", "Starte den Mähvorgang und lass den Mäher zum Dock zurückkehren. Der Haken kommt, wenn er "
-                           "nach dem Mähen wieder auf den Kontakten steht.",
+        Both({"Probelauf", "Starte den Mähvorgang und lass den Mäher zum Dock zurückkehren. Der Haken erscheint, wenn "
+                           "er nach dem Mähen wieder auf den Kontakten steht.",
              "Bleibt der Mäher stehen, zeigt die App den Grund. Starte danach erneut."},
-            {"Trial run", "Start mowing and let the mower return to the dock. The tick comes when it is back on the "
-                          "contacts after mowing.",
+            {"Trial run", "Start mowing and let the mower return to the dock. The checkmark appears when it is back on "
+                          "the contacts after mowing.",
              "If the mower stops, the app shows why. Then start again."})},
        "mow"},
   };
@@ -625,12 +626,14 @@ const std::vector<SetupName>& SetupBladeParts() {
        Both({"STOP drücken", "Das Messer läuft. Drücke jetzt die STOP-Taste.", ""},
             {"Press STOP", "The blade runs. Press the STOP button now.", ""})},
       {"lift", "On until the user lifts the mower: it stands within stop_max s of the input",
-       Both({"Anheben", "Das Messer läuft. Hebe den Mäher jetzt vorn an, bis der Haken kommt, und setze ihn dann "
-                        "ab.", ""},
-            {"Lift", "The blade runs. Lift the mower at the front until the tick comes, then put it down.", ""})},
+       Both({"Anheben", "Das Messer läuft. Hebe den Mäher jetzt vorn an, bis der Notaus auslöst, und setze ihn "
+                        "dann ab.", ""},
+            {"Lift", "The blade runs. Lift the mower at the front until the emergency stop triggers, then put it "
+                     "down.", ""})},
       {"bumper", "On until the user presses the bumper: it stands within stop_max s of the input",
-       Both({"Stoßfänger", "Das Messer läuft. Drücke jetzt den Stoßfänger ein, bis der Haken kommt.", ""},
-            {"Bumper", "The blade runs. Press the bumper in until the tick comes.", ""})},
+       Both({"Stoßfänger", "Das Messer läuft. Drücke jetzt den Stoßfänger ein, bis der Notaus auslöst, und lass "
+                            "dann los.", ""},
+            {"Bumper", "The blade runs. Press the bumper in until the emergency stop triggers, then let go.", ""})},
   };
   return parts;
 }
@@ -1204,13 +1207,13 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Sicherheit freigeben",
              "Sind alle Sicherheitsprüfungen bestanden, gibt der Mäher mit einem Tipp das selbstständige Fahren und "
              "Mähen frei. Dafür startet MowBite OS einmal neu.",
-             "Fehlt eine Prüfung, schließe sie zuerst ab. Kommt der Haken nach dem Neustart nicht, prüfe die von Hand "
-             "gepflegte Gerätedatei."},
+             "Fehlt eine Prüfung, schließe sie zuerst ab. Erscheint der Haken nach dem Neustart nicht, prüfe die von "
+             "Hand gepflegte Gerätedatei."},
             {"Release safety",
              "Once every safety check passed, one tap lets the mower drive and mow on its own. MowBite OS restarts "
              "once for it.",
-             "If a check is missing, finish it first. If the tick does not come after the restart, check the device "
-             "file kept by hand."})},
+             "If a check is missing, finish it first. If the checkmark does not appear after the restart, check the "
+             "device file kept by hand."})},
       {"hardware", "confirm", true, false,
        "Switches the drivers of the platform on, which an installation leaves off (MOWBITE_HARDWARE=false): ok while "
        "they run. setup.start asks mowbite-host for host.hardware on, which writes it into the settings of the OS "
@@ -1223,12 +1226,13 @@ const std::vector<SetupCheck>& SetupChecks() {
        Both({"Hardware einschalten",
              "Nach der Installation spricht MowBite OS die Platine noch nicht an. Mit einem Tipp startet es neu und "
              "schaltet die Treiber ein. Dabei bewegt sich nichts.",
-             "Kommt der Haken nach dem Neustart nicht, schalte den Mäher aus und wieder ein und wiederhole den "
+             "Erscheint der Haken nach dem Neustart nicht, schalte den Mäher aus und wieder ein und wiederhole den "
              "Schritt."},
             {"Switch the hardware on",
              "After the installation MowBite OS does not talk to the board yet. One tap restarts it with the drivers "
              "on. Nothing moves.",
-             "If the tick does not come after the restart: switch the mower off and on again and repeat the step."})},
+             "If the checkmark does not appear after the restart: switch the mower off and on again and repeat the "
+             "step."})},
       {"platform", "platform", false, true,
        "Which mower this is: ok while the OS runs as one, the only step while none is chosen (robot_state SETUP with "
        "sub_state PLATFORM, no driver, no port open). setup.platforms lists the mowers of the image, "

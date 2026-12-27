@@ -178,10 +178,10 @@ steps:
     symbol: lift
     note:
       de: >-
-        Meist kommt der Notaus sofort, spätestens nach gut zwei Sekunden. Nach dem Absetzen hebt der Mäher ihn selbst
+        Meist löst der Notaus sofort aus, spätestens nach gut zwei Sekunden. Nach dem Absetzen hebt der Mäher ihn selbst
         wieder auf.
       en: >-
-        The emergency stop mostly comes at once, at the latest after a good two seconds. Put down again, the mower
+        The emergency stop mostly triggers at once, at the latest after a good two seconds. Put down again, the mower
         releases it itself.
   # Pressed from the front both lines switch, up to 0.4 s apart; from the side none did (04.11.). Each part waits for
   # its own line, so that a dead one shows.
@@ -195,10 +195,13 @@ steps:
         texts:
           de:
             name: Stoßfänger, linker Sensor
-            help: Drücke mittig von vorn auf die Haube, bis der Notaus kommt. Der Haken kommt, sobald du loslässt.
+            help: >-
+              Drücke mittig von vorn auf die Haube, bis der Notaus auslöst. Der Haken erscheint, sobald du loslässt.
           en:
             name: Bumper, left sensor
-            help: Press the hood at the middle of the front until the emergency stop comes. Let go for the tick.
+            help: >-
+              Press the hood at the middle of the front until the emergency stop triggers. The checkmark appears once
+              you let go.
       - id: right
         role: bumper_right
         texts:
