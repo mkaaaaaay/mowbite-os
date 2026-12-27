@@ -592,10 +592,10 @@ const std::vector<SetupName>& SetupGroundParts() {
       {"stop", "Back towards the start at speed until the user presses STOP",
        Both({"STOP drücken", "Der Mäher fährt zurück zum Start. Drücke jetzt die STOP-Taste.", ""},
             {"Press STOP", "The mower drives back towards the start. Press the STOP button now.", ""})},
-      {"bumper", "Slowly in bumper_direction against a soft obstacle the user holds, until the bumper stops it",
-       Both({"Stoßfänger", "Der Mäher fährt langsam an. Halte ein weiches Hindernis vor den Stoßfänger und lass es "
-                           "andrücken.", ""},
-            {"Bumper", "The mower drives slowly. Hold a soft obstacle against the bumper and let it press.", ""})},
+      {"bumper", "Slowly in bumper_direction against a heavy, padded obstacle, until the bumper stops it",
+       Both({"Stoßfänger", "Der Mäher fährt langsam gegen etwas Schweres mit Polster. Halte es nicht mit der Hand "
+                           "fest.", ""},
+            {"Bumper", "The mower drives slowly against something heavy and padded. Do not hold it by hand.", ""})},
   };
   return parts;
 }
@@ -977,7 +977,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        "by the odometry within the share ratio. stop: back towards the start at speed, at most as far as straight "
        "went, until the user presses STOP: the mower stands within stop_max s and goes stop_way m at most after the "
        "press, the emergency follows, nothing starts for hold s, the program releases it itself and nothing starts "
-       "for hold s. bumper: at bumper_speed in bumper_direction against a soft obstacle the user holds, the same as "
+       "for hold s. bumper: at bumper_speed in bumper_direction against a heavy, padded obstacle, the same as "
        "stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of "
        "within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every safety step jacked up "
        "of the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without "
@@ -1008,18 +1008,19 @@ const std::vector<SetupCheck>& SetupChecks() {
                      "NOT_SEEN", "NOT_DONE", "NO_RTK"}),
        Both({"Fahren am Boden",
              "Der Mäher fährt etwa 2 m geradeaus und bleibt von selbst stehen, dreht sich nach links und zurück, fährt "
-             "zurück, bis du STOP drückst, und zum Schluss langsam gegen ein weiches Hindernis, das du hältst.",
+             "zurück, bis du STOP drückst, und zum Schluss langsam gegen etwas Schweres mit Polster.",
              "Bleibt der Mäher nicht rechtzeitig stehen, lass ihn nicht mähen. Die Werte zeigen, wo es hakt; prüfe "
              "Räder, Bremsweg und Platine. Weicht nur die Drehung ab, rutschen meist die Räder. Wiederhole den Schritt "
              "dann auf festem Boden oder trockenem, kurzem Rasen."},
             {"Driving on the ground",
              "The mower drives about 2 m straight on and stops by itself, turns to the left and back, drives back "
-             "until you press STOP, and at the end slowly against a soft obstacle you hold.",
+             "until you press STOP, and at the end slowly against something heavy and padded.",
              "If the mower does not stop in time, don't let it mow. The values show where it fails; check wheels, "
              "braking distance and board. If only the turn differs, the wheels mostly slip: repeat on firm ground "
              "or dry, short grass."})},
       {"blade", "blade", true, false,
-       "The parts of blade_parts in one run, the blade taken off and the wheels without a command. Where "
+       "The parts of blade_parts in one run (a list may leave out bumper alone), the blade taken off and the wheels "
+       "without a command. Where "
        "hw/capabilities has blade_allowed false, setup.start writes allow_blade for node into the parameter file of "
        "the program and restarts the OS (restart of the step): after it a second setup.start runs the step, never "
        "the restart itself; a blade the driver still does not allow blocks with BLADE_NOT_ALLOWED. Each part starts "

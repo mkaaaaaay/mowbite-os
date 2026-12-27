@@ -232,30 +232,11 @@ steps:
     confirm: [raised, hand_at_stop]
     symbol: wheels
     mark: [wheel_left, wheel_right]
+  # STOP alone: the bumper takes both hands at the hood, none is left for STOP (27.12.). It is checked standing and on
+  # the ground.
   - id: stop_moving
     stage: wheels
     check: stop_moving
-    parts:
-      - id: stop
-        role: stop
-      - id: bumper_left
-        role: bumper_left
-        texts:
-          de:
-            name: Stoßfänger, linker Sensor
-            help: Drücke mittig von vorn auf die Haube und lass wieder los. Die Räder müssen sofort stehen.
-          en:
-            name: Bumper, left sensor
-            help: Press the hood at the middle of the front and let go. The wheels have to stop at once.
-      - id: bumper_right
-        role: bumper_right
-        texts:
-          de:
-            name: Stoßfänger, rechter Sensor
-            help: Drücke noch einmal genauso. Diesmal zählt der rechte Sensor.
-          en:
-            name: Bumper, right sensor
-            help: Press once more the same way. This time the right sensor counts.
     confirm: [raised, hand_at_stop]
     symbol: stop
   - id: no_command
@@ -275,13 +256,20 @@ steps:
     params: {emergency: [HIGH_LEVEL, TIMEOUT_HIGH_LEVEL]}
     confirm: [raised, hand_at_stop]
     symbol: board
-  # On the ground, 3 m clear: about 2 m straight on and silent, a turn, back until STOP, against a soft obstacle with
+  # On the ground, 3 m clear: about 2 m straight on and silent, a turn, back until STOP, against a padded obstacle with
   # the front, the only side the bumper is measured to switch from (04.11.). The bounds of standing are those of M8.
   - id: ground
     stage: ground
     check: ground
     params: {quiet_max: 1.0, quiet_way: 0.6, stop_max: 0.5, stop_way: 0.3, bumper_direction: forward}
     confirm: [area_clear]
+    note:
+      de: >-
+        Für den letzten Teil etwas Schweres mit Polster bereitlegen. Stell es vor dem letzten „Weiter“ etwa 30 cm vor
+        die Haube, halte es nicht fest und geh zur Seite.
+      en: >-
+        Have something heavy and padded ready for the last part. Before the last "Go on" put it about 30 cm ahead of
+        the hood, do not hold it, and step aside.
     symbol: ground
   # The disc taken off, a hand at STOP. Unmeasured on the NX60i: the bounds follow the firmware (the blade follows a
   # setpoint after 0.5 s and slows by about 2000 rpm/s from 2800, the board stops 1.0 s after it last heard of the host
@@ -300,6 +288,8 @@ steps:
       silent_max: 3.5
       stop_max: 5.0
       emergency: [HIGH_LEVEL, TIMEOUT_HIGH_LEVEL]
+    # Without bumper, as in stop_moving.
+    parts: [on_off, lease, silent, stop, lift]
     confirm: [blade_removed, hand_at_stop]
     symbol: blade
   # Once every safety step passed: the date and the stand time without the host for xcore_driver, then a restart.

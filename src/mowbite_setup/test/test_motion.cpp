@@ -2006,6 +2006,23 @@ TEST(Blade, TheStepListHoldsItsRules) {
   list = json::parse(BladeList());
   list["steps"].back()["parts"] = {"on_off"};
   EXPECT_FALSE(ParseSteps(list, &why));
+  // Only bumper may be left out, whatever the order of the list.
+  const json parts = {"stop", "on_off", "lease", "silent", "lift"};
+  list["steps"].back()["parts"] = parts;
+  const auto without = ParseSteps(list, &why);
+  ASSERT_TRUE(without) << why;
+  ASSERT_EQ(without->steps.back().parts.size(), 5u);
+  EXPECT_EQ(without->steps.back().parts[0].id, "on_off");
+  EXPECT_EQ(without->steps.back().parts[4].id, "lift");
+  for (size_t i = 0; i < parts.size(); ++i) {
+    list["steps"].back()["parts"] = parts;
+    list["steps"].back()["parts"].erase(i);
+    EXPECT_FALSE(ParseSteps(list, &why)) << parts[i];
+    EXPECT_NE(why.find("blade does not go without " + parts[i].get<std::string>()), std::string::npos) << why;
+  }
+  list["steps"].back()["parts"] = {"on_off", "lease", "silent", "stop", "lift", "bumpers"};
+  EXPECT_FALSE(ParseSteps(list, &why));
+  EXPECT_NE(why.find("bumpers is no part of blade"), std::string::npos) << why;
   // Parts in their fixed order, stop, lift and bumper wait for their input.
   const auto steps = ParseSteps(json::parse(BladeList()), &why);
   ASSERT_TRUE(steps) << why;

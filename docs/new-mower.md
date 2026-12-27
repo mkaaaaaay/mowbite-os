@@ -578,7 +578,8 @@ Step categories:
 - **`ground`:** Straight drive, turn, stop, and bumper test on the lawn (`bumper_direction` is the side the bumper
   is measured to switch from). Requires an RTK fix and passed `wheels` steps; capped at 0.3 m/s and 0.4 rad/s.
 - **`blade`:** Run with the blade disc removed: on/off, lease expiry, silence with blade running, stop, lift, and
-  bumper. The first run writes `allow_blade` and restarts the OS. Take time bounds from measurements (Tron: all within
+  bumper. Where pressing the bumper takes both hands (NX60i), leave it out of `parts` here and of `stop_moving`: nobody
+  is at the stop button then, and `bumper` standing and `ground` check it. The first run writes `allow_blade` and restarts the OS. Take time bounds from measurements (Tron: all within
   1.0 s).
 - **`firmware` stage (optional, owner-measured firmware, 1.3):** Steps marked `firmware`, placed after a `link` step,
   with exactly one `firmware` step as the final step among them.

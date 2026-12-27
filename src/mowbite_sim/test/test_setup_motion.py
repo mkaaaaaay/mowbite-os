@@ -274,7 +274,7 @@ class TestSetupMotion(unittest.TestCase):
     def test_03_stop_moving(self):
         p = self.probe
         self.start("stop_moving")
-        for index, part in enumerate(STEPS["stop_moving"]["parts"]):
+        for index, part in enumerate(STEPS["stop_moving"].get("parts", [{"role": "stop"}])):
             ready = wait_until(lambda: (lambda e: e if e["state"] != "running" or (
                 e["progress"]["n"] == index + 1 and p.turning() and p.status.emergency_reason == 0) else None)(
                     p.step("stop_moving")), 15)
@@ -488,7 +488,8 @@ class TestSetupMotion(unittest.TestCase):
         self.assertEqual((entry["kind"], entry["restart"], entry["motion"]["blade"]), ("blade", False, True), entry)
         self.start("blade", confirm=BLADE_CONFIRM)
         # on_off, lease and silent by themselves, then the inputs by hand while the blade turns.
-        for part, flag in ((4, "stop"), (5, "lift"), (6, "bumper")):
+        pressed = ("stop", "lift") + (() if "bumper" not in STEPS["blade"].get("parts", ["bumper"]) else ("bumper",))
+        for part, flag in enumerate(pressed, 4):
             ready = wait_until(lambda: (lambda e: e if e["state"] != "running" or (
                 e["progress"]["n"] == part and e["ends_at"] is not None) else None)(p.step("blade")), 40)
             self.assertEqual((ready or {}).get("state"), "running", p.step("blade"))
@@ -500,7 +501,7 @@ class TestSetupMotion(unittest.TestCase):
             time.sleep(0.5)
             set_flags()
             # After the last part nothing turns again and nothing asks.
-            if part < 6:
+            if flag != pressed[-1]:
                 self.go_on("blade")
         entry = self.passed("blade", 40)
         for value in entry["values"]:

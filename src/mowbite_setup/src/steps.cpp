@@ -262,9 +262,17 @@ void ReadParts(const json& entry, const std::string& where, Step* step) {
       step->parts.push_back({name.id, press ? "press" : "", press ? name.id : "", "", Texts(name.texts)});
     }
   } else if (step->check == "blade") {
-    if (given) throw Wrong(where + ": the parts of blade are fixed");
+    // A list may leave out bumper alone, where pressing it takes both hands: its input is checked standing anyway.
+    const std::vector<std::string> wanted = TextsOf(entry, "parts", where);
+    for (const auto& id : wanted) {
+      if (!FindSetupName(mowbite_api::SetupBladeParts(), id)) throw Wrong(where + ": " + id + " is no part of blade");
+    }
     // stop, lift and bumper wait for the input of their role.
     for (const auto& name : mowbite_api::SetupBladeParts()) {
+      if (given && std::find(wanted.begin(), wanted.end(), name.id) == wanted.end()) {
+        if (name.id != "bumper") throw Wrong(where + ": blade does not go without " + name.id);
+        continue;
+      }
       const bool press = name.id == "stop" || name.id == "lift" || name.id == "bumper";
       step->parts.push_back({name.id, press ? "press" : "", press ? name.id : "", "", Texts(name.texts)});
     }
