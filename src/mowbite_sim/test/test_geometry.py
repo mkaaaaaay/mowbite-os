@@ -180,16 +180,18 @@ class TestGeometry(unittest.TestCase):
         self.assertIn("blade_ahead", event["message"])
 
     def test_4_a_smaller_body_than_the_platforms_warns(self):
-        self.assertIsNotNone(self.set("smaller", 8, {"robot_width": 0.40}))
+        self.assertIsNotNone(self.set("smaller", 8, {"robot_width": 0.46}))
         events = self.probe.wait(lambda: len(self.probe.geometry_events()) == 2 and self.probe.geometry_events())
         event = events[1]
-        self.assertEqual(event["changed"], ["robot_width"])
+        # A width entered beats the outline of the platform: the rectangle counts.
+        self.assertEqual(event["changed"], ["robot_width", "robot_outline"])
         self.assertEqual(event["below_default"], ["robot_width"])
         self.assertEqual(event["severity"], "warning")
         self.assertEqual(event["reason"], "BELOW_DEFAULT")
         self.assertNotIn("resume", event)
         self.assertEqual(event["version"], 9)
-        self.assertTrue(self.probe.wait(lambda: self.probe.params.get(G + "robot_width") == 0.40))
+        self.assertTrue(self.probe.wait(lambda: self.probe.params.get(G + "robot_width") == 0.46))
+        self.assertEqual(self.probe.params[G + "robot_outline"], [])
 
     def test_5_reset_goes_back_to_the_platforms_values(self):
         answer = self.set("reset", 9, reset=["robot_width", "blade_ahead"])
@@ -203,9 +205,10 @@ class TestGeometry(unittest.TestCase):
         self.assertEqual(sorted(file["confirmed"]), ["antenna_x", "antenna_y"])
         self.assertIsNone(answer["settings"]["robot_width"]["confirmed"])
         events = self.probe.wait(lambda: len(self.probe.geometry_events()) == 3 and self.probe.geometry_events())
-        self.assertEqual(events[2]["changed"], ["robot_width", "blade_ahead"])
+        self.assertEqual(events[2]["changed"], ["robot_width", "robot_outline", "blade_ahead"])
         self.assertEqual(events[2]["severity"], "info")
         self.assertTrue(self.probe.wait(lambda: self.probe.params.get(G + "blade_ahead") == 0.23))
+        self.assertEqual(self.probe.params[G + "robot_outline"], OUTLINE)
 
     def test_6_a_bad_call_changes_nothing(self):
         before = saved()
@@ -213,6 +216,7 @@ class TestGeometry(unittest.TestCase):
         cases = {
             "stale": ({"version": 3, "settings": {"blade_ahead": 0.2}}, "VERSION", "version"),
             "range": ({"version": 10, "settings": {"robot_width": 47}}, "OUT_OF_RANGE", "robot_width"),
+            "narrow": ({"version": 10, "settings": {"robot_width": 0.40}}, "WHEELS_OUTSIDE", "robot_width"),
             "fixed": ({"version": 10, "settings": {"wheel_radius": 0.1}}, "NOT_SETTABLE", "wheel_radius"),
             "unknown": ({"version": 10, "settings": {"nope": 1}}, "UNKNOWN_KEY", "nope"),
             "text": ({"version": 10, "settings": {"blade_ahead": "0.2"}}, "INVALID_VALUE", "blade_ahead"),
