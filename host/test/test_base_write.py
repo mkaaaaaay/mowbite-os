@@ -9,6 +9,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -340,6 +341,14 @@ class Choose(Mower):
         self.assertFalse(os.path.exists(self.tree("usr/lib/modules/5.10.209")))
         for path in ("vendor/etc/firmware/wifi.bin", "usr/lib/librkaiq.so"):
             self.assertTrue(os.path.samefile(self.tree(path), os.path.join(self.root, path)), path)
+
+    # A record only one system has counts as a new crash after the way back.
+    def test_both_systems_know_the_same_crashes(self):
+        crash = read(FILES, "usr/lib/mowbite/crash")
+        kept = re.findall(r"^[A-Z]+=\$R/(var/\S+)$", crash, re.M)
+        self.assertEqual(len(kept), 3)
+        for path in kept:
+            self.assertTrue(bw.in_shared(path), path)
 
     def test_the_switch_of_ssh_comes_along_either_way(self):
         switch = bw.SSH_SWITCH[0]

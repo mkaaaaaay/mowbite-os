@@ -72,8 +72,8 @@ TRIALS = ("/etc/mowbite/probezeit", "/etc/mowbite/kernel-trial.json", "/run/mowb
 # In a package the one would send the mower into the loader after a few starts, the other hold it after each.
 FORBIDDEN = ("etc/mowbite/probezeit", ON_TRIAL.lstrip("/"))
 SHARED = ("opt/mowbite", "opt/mowbite-planner", "opt/mowbite-app", "opt/mowbite-host", "var/lib/mowbite",
-          "var/lib/mowbite-host", "var/lib/mowbite-os", "var/lib/mowbite-vision", "usr/lib/modules",
-          "etc/NetworkManager/system-connections", "etc/netplan")
+          "var/lib/mowbite-host", "var/lib/mowbite-os", "var/lib/mowbite-vision", "var/lib/systemd/pstore",
+          "usr/lib/modules", "etc/NetworkManager/system-connections", "etc/netplan")
 # In each second system: the folders base_init.sh mounts into it. A later host may share more than this one.
 SHARED_LIST = "usr/lib/mowbite/shared"
 KEYS = "root/.ssh"
