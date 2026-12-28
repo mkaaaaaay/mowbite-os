@@ -11,7 +11,7 @@ RUN apt-get update \
 # The MowBite Planner (own process of the stack) at a fixed commit of its branch os-pin, taken from a local clone:
 #   docker buildx build --load --build-context planer=<clone of mowbite-planner> -f docker/dev.Dockerfile ...
 # Source it after ROS: . /opt/ros/jazzy/setup.bash && . /opt/mowbite_planner/setup.bash
-ARG PLANNER_COMMIT=11731dbaf082ea86bc6d92afe230c69f54653b89
+ARG PLANNER_COMMIT=911f60a0da55258026e139eaf64f430deaa80f1e
 RUN --mount=type=bind,from=planer,target=/src/planer \
     git init -q /tmp/planner && cd /tmp/planner \
  && git -c safe.directory='*' fetch -q --depth 1 /src/planer "$PLANNER_COMMIT" \
@@ -25,6 +25,7 @@ RUN --mount=type=bind,from=planer,target=/src/planer \
  && . /opt/mowbite_planner/setup.sh \
  && for p in mowbite_planner_interfaces mowbite_planner mowbite_planner_os_interfaces mowbite_planner_os; do \
       ros2 pkg prefix $p > /dev/null || exit 1; done \
+ && python3 -c 'from mowbite_planner import native; assert native.LIB and native.POSES, "planner without its C++"' \
  && rm -rf /tmp/planner /tmp/planner_build /tmp/planner_log
 # DDS on the loopback only, without shared memory (fastdds_loopback.xml of mowbite_bringup); the launch halts without it.
 COPY src/mowbite_bringup/config/fastdds_loopback.xml /etc/mowbite/fastdds_loopback.xml

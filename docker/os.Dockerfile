@@ -184,7 +184,8 @@ ARG BUILD_JOBS=2
 
 # The MowBite Planner at a fixed commit of its branch os-pin: its two ROS 2 packages and the two of MowBite OS
 # (os/: the node and its service) with its licence text, the source removed after.
-ARG PLANNER_COMMIT=11731dbaf082ea86bc6d92afe230c69f54653b89
+# Where its C++ does not build it plans in Python, the same but slower: here that stops the build.
+ARG PLANNER_COMMIT=911f60a0da55258026e139eaf64f430deaa80f1e
 RUN --mount=type=bind,from=planer,target=/src/planer \
     git init -q /tmp/planner && cd /tmp/planner \
  && git -c safe.directory='*' fetch -q --depth 1 /src/planer "$PLANNER_COMMIT" \
@@ -197,6 +198,8 @@ RUN --mount=type=bind,from=planer,target=/src/planer \
         os/mowbite_planner_os_interfaces os/mowbite_planner_os \
       --build-base /tmp/planner_build --install-base /opt/mowbite_planner \
       --parallel-workers $BUILD_WORKERS --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+ && . /opt/mowbite_planner/setup.sh \
+ && python3 -c 'from mowbite_planner import native; assert native.LIB and native.POSES, "planner without its C++"' \
  && printf '{"commit": "%s", "serial": %s}\n' "$PLANNER_COMMIT" "$commit_time" > /opt/mowbite_planner/source.json \
  && cp LICENSE /opt/mowbite_planner/LICENSE \
  && rm -rf /tmp/planner /tmp/planner_build /tmp/planner_log
