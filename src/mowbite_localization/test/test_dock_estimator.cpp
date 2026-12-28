@@ -69,7 +69,9 @@ class DockWorld {
       heading = WrapAngle(heading + turn * kStep);
       const bool standing = speed == 0.0 && turn == 0.0;
       still_for_ = standing ? still_for_ + kStep : 0.0;
-      est.AddMotion(Motion{t, speed * kStep, turn * kStep + gyro_error * std::abs(speed) * kStep, still_for_ >= 1.0 ? 0.0 : kStep, still_for_ >= 1.0});
+      const bool still = still_for_ >= 1.0;
+      est.AddMotion(Motion{t, speed * wheel_slip * kStep, turn * kStep + gyro_error * std::abs(speed) * kStep,
+                           still ? 0.0 : kStep, still});
       if (images && ++steps_ % std::lround(image_period / kStep) == 0) pending_.push_back(Image(sigma, yaw_sigma));
       while (!pending_.empty() && pending_.front().time <= t - delay + 1e-9) {
         results.push_back(est.AddMarker(pending_.front(), t));
@@ -104,6 +106,8 @@ class DockWorld {
   double yaw_reported = 0.0;
   // rad per m driven the motions turn too far.
   double gyro_error = 0.0;
+  // m the wheels count per m driven.
+  double wheel_slip = 1.0;
   double image_period = 0.1;
   double delay = 0.0;
   std::vector<MarkerResult> results;
@@ -579,6 +583,103 @@ TEST(DockEstimator, LeavingTheContactsTheMarkerTakesOver) {
   w.Run(2.0, 0.15, 0.0, true);
   EXPECT_TRUE(w.est.Good(w.t));
   EXPECT_LT(w.PositionError(), 0.01);
+}
+
+// Onto the contacts, which touch 1.7 cm before the docked pose, with wheels that slip: 5.7 cm too far by them (both
+// as measured on a Tron).
+DockWorld Slipped() {
+  DockWorld w;
+  w.x = -0.1;
+  w.Started();
+  w.Run(0.2, -0.1, 0.0, true);
+  w.wheel_slip = 1.9;
+  w.Run(1.26, -0.05, 0.0);
+  w.wheel_slip = 1.0;
+  EXPECT_NEAR(w.x, -0.017, 0.001);
+  EXPECT_NEAR(w.est.pose().x, 0.04, 0.01);
+  w.Run(1.2, 0.0, 0.0);
+  w.est.AtContacts(w.t);
+  return w;
+}
+
+TEST(DockEstimator, TheContactsSetThePlaceTheWheelsSlippedFrom) {
+  DockWorld w = Slipped();
+  EXPECT_NEAR(w.est.pose().x, 0.0, 1e-9);
+  // As accurate as it says, and enough to drive on the station.
+  EXPECT_LE(w.PositionError(), w.est.PositionAccuracy(w.t));
+  EXPECT_LT(w.est.PositionAccuracy(w.t), 0.03);
+  // The marker agrees on the way out.
+  w.Run(3.0, 0.0, 0.0);
+  w.est.AtContacts(w.t);
+  w.Run(0.5, 0.15, 0.0);
+  w.results.clear();
+  w.Run(2.0, 0.15, 0.0, true);
+  EXPECT_EQ(std::count(w.results.begin(), w.results.end(), MarkerResult::kOutlier), 0);
+  EXPECT_TRUE(w.est.Good(w.t));
+  EXPECT_LT(w.PositionError(), 0.01);
+}
+
+// An image taken before the contacts were confirmed that comes after it does not bring the place of the wheels back.
+TEST(DockEstimator, ALateImageKeepsThePlaceOfTheContacts) {
+  DockWorld w = Slipped();
+  MarkerImage image = w.Image();
+  image.time = w.t - 0.1;
+  EXPECT_EQ(w.est.AddMarker(image, w.t), MarkerResult::kFused);
+  w.Run(0.5, 0.0, 0.0);
+  EXPECT_LT(w.PositionError(), 0.005);
+}
+
+// The driver tells the end of the contact late: standing on the way out is not at the contacts again.
+TEST(DockEstimator, TheContactsSetThePlaceOncePerDocking) {
+  DockWorld w = Slipped();
+  w.Run(0.6, 0.15, 0.0);
+  w.Run(1.2, 0.0, 0.0);
+  w.est.AtContacts(w.t);
+  EXPECT_NEAR(w.est.pose().x, -0.09, 0.005);
+  // Back from where a way in begins they set it again.
+  w.Run(3.0, 0.15, 0.0, true);
+  w.Run(4.6, -0.1, 0.0, true);
+  w.wheel_slip = 1.65;
+  w.Run(1.6, -0.05, 0.0);
+  w.wheel_slip = 1.0;
+  w.Run(1.2, 0.0, 0.0);
+  ASSERT_NEAR(w.x, -0.017, 0.001);
+  ASSERT_GT(w.est.pose().x, 0.02);
+  w.est.AtContacts(w.t);
+  EXPECT_NEAR(w.est.pose().x, 0.0, 1e-9);
+}
+
+TEST(DockEstimator, BackByTheWheelsTheContactsSetThePlace) {
+  DockConfig config;
+  config.wheel_noise = 0.0125;
+  DockWorld w(config);
+  w.x = 0.0;
+  w.Run(2.0, 0.0, 0.0);
+  ASSERT_TRUE(w.est.StartAtContacts(w.t));
+  // The start is at the contacts already, their late end changes nothing on the way out.
+  w.Run(0.6, 0.15, 0.0);
+  w.Run(1.2, 0.0, 0.0);
+  w.est.AtContacts(w.t);
+  EXPECT_NEAR(w.est.pose().x, -0.09, 0.005);
+  w.Run(5.0, 0.1, 0.0);
+  w.Run(5.4, -0.1, 0.0);
+  w.wheel_slip = 1.65;
+  w.Run(1.0, -0.05, 0.0);
+  w.wheel_slip = 1.0;
+  w.Run(1.2, 0.0, 0.0);
+  ASSERT_NEAR(w.x, 0.0, 0.001);
+  ASSERT_GT(w.PositionError(), 0.02);
+  w.est.AtContacts(w.t);
+  EXPECT_LT(w.PositionError(), 0.005);
+}
+
+TEST(DockEstimator, MovingTheContactsSetNoPlace) {
+  DockWorld w;
+  w.x = -0.05;
+  w.Started();
+  w.Run(0.2, -0.1, 0.0, true);
+  w.est.AtContacts(w.t);
+  EXPECT_NEAR(w.est.pose().x, -0.03, 0.002);
 }
 
 TEST(DockEstimator, TheContactsDoNotReviveAnEstimate) {

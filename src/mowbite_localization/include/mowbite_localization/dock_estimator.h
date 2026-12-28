@@ -48,12 +48,14 @@ struct DockConfig {
   // through the garden and corrected by an image on the move its heading would be worse than it says. The next one
   // starts at rest.
   double lost_way = 0.5;
-  // StartAtContacts: the contacts hold the mower contact_sigma m and contact_yaw_sigma rad on the docked pose; from
+  // The contacts hold the mower contact_sigma m and contact_yaw_sigma rad on the docked pose. StartAtContacts: from
   // there the wheels err wheel_noise m per square root of m driven, 0 without a measurement of it: no such start. The
   // estimate is good for wheel_way m, 1 m out and back again with 0.3 m to spare, and wheel_time s: after a longer
   // way the spread is above what mowbite_safety lets the mower drive back onto the station with.
   double wheel_noise = 0.0;
   double contact_sigma = 0.01;
+  // AtContacts: they touch before the mower is all the way in, 1.3 to 2.5 cm on a Tron (measured 28.12.).
+  double contact_along_sigma = 0.02;
   double contact_yaw_sigma = 2.0 * M_PI / 180.0;
   double wheel_way = 2.3;
   double wheel_time = 300.0;
@@ -113,7 +115,8 @@ class DockEstimator {
   // drops the estimate.
   void SetDockedHeading(double heading);
   // The charging contacts touch at t (hw/status dock_contact). While the estimate is good at the station they confirm
-  // it, and leaving them it stays good for blind_distance + good_way m, until the marker is in the image again.
+  // it, and leaving them it stays good for blind_distance + good_way m, until the marker is in the image again. Once
+  // per docking, at rest, they also tell how far in the mower is: the wheels slip on the way onto them.
   void AtContacts(double t);
   // A new estimate from the contacts, which touch at t, for the way off a station without RTK fixed: the wheels and the
   // gyro alone carry it. False, and nothing changes, without wheel_noise, before the docked heading is known or while
@@ -154,6 +157,8 @@ class DockEstimator {
   // Where the marker is in the station frame.
   State Marker() const;
   bool TryStart(double t);
+  // x and its spread from the contacts, for every moment since the mower stands.
+  void SetAlong();
   // The heading of base_link and its variance by the bearing of the marker seen at lever (m in base_link, with the
   // covariance of one image) from the position hint, none without a fresh hint or where the distances disagree.
   std::optional<std::pair<double, double>> Bearing(const State& marker, const Eigen::Vector2d& lever,
@@ -195,6 +200,8 @@ class DockEstimator {
   // The last confirmation by the contacts: when, and the way then.
   std::optional<double> contact_time_;
   double contact_way_ = 0.0;
+  // The way when the contacts last set x. Their end is told late, so they set it again only lost_way m further.
+  std::optional<double> along_way_;
   // The estimate comes from StartAtContacts.
   bool by_wheels_ = false;
   StateHistory<Moment> history_;

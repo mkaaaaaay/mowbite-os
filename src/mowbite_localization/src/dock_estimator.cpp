@@ -3,6 +3,8 @@
 #include <Eigen/Cholesky>
 #include <algorithm>
 #include <cmath>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "mowbite_localization/position_accuracy.h"
@@ -293,6 +295,23 @@ void DockEstimator::AtContacts(double t) {
   if (!std::isfinite(t) || !Good(t) || filter_.state()(0) < -config_.blind_distance - config_.good_way) return;
   contact_time_ = t;
   contact_way_ = way_;
+  if (still_since_ && !(along_way_ && way_ - *along_way_ <= config_.lost_way)) SetAlong();
+}
+
+void DockEstimator::SetAlong() {
+  along_way_ = way_;
+  const auto set = [this](State state, Covariance covariance) {
+    state(0) = 0.0;
+    covariance.row(0).setZero();
+    covariance.col(0).setZero();
+    covariance(0, 0) = config_.contact_along_sigma * config_.contact_along_sigma;
+    return std::make_pair(state, covariance);
+  };
+  const auto [state, covariance] = set(filter_.state(), filter_.covariance());
+  filter_.Reset(state, covariance);
+  // A late image is fused into its own moment and carried on from there.
+  const auto [first, end] = history_.From(*still_since_);
+  for (auto it = first; it != end; ++it) std::tie(it->state, it->covariance) = set(it->state, it->covariance);
 }
 
 bool DockEstimator::StartAtContacts(double t) {
@@ -315,6 +334,7 @@ bool DockEstimator::StartAtContacts(double t) {
   fix_x_ = 0.0;
   contact_time_ = t;
   contact_way_ = way_;
+  along_way_ = way_;
   history_.Add(Moment{t, Motion{}, filter_.state(), filter_.covariance(), way_, gyro_heading_, still_since_}, t);
   return true;
 }
@@ -325,6 +345,7 @@ void DockEstimator::MarkerMeasures() {
 
 void DockEstimator::Drop() {
   contact_time_.reset();
+  along_way_.reset();
   estimate_ = false;
   by_wheels_ = false;
   start_heading_ = StartHeading::kMarker;

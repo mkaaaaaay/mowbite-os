@@ -17,11 +17,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DockConfig, noise, marker_x, mar
                                                 min_outlier, min_outlier_yaw, outlier_reset, good_way, good_time,
                                                 blind_distance, final_way, final_time, lost_way, yaw_move_way,
                                                 yaw_move_turn, wheel_noise, contact_sigma, contact_yaw_sigma,
-                                                wheel_way, wheel_time)
+                                                wheel_way, wheel_time, contact_along_sigma)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Motion, time, distance, turn, gyro_time, still)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MarkerImage, time, x, y, yaw, yaw_valid, covariance)
 
-static_assert(sizeof(DockConfig) == 224);
+static_assert(sizeof(DockConfig) == 232);
 static_assert(sizeof(Motion) == 40);
 static_assert(sizeof(MarkerImage) == 112);
 
