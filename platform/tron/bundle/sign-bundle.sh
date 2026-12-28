@@ -24,20 +24,20 @@ source "$here/pack.sh"
 signers=${MOWBITE_SIGNERS:-$here/../rootfs/files/etc/mowbite/allowed_signers}
 state=${MOWBITE_SIGN_STATE:-$HOME/.local/state/mowbite-sign}
 
-# component revision commit serial namespace on the first line, then the lines to show; the checks of mowbite-host.
+# component revision serial namespace [commit] on the first line, then the lines to show; the checks of mowbite-host.
 read_meta() {
     python3 -I - "$HOST_LIB" "$1" <<'PY'
-import sys, time
+import os, sys, time
 sys.path.insert(0, sys.argv[1])
-from mowbite_host import Refused, bundle
+from mowbite_host import Refused, bundle, origin
 from mowbite_host.compat import span_text
 try:
-    meta, _ = bundle.read_meta(sys.argv[2])
+    meta, _ = bundle.read(sys.argv[2], origin.component_of(os.path.basename(sys.argv[2])))
 except Refused as why:
     sys.exit(f"{why.reason}: {why}")
 if meta["component"] not in bundle.MAX_BUNDLE:
     sys.exit(f"unknown component {meta['component']}")
-print(meta["component"], meta["revision"], meta.get("commit", ""), meta["serial"], bundle.namespace(meta["component"]))
+print(meta["component"], meta["revision"], meta["serial"], bundle.namespace(meta["component"]), meta.get("commit", ""))
 day = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if isinstance(t, int) else "-"
 print(f"  component {meta['component']}, revision {meta['revision']}, commit {meta.get('commit', '-')}")
 print(f"  serial {meta['serial']} (commit time {day(meta['serial'])}), built {day(meta.get('date'))}")
@@ -53,13 +53,32 @@ elif meta["component"] == "planner":
           f"requires {', '.join(f'{k} {v}' for k, v in sorted(meta.get('requires', {}).items())) or '-'}")
 elif meta["component"] == "app":
     print(f"  version {meta['version']}, api {span_text(meta['api'])}")
+elif meta["component"] in (bundle.BASE, bundle.KERNEL):
+    print(f"  version {meta.get('version', '-')}, platforms {', '.join(meta['platforms'])}")
 else:
     print(f"  base {meta.get('base', 0)}")
 PY
 }
 
+# Whether the signature holds as mowbite-host judges it: its rule for a base system is not in the list.
+holds() {
+    python3 -I - "$HOST_LIB" "$1" "$2" "$3" <<'PY'
+import os, sys, tempfile
+sys.path.insert(0, sys.argv[1])
+from mowbite_host import Refused, bundle
+path, component, signers = sys.argv[2:]
+with tempfile.TemporaryDirectory() as folder:
+    link = os.path.join(folder, "bundle")
+    os.symlink(os.path.abspath(path), link)
+    try:
+        bundle.verify(link, path + ".sig", component, signers)
+    except Refused as why:
+        sys.exit(str(why))
+PY
+}
+
 meta=$(read_meta "$bundle")
-read -r component revision commit serial namespace <<< "$(head -1 <<< "$meta")"
+read -r component revision serial namespace commit <<< "$(head -1 <<< "$meta")"
 echo "$bundle"
 tail -n +2 <<< "$meta"
 echo "  $(( $(stat -c %s "$bundle") / 1000000 )) MB, sha256 $(sha256sum "$bundle" | cut -d' ' -f1)"
@@ -120,7 +139,7 @@ else
 fi
 rm -f "$bundle.sig"
 ssh-keygen -q -Y sign -f "$key" -n "$namespace" "$bundle"
-ssh-keygen -q -Y verify -f "$signers" -I mowbite -n "$namespace" -s "$bundle.sig" < "$bundle" > /dev/null || {
+holds "$bundle" "$component" "$signers" || {
     echo "the signature does not hold for allowed_signers of the rootfs: $bundle.sig is no use to a mower" >&2
     exit 1
 }

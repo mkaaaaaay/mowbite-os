@@ -786,6 +786,30 @@ class UpdateTest(Base):
         self.assertIn("base 1", signed.stdout)
         self.assertTrue(os.path.exists(path + ".sig"))
 
+    # Nothing names mowbite-base in the list of the mowers: the key for mowbite-host signs it, any other does not.
+    def test_sign_a_base_system(self):
+        said = {"schema": 1, "id": "a" * 12, "platform": "tron", "base": 3, "serial": 4000, "host": 1, "space": 1}
+        path = os.path.join(self.root, f"mowbite-base-{said['id']}.tar")
+        with tarfile.open(path, "w") as tar:
+            for name, data in (("base.json", json.dumps(said).encode()), ("files.list", b"x"), ("root.tar.gz", b"x")):
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        refused = self.sign(path)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("does not hold for allowed_signers", refused.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "sign", "base.serial")))
+        signers = os.path.join(self.prefix, "etc/mowbite/allowed_signers")
+        with open(signers) as f:
+            line = f.read()
+        self.write(signers, line.replace('mowbite-app"', 'mowbite-app,mowbite-host"'))
+        signed = self.sign(path)
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertIn(f"component base, revision {said['id']}", signed.stdout)
+        self.assertIn("version 3, platforms tron", signed.stdout)
+        with open(os.path.join(self.root, "sign", "base.serial")) as f:
+            self.assertEqual(f.read(), "4000\n")
+
 
 class BundleToolsTest(unittest.TestCase):
     def setUp(self):
