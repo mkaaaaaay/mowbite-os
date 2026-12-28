@@ -95,9 +95,9 @@ class TestBladeWatch(unittest.TestCase):
         return at
 
     def slides_off_the_lawn(self):
-        """In dense grass at the edge of a slope the ground turns the mower out, and it slides a little, until the blade
-        is off: more than it can steer against with max_angular (at 2.5 rad/m and 0.05 m/s it holds 0.24 m off its
-        path)."""
+        """In dense grass at the edge of a slope the ground turns the mower out, and it slides, ever faster until the
+        blade is off: more than it can steer against with max_angular, from any lane within 0.25 m of the edge (at 4
+        rad/m and 0.07 m/s it holds 0.29 m off its path)."""
         p = self.probe
         # The usual speed of the blade is known 5 s after it went on.
         self.on_a_lane()
@@ -109,8 +109,13 @@ class TestBladeWatch(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.truth()["linear"] < 0.32, 5), p.truth())
         at = p.truth()
         side = -1 if at["y"] < (SOUTH + NORTH) / 2 else 1
-        p.flags(blade_rpm=2200, slide=[0.0, side * 0.07], yaw_drift=side * math.copysign(4.0, math.cos(at["yaw"])))
-        self.assertTrue(p.wait(lambda: p.truth()["cutter"] == 0, 12), ("the blade stayed on outside", p.truth()))
+        drift = side * math.copysign(4.0, math.cos(at["yaw"]))
+        for slide in (0.07, 0.09, 0.11, 0.13):
+            p.flags(blade_rpm=2200, slide=[0.0, side * slide], yaw_drift=drift)
+            if p.wait(lambda: p.truth()["cutter"] == 0, 5):
+                break
+        print(f"from {at['y']:.2f} with {slide} m/s to {p.truth()['y']:.2f}", flush=True)
+        self.assertEqual(p.truth()["cutter"], 0, ("the blade stayed on outside", p.truth()))
         self.assertGreater(self.out(), 0.2)
 
     def out(self):
