@@ -211,12 +211,14 @@ class Host:
                 "hardware": self._drivers_on(), "repeater": self.hotspot.status() if self.hotspot else None,
                 **{f"{name}_failed": failed for name, failed in self.reboot_failed.items()}, **self._kernel_shown()}
 
-    # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron.
+    # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron. The rules of the
+    # checks name the drivers of the MowBite kernel: under that of the vendor they say nothing.
     def _kernel_shown(self):
         if not self._tron():
             return {"kernel": None, "kernel_checks": {}, "features_off": {}}
         shown = kernel.report(self.paths)
-        return {"kernel": shown["kernel"], "kernel_checks": shown["checks"],
+        return {"kernel": shown["kernel"],
+                "kernel_checks": shown["checks"] if shown["kernel"]["kind"] == "mowbite" else {},
                 "features_off": kernel.features_off(self.paths, shown["kernel"]["kind"])}
 
     # As run-os reads MOWBITE_HARDWARE: only false keeps the drivers off.

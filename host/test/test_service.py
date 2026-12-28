@@ -927,9 +927,12 @@ class KernelTest(CallsBase):
         with open(self.paths.kernel_features) as f:
             listed = json.load(f)
         self.assertEqual(status["features_off"], {name: "KERNEL_VENDOR" for name in listed})
-        self.assertEqual(status["kernel_checks"]["wlan"], "ok")
+        # Its drivers have other paths than the rules name: no hardware is reported missing.
+        self.assertEqual(status["kernel_checks"], {})
         self.write(self.paths.osrelease, "6.12.69-10-mowbite\n")
-        self.assertEqual(self.host.host_status()["features_off"], {})
+        status = self.host.host_status()
+        self.assertEqual(status["features_off"], {})
+        self.assertEqual(status["kernel_checks"]["wlan"], "ok")
 
     def test_nothing_of_the_kernel_on_other_mowers(self):
         self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=nx60i\n")
