@@ -59,6 +59,8 @@ LOOK_EVERY = 2.0
 HOLD_EVERY = 60.0
 # host.reboot, host.usb_mode and host.kernel_probe answer first and reboot this much later.
 REBOOT_AFTER = 2.0
+# What the app waits by: a restart takes as long as the one into a new kernel, also when it comes back by itself.
+REBOOT_TIMES = ("expected_s", "guide_after_s", "battery_after_s")
 LOADER_REBOOT = ("systemctl", "--no-block", "--reboot-argument=loader", "reboot")
 # One start of the kernel on recovery: U-Boot sets the mode back to normal before the kernel starts, so any later
 # start (a panic, the watchdog, power off and on) comes from boot, the vendor's kernel, again.
@@ -201,6 +203,7 @@ class Host:
 
     def host_status(self):
         return {"schema": SCHEMA, "online": True, "t": int(time.time()), "boot_id": gate.boot_id(self.paths),
+                "reboot_times": {key: kernel.limits(self.paths)[key] for key in REBOOT_TIMES},
                 "methods": list(self.methods), "os": self._os,
                 "trial": trial.active(self.paths), "wifi": self.wifi.status(),
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,

@@ -2592,8 +2592,10 @@ const std::vector<Method>& Methods() {
        "switch HOLD. BUSY names in state what the mower does, or INSTALL_TRIAL, BASE_TRIAL or KERNEL_TRIAL while the "
        "next start counts for the first installation, a base system or a kernel on trial; SCHEDULED_START names in at "
        "when the plan starts; FIRMWARE_LOCKED while the firmware of a board is not finished. The mower goes offline "
-       "about 2 s after the answer and is back once boot_id in mowbite/host/status is another one. A restart that "
-       "fails gives the hold back and shows as reboot_failed {t (unix s), error} there until the next try",
+       "about 2 s after the answer and is back once boot_id in mowbite/host/status is another one; reboot_times there "
+       "{expected_s, guide_after_s, battery_after_s} mean what times of update.status does. A mowing job stays, but "
+       "the mower no longer goes on with it by itself after charging. A restart that fails gives the hold back and "
+       "shows as reboot_failed {t (unix s), error} there until the next try",
        NoParams(), Object("result", "Answered before the restart", {Bool("rebooting", "Always true")}), kHostOffered},
       {"host.usb_mode", "mowbite_host",
        "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back "

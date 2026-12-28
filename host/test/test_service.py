@@ -751,6 +751,12 @@ class RebootTest(CallsBase):
         self.write(self.paths.boot_id, "b2\n")
         self.assertEqual(self.host.host_status()["boot_id"], "b2")
 
+    def test_the_status_tells_how_long_a_restart_takes(self):
+        self.paths.kernel_update = os.path.join(self.root, "update.json")
+        self.write(self.paths.kernel_update, '{"expected_s": 45}')
+        self.assertEqual(self.host.host_status()["reboot_times"],
+                         {"expected_s": 45, "guide_after_s": 180, "battery_after_s": 1080})
+
     def test_a_plan_that_starts_soon_is_named(self):
         self.fake.grant = False
         self.fake.request_hold = lambda seconds: {"scheduled_start": True, "next_start": 1700000000}
