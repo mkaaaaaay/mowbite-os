@@ -5,8 +5,9 @@
 # those of the OS) and bundle.json. Built in a throwaway container of ROS_IMAGE without network; serial is the commit
 # time, version, interface, files_version and requires come from the package (host/bundle/planner_meta.py,
 # contract.json required). Unsigned; sign it with sign-bundle.sh.
-# Without the C++ of the planner (CXX=false): a bundle fits every mower and mowbite-host takes no machine code in it;
-# it plans the same in Python, the planner in the OS has the C++.
+# Without the C++ of the planner (MOWBITE_PLANNER_NO_NATIVE): a bundle fits every mower and mowbite-host takes no
+# machine code in it. From interface 10 on the planner plans nothing without it: the bundle is only carried along, no OS
+# takes that interface.
 set -euo pipefail
 if [ $# -ne 3 ]; then
     echo "usage: $0 <planner repo> <commit> <out dir>" >&2
@@ -24,7 +25,7 @@ fi
 work=$(mktemp -d "$out/.bundle.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/tree"
-docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e CXX=false \
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e MOWBITE_PLANNER_NO_NATIVE=1 \
     -v "$repo:/src:ro" -v "$work/tree:/out" "$image" bash -ec '
     git init -q /tmp/planner && cd /tmp/planner
     git -c safe.directory="*" fetch -q --depth 1 /src "$1" && git checkout -q FETCH_HEAD
