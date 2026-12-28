@@ -19,7 +19,7 @@ import launch
 import launch_testing.actions
 import rclpy
 from launch.actions import TimerAction
-from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose, RobotState
+from mowbite_msgs.msg import MapStatus, MqttPublish, RobotPose, RobotState, RpcError, RpcRequest, RpcResponse
 from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
@@ -41,7 +41,9 @@ GARDEN = {
 with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
             "mowbite_logic:\n  ros__parameters:\n    mow_with_blade: true\n    gps_wait_time: 2.0\n"
-            "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n")
+            "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
+            # Without a fix the position is lost after 0.4 m, so that two losses in a row lie within 1 m.
+            "mowbite_localization:\n  ros__parameters:\n    accuracy_growth_per_m: 0.2\n")
 
 # gnss_quality of fake_tron: no fix, RTK fix.
 NO_FIX = 0
@@ -72,6 +74,9 @@ class Probe(SimProbe):
         self.node.create_subscription(RobotState, "bridge/robot_state", self._robot, 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
         self.app = mqtt_connect("left_out_app", MQTT_PORT, self._app, "robot_state/json")
+        self.node.create_subscription(RpcResponse, "bridge/rpc/response", self._response, 10)
+        self.node.create_subscription(RpcError, "bridge/rpc/error", self._error, 10)
+        self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
@@ -129,6 +134,10 @@ class TestMowingLeftOut(unittest.TestCase):
         p.call(p.set_pose, request)
         self.assertTrue(p.wait(lambda: p.pose is not None and p.pose.heading_valid
                                and p.pose.position_accuracy < 0.1, 30), "no good pose with a heading")
+        plan = (p.rpc("mowing.plan", {"area_id": "lawn"}, 60) or {}).get("result")
+        self.assertTrue(plan, "no plan")
+        lanes = [i for i, path in enumerate(plan["paths"]) if not path["is_outline"]]
+        type(self).fill = max(lanes, key=lambda i: plan["paths"][i]["pose_index"][-1])
         since, _ = p.started(lambda: p.act("mowing.start"))
         self.assertIsNotNone(p.event(since, "STATE", 10, state="MOWING"))
 
@@ -168,11 +177,16 @@ class TestMowingLeftOut(unittest.TestCase):
 
     def test_03_the_second_loss_at_a_place_of_the_fill_leaves_the_piece_out(self):
         p = self.probe
-        # Along the fill, with the blade on.
-        self.assertTrue(p.wait(lambda: p.robot is not None and p.robot.current_state == "MOWING"
-                               and p.robot.current_path == 1 and p.robot.blade_running, 300), "the fill never began")
-        time.sleep(2.0)
-        first = p.at()
+
+        def lane():
+            """Where it mows straight along the fill with at least 2.6 m of the lawn ahead."""
+            t = p.truth()
+            if not (p.robot is not None and p.robot.current_state == "MOWING" and p.robot.current_path == self.fill
+                    and p.robot.blade_running) or abs(math.sin(t["yaw"])) > 0.05 or t["linear"] < 0.1:
+                return None
+            return p.at() if (LAWN[1][0] - t["x"] if math.cos(t["yaw"]) > 0 else t["x"] - LAWN[0][0]) > 2.6 else None
+        first = p.wait(lane, 300)
+        self.assertIsNotNone(first, "the mower never mowed straight along the fill")
         self.assertIsNotNone(p.lose_fix(len(p.events)), "no pause for the lost position")
         self.assertIsNotNone(p.event(len(p.events) - 1, "STATE", 30, state="MOWING"), "mowing did not go on")
         # 0.2 m on from the first loss, well within 1 m.
@@ -183,7 +197,7 @@ class TestMowingLeftOut(unittest.TestCase):
         self.assertIsNotNone(left, [e["type"] for e in p.events[since:]])
         self.assertEqual(left["reason"], "POSITION_UNSTABLE")
         self.assertTrue(left["retry"])
-        self.assertEqual(left["path"], 1)
+        self.assertEqual(left["path"], self.fill)
         self.assertGreater(left["left_out"], 1.5)
         type(self).left = left
         self.assertTrue(p.wait(lambda: any(piece.retry for piece in p.robot.left_out), 5))
