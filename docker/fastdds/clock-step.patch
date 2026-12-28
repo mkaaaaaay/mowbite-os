@@ -1,0 +1,143 @@
+--- a/src/cpp/fastdds/subscriber/history/DataReaderHistory.cpp
++++ b/src/cpp/fastdds/subscriber/history/DataReaderHistory.cpp
+@@ -16,6 +16,7 @@
+  * @file DataReaderHistory.cpp
+  */
+ 
++#include <algorithm>
+ #include <limits>
+ #include <memory>
+ #include <mutex>
+@@ -32,7 +33,6 @@
+ 
+ #include <rtps/common/ChangeComparison.hpp>
+ #include <rtps/reader/WriterProxy.h>
+-#include <utils/collections/sorted_vector_insert.hpp>
+ 
+ using namespace eprosima::fastrtps::rtps;
+ 
+@@ -282,9 +282,9 @@
+         {
+             // Try to substitute the oldest sample.
+             CacheChange_t* first_change = instance_changes.at(0);
+-            if (a_change->sourceTimestamp >= first_change->sourceTimestamp)
++            if (rtps::history_insert_position(instance_changes, a_change) != instance_changes.begin())
+             {
+-                // As the instance is ordered by source timestamp, we can always remove the first one.
++                // The received change does not go before the first one, so the first one can be removed.
+                 ret_value = remove_change_sub(first_change);
+             }
+             else
+@@ -348,7 +348,7 @@
+ {
+     // ADD TO KEY VECTOR
+     DataReaderCacheChange item = a_change;
+-    eprosima::utilities::collections::sorted_vector_insert(instance.cache_changes, item, rtps::history_order_cmp);
++    instance.cache_changes.insert(rtps::history_insert_position(instance.cache_changes, a_change), item);
+     data_available_instances_[a_change->instanceHandle] = instances_[a_change->instanceHandle];
+ 
+     EPROSIMA_LOG_INFO(SUBSCRIBER, mp_reader->getGuid().entityId
+@@ -817,9 +817,9 @@
+     {
+         // Try to substitute the oldest sample.
+         CacheChange_t* first_change = instance_changes.at(0);
+-        if (change->sourceTimestamp >= first_change->sourceTimestamp)
++        if (rtps::history_insert_position(instance_changes, change) != instance_changes.begin())
+         {
+-            // As the instance is ordered by source timestamp, we can always remove the first one.
++            // The received change does not go before the first one, so the first one can be removed.
+             ret_value = remove_change_sub(first_change);
+         }
+         else
+@@ -880,7 +880,7 @@
+     {
+         // Remove all changes from different owners after the change.
+         DataReaderInstance::ChangeCollection& changes = vit->second->cache_changes;
+-        auto it = std::lower_bound(changes.begin(), changes.end(), change, rtps::history_order_cmp);
++        auto it = std::find(changes.begin(), changes.end(), change);
+         assert(it != changes.end());
+         assert(*it == change);
+         ++it;
+--- a/src/cpp/rtps/common/ChangeComparison.hpp
++++ b/src/cpp/rtps/common/ChangeComparison.hpp
+@@ -34,6 +34,38 @@
+            lhs->sourceTimestamp < rhs->sourceTimestamp;
+ }
+ 
++/**
++ * Position at which a change has to be inserted into a collection of changes.
++ *
++ * When the system clock steps back, source timestamps get smaller while sequence numbers grow, and history_order_cmp
++ * is no order any more: a binary search may end anywhere. Changes of the same writer always stay in the order of their
++ * sequence numbers here, the source timestamp only decides between writers.
++ */
++template<typename Collection>
++typename Collection::iterator history_insert_position(
++        Collection& changes,
++        const eprosima::fastrtps::rtps::CacheChange_t* change)
++{
++    auto position = changes.end();
++    for (auto it = changes.end(); it != changes.begin();)
++    {
++        const auto next = it--;
++        if ((*it)->writerGUID == change->writerGUID)
++        {
++            if ((*it)->sequenceNumber < change->sequenceNumber)
++            {
++                break;
++            }
++            position = it;
++        }
++        else if (position == next && change->sourceTimestamp < (*it)->sourceTimestamp)
++        {
++            position = it;
++        }
++    }
++    return position;
++}
++
+ } /* namespace rtps */
+ } /* namespace fastdds */
+ } /* namespace eprosima */
+--- a/src/cpp/rtps/history/History.cpp
++++ b/src/cpp/rtps/history/History.cpp
+@@ -27,6 +27,7 @@
+ #include <rtps/history/BasicPayloadPool.hpp>
+ #include <rtps/history/CacheChangePool.h>
+ 
++#include <algorithm>
+ #include <mutex>
+ 
+ namespace eprosima {
+@@ -63,7 +64,11 @@
+         return lb;
+     }
+ 
+-    return changesEnd();
++    // The order does not hold for changes from before and after a step back of the system clock
++    return std::find_if(changesBegin(), changesEnd(), [this, ch](const CacheChange_t* item)
++                   {
++                       return matches_change(item, ch);
++                   });
+ }
+ 
+ bool History::matches_change(
+--- a/src/cpp/rtps/history/ReaderHistory.cpp
++++ b/src/cpp/rtps/history/ReaderHistory.cpp
+@@ -25,7 +25,6 @@
+ #include <fastdds/rtps/reader/ReaderListener.h>
+ 
+ #include <rtps/common/ChangeComparison.hpp>
+-#include <utils/collections/sorted_vector_insert.hpp>
+ 
+ #include <mutex>
+ 
+@@ -105,7 +104,7 @@
+         EPROSIMA_LOG_ERROR(RTPS_READER_HISTORY, "The Writer GUID_t must be defined");
+     }
+ 
+-    eprosima::utilities::collections::sorted_vector_insert(m_changes, a_change, fastdds::rtps::history_order_cmp);
++    m_changes.insert(fastdds::rtps::history_insert_position(m_changes, a_change), a_change);
+     EPROSIMA_LOG_INFO(RTPS_READER_HISTORY,
+             "Change " << a_change->sequenceNumber << " added with " << a_change->serializedPayload.length << " bytes");
+ 

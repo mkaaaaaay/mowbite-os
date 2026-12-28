@@ -142,7 +142,7 @@ FROM ros:${ROS_DISTRO}-ros-base AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libpaho-mqttpp-dev libpaho-mqtt-dev nlohmann-json3-dev libssl-dev libeigen3-dev zlib1g-dev libasound2-dev \
-      libopus-dev libturbojpeg0-dev libcurl4-openssl-dev git ccache python3-shapely \
+      libopus-dev libturbojpeg0-dev libcurl4-openssl-dev git ccache python3-shapely libasio-dev libtinyxml2-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # No Rust bindings: rosidl generates for every package in this index group, and nothing here uses Rust.
@@ -181,6 +181,10 @@ ENV PYTHONHASHSEED=0
 # Compilers at once: BUILD_WORKERS packages with BUILD_JOBS jobs each.
 ARG BUILD_WORKERS=2
 ARG BUILD_JOBS=2
+
+# The DDS library with the fix for steps of the clock.
+RUN --mount=type=bind,source=docker/fastdds,target=/tmp/fastdds \
+    BUILD_JOBS=$((BUILD_WORKERS * BUILD_JOBS)) /tmp/fastdds/build.sh /opt/fastdds
 
 # The MowBite Planner at a fixed commit of its branch os-pin: its two ROS 2 packages and the two of MowBite OS
 # (os/: the node and its service) with its licence text, the source removed after.
@@ -253,6 +257,7 @@ RUN apt-get update \
 # packages leaves these layers as they are.
 COPY --from=mpp /opt/mpp /ws/install/mpp
 COPY --from=mediamtx /opt/mediamtx /ws/install/mediamtx
+COPY --from=build /opt/fastdds /ws/install/fastdds
 COPY --from=lpac /opt/lpac /opt/lpac
 COPY --from=tailscale /opt/tailscale /opt/tailscale
 COPY --from=door /opt/door /opt/door
@@ -276,7 +281,8 @@ RUN . /ws/install/setup.sh \
       if [ "$(head -c 4 "$f" | tail -c 3)" = "ELF" ]; then ldd "$f" | sed -n "s|^\(.*not found\)|$f: \1|p"; fi; \
     done > /tmp/missing \
  && if [ -s /tmp/missing ]; then cat /tmp/missing; exit 1; fi \
- && rm /tmp/missing
+ && rm /tmp/missing \
+ && ldd /opt/ros/$ROS_DISTRO/lib/librmw_fastrtps_cpp.so | grep -q '=> /ws/install/.*fastdds/lib/libfastrtps'
 # No machine code, so after the library check: a new app leaves the layers above cached.
 COPY --from=app_export /opt/mowbite_app /opt/mowbite_app
 # The stack of a mower that runs the OS with Docker, for its updater: docker run --rm --entrypoint cat <image> <file>.

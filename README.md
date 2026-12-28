@@ -339,6 +339,8 @@ that you may do so. MowBite OS comes without any warranty.
 - `src/mowbite_sound/third_party/minimp3` is [minimp3](https://github.com/lieff/minimp3) under CC0 1.0.
 - `platform/tron/kernel` (drivers, patches, configuration and scripts that build and test the kernel of the Tron) is
   under GPL-2.0-only, as the Linux kernel it changes.
+- `docker/fastdds/clock-step.patch` changes [Fast DDS](https://github.com/eProsima/Fast-DDS) and is under Apache-2.0
+  like it. Images and bundles bring the library with this patch.
 - `host/mowbite_host/programs/nft_json.py`, a program of its own that hands the firewall rules of the host to
   libnftables (GPL-2.0), is under GPL-2.0-or-later.
 - Images and bundles also bring programs of their own under their own licenses: the MowBite Planner and the MowBite
