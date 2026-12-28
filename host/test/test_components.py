@@ -20,7 +20,7 @@ from test_updater import A, B, Base  # noqa: E402
 
 P1, P2 = "1111111", "2222222"
 X, Y, Z = "d0d0d0d", "e0e0e0e", "f0f0f0f"
-OS_META = {"api": 15, "api_break": 1, "planner_interface": 1, "planner_files_version": 1}
+OS_META = {"api": 15, "api_break": 1}
 
 
 class Cut(BaseException):

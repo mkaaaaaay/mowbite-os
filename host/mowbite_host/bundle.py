@@ -2,11 +2,11 @@
 
 A bundle is a tar.gz of one directory <revision>/ with bundle.json (format 2: component, revision, commit, serial,
 date) beside what the component brings: os with base, platforms (the mowers it is built for, any without it), api,
-api_break, min_app, runtime_packages, planner_interface, planner_files_version and bundled beside install/, planner/,
-app/ and tools/; planner with version, interface, files_version and requires beside planner/; app with version and
-api {min, max, break} beside app/; host with base beside mowbite_host/. Only the copy in the stage folder is checked
-and unpacked: the file in the inbox may change after its signature was checked. What comes out of a bundle is never
-run as root, but the host itself, and a bundle of the planner, the app or the host holds no machine code.
+api_break, min_app, runtime_packages and bundled beside install/, planner/, app/ and tools/; planner with version,
+interface, files_version and requires beside planner/; app with version and api {min, max, break} beside app/; host
+with base beside mowbite_host/. Only the copy in the stage folder is checked and unpacked: the file in the inbox may
+change after its signature was checked. What comes out of a bundle is never run as root, but the host itself, and a
+bundle of the planner, the app or the host holds no machine code.
 
 The kernel of a Tron comes as the package of platform/tron/kernel/package.sh, the same file the installer takes: a
 tar.gz of kernel.json, boot.itb and modules.tar without a folder, signed for mowbite-kernel. Its revision is the

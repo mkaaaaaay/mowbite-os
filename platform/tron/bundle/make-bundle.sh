@@ -5,9 +5,9 @@
 # with its sources), tailscale (for the mower from away, with the licenses), door (the encrypted door), revision,
 # LICENSE (of this repo at the commit; planner and app keep their own) and bundle.json (format 2). serial is the commit
 # time of the image's commit and base the rootfs version it needs, both read from this repo at that commit; from the
-# image api and api_break (its schema), planner_files_version (data_schema.json of mowbite_bridge), planner_interface
-# (contract.json of its planner, none without one) and bundled, what it brings of planner and app; platforms, the
-# mowers it is for, from PLATFORMS (names separated by spaces, tron without it).
+# image api and api_break (its schema) and bundled, what it brings of planner and app; platforms, the mowers it is for,
+# from PLATFORMS (names separated by spaces, tron without it). It names no planner_interface: a host from before api 141
+# then takes no planner of its own beside this OS, whose bundle has no C++ to plan with.
 # Unsigned; the owner signs it with sign-bundle.sh.
 set -euo pipefail
 platforms=${PLATFORMS:-tron}
@@ -85,15 +85,10 @@ if lacking:
     sys.exit(f"base {base.strip()} lacks runtime packages {' '.join(lacking)}: add them to packages.txt, build a base")
 with open(f"{tree}/install/mowbite_api/share/mowbite_api/api.schema.json") as f:
     schema = json.load(f)
-with open(f"{tree}/install/mowbite_bridge/share/mowbite_bridge/data_schema.json") as f:
-    table = json.load(f)
 meta = {"commit": commit, "serial": int(serial), "base": int(base.strip()), "platforms": platforms.split(),
         "api": schema["x-api"], "api_break": schema["x-api-break"], "min_app": min_app,
-        "runtime_packages": packages,
-        "planner_files_version": table["planner_files_version"][str(table["schema"])]}
+        "runtime_packages": packages}
 planner = planner_meta.read(f"{tree}/planner")
-if "interface" in planner:
-    meta["planner_interface"] = planner["interface"]
 with open(f"{tree}/planner/source.json") as f:
     source = json.load(f)
 meta["bundled"] = {"planner": {"revision": source["commit"][:12], "version": planner["version"],

@@ -195,8 +195,7 @@ class EndToEnd(unittest.TestCase):
             serial = self.serial
         meta = {"format": 2, "component": component, "revision": rev, "commit": rev * 5 + "abcde", "serial": serial,
                 "date": serial, "runtime_packages": ["fake-runtime"]}
-        meta.update({"os": {"base": 1, "platforms": ["tron"], "api": 14, "min_app": "1.4.0", "planner_interface": 1,
-                            "planner_files_version": 1},
+        meta.update({"os": {"base": 1, "platforms": ["tron"], "api": 14, "min_app": "1.4.0"},
                      "planner": {"version": "2.0.0", "interface": 1, "files_version": 1},
                      "app": {"version": "1.5.0", "api": {"min": 14, "max": 14}},
                      "host": {"base": 1}}[component])

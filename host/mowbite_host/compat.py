@@ -1,10 +1,9 @@
 """Whether an installation of the app, a kernel or a base system goes with an OS: pure functions over what
 their bundle says of itself.
 
-The OS names api, api_break, min_app, planner_interface, planner_files_version and what it brings along (bundled
-{app, planner: {revision, version, serial}}); the app names version and api {min, max, break}, the planner interface
-and files_version. The reasons are those of UPDATE in the catalog. A value that is missing or no whole number never
-fits.
+The OS names api, api_break, min_app and what it brings along (bundled {app, planner: {revision, version, serial}});
+the app names version and api {min, max, break}. The reasons are those of UPDATE in the catalog. A value that is
+missing or no whole number never fits.
 """
 import re
 

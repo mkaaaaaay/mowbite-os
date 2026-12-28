@@ -46,8 +46,6 @@ if meta["component"] == "os":
     print(f"  base {meta.get('base', 0)}, api {meta.get('api', '-')} break {meta.get('api_break', '-')}, "
           f"min_app {meta.get('min_app', '-')}, "
           f"{len(meta.get('runtime_packages', []))} runtime packages")
-    print(f"  planner_interface {meta.get('planner_interface', '-')}, "
-          f"planner_files_version {meta.get('planner_files_version', '-')}")
     for name, entry in sorted(meta.get("bundled", {}).items()):
         print(f"  brings {name} {entry.get('version')} ({entry.get('revision')}, serial {entry.get('serial')})")
 elif meta["component"] == "planner":

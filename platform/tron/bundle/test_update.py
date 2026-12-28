@@ -189,8 +189,7 @@ class Base(unittest.TestCase):
                   "serial": serial or self.serial}
         files = {f"{rev}/revision": f"{rev}\n".encode()}
         if component == "os":
-            common.update(base=1, min_app="1.4.0", runtime_packages=list(packages), api=15, planner_interface=1,
-                          planner_files_version=1)
+            common.update(base=1, min_app="1.4.0", runtime_packages=list(packages), api=15)
             files.update({f"{rev}/install/lib/libok.so": b"\x7fELF fake", f"{rev}/planner/local_setup.bash": b""})
         elif component == "planner":
             common.update(version="2.0.0", interface=1, files_version=1)
@@ -723,8 +722,7 @@ class UpdateTest(Base):
     def test_sign_finds_the_gate_by_the_commit(self):
         commit = B + "0123456789abc"
         meta = {"format": 2, "component": "os", "revision": B, "commit": commit, "serial": 2000, "base": 1,
-                "min_app": "1.4.0", "runtime_packages": [], "api": 15, "planner_interface": 1,
-                "planner_files_version": 1}
+                "min_app": "1.4.0", "runtime_packages": [], "api": 15}
         path = self.bundle(B, meta=meta)
         os.remove(path + ".sig")
 

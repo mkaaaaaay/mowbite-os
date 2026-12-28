@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 from mowbite_host import base, bundle, compat, kernel, paths, service, updater  # noqa: E402
 
-OS = {"api": 15, "api_break": 1, "min_app": "1.5.0", "planner_interface": 2, "planner_files_version": 3,
+OS = {"api": 15, "api_break": 1, "min_app": "1.5.0",
       "bundled": {"app": {"revision": "aaaaaaa", "version": "1.5.0", "serial": 100},
                   "planner": {"revision": "bbbbbbb", "version": "2.0.0", "serial": 200}}}
 APP = {"version": "1.5.0", "api": {"min": 14, "max": 15}, "serial": 101}
@@ -114,6 +114,15 @@ class CompatTest(unittest.TestCase):
         self.assertEqual(sorted(updater.AUTO_ORDER), sorted(updater.COMPONENTS))
         overlays = {c for c, (_, overlay) in paths.PLACES.items() if overlay}
         self.assertEqual({*overlays, updater.KERNEL, updater.BASE}, set(compat.CHECKS))
+
+    # A host from before takes a planner of its own only beside an OS that names the interface of its planner.
+    def test_the_bundle_of_the_os_names_no_interface_of_its_planner(self):
+        with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "platform", "tron", "bundle",
+                               "make-bundle.sh")) as f:
+            made = f.read()
+        self.assertIn('meta["bundled"]', made)
+        for name in ("planner_interface", "planner_files_version"):
+            self.assertNotIn(f'"{name}"', made)
 
     # The app learns the components and the reasons of the host from the catalog of the OS, which may run beside a host
     # from before that keeps a planner of its own.
