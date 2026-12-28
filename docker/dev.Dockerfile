@@ -5,8 +5,13 @@ RUN apt-get update \
       libpaho-mqttpp-dev libpaho-mqtt-dev nlohmann-json3-dev libasound2-dev libopus-dev libturbojpeg0-dev \
       libcurl4-openssl-dev \
       mosquitto mosquitto-clients python3-paho-mqtt lame \
-      git python3-shapely python3-jsonschema clang-tidy \
+      git python3-shapely python3-jsonschema clang-tidy libasio-dev libtinyxml2-dev \
  && rm -rf /var/lib/apt/lists/*
+
+# The DDS library with the fix for steps of the clock, in place of the one of ROS.
+RUN --mount=type=bind,source=docker/fastdds,target=/tmp/fastdds \
+    /tmp/fastdds/build.sh /opt/fastdds \
+ && cp /opt/fastdds/lib/* "$(readlink -f /opt/ros/jazzy/lib/libfastrtps.so)"
 
 # The MowBite Planner (own process of the stack) at a fixed commit of its branch os-pin, taken from a local clone:
 #   docker buildx build --load --build-context planer=<clone of mowbite-planner> -f docker/dev.Dockerfile ...

@@ -5,6 +5,10 @@ find_package(ament_cmake REQUIRED)
 
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
 
+# The DDS library of the image (docker/fastdds) lies beside the packages and goes before that of ROS, on the Tron that
+# of the base.
+ament_environment_hooks(hooks/fastdds.dsv)
+
 if(BUILD_TESTING)
   # The tests of the platform packages build their start with it.
   install(FILES test/stack_probe.py DESTINATION share/${PROJECT_NAME}/test)
