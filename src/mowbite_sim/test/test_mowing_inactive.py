@@ -45,8 +45,9 @@ def area(area_id, ring, **properties):
 WEST = [(-1.6, -1.5), (1.1, -1.5), (1.1, 1.5), (-1.6, 1.5)]
 EAST = [(1.1, -1.5), (3.8, -1.5), (3.8, 1.5), (1.1, 1.5)]
 
-GARDEN = {"frame": "utm", "areas": [area("lawn", LAWN, outline_count=1), area("inactive", INACTIVE, active=False),
-                    area("unmowed", UNMOWED, mowable=False)],
+# Drawn as in test_03: where its job ends the mower has to get away from the same edge.
+GARDEN = {"frame": "utm", "areas": [area("lawn", LAWN, outline_count=1, drawn=True),
+                                    area("inactive", INACTIVE, active=False), area("unmowed", UNMOWED, mowable=False)],
           "docking_stations": []}
 
 with open(CONFIG, "w") as f:
