@@ -970,8 +970,8 @@ class SimProbe:
     def standing(self, tolerance=0.02):
         """Whether the simulated mower moved less than tolerance m within a second from the call on, and the two
         states. The state file is up to 0.2 s old: a state taken after the call whose pose has not changed since
-        before it (moved) is where the mower was at the call. Without one the state read first counts, with what the
-        mower drove from there up to the call."""
+        before it (moved) is where the mower was at the call. A mower that still drove then is taken from the state
+        read first, less the part of its way up to the call, at the same speed up to its last move."""
         called = time.monotonic()
         a = self.truth()
         if a and "moved" in a:
@@ -983,7 +983,10 @@ class SimProbe:
                 a = later
         time.sleep(1.0)
         b = self.truth()
-        return math.hypot(a["x"] - b["x"], a["y"] - b["y"]) < tolerance, (a, b)
+        way = math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+        if "moved" in b and b["moved"] > a["clock"]:
+            way *= 1.0 - min(1.0, max(0.0, called - a["clock"]) / (b["moved"] - a["clock"]))
+        return way < tolerance, (a, b)
 
     def received(self, since=0.0):
         return host_packets(self.log_file, since)
