@@ -29,11 +29,16 @@ install(TARGETS mowbite_watch
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+  find_package(rcl_interfaces REQUIRED)
   # Core and runtime from their sources, without ROS: the test runs exactly this build of them.
   ament_add_gtest(mowbite_watch_test test/test_watch_core.cpp test/test_watch.cpp test/test_tick_gap.cpp
     src/watch_core.cpp src/watch.cpp)
   target_include_directories(mowbite_watch_test PRIVATE include)
   target_link_libraries(mowbite_watch_test Threads::Threads)
+  ament_add_gtest(clock_step_test test/test_clock_step.cpp TIMEOUT 240)
+  ament_target_dependencies(clock_step_test rclcpp rcl_interfaces)
+  # Its clock_gettime takes the place of the one of the libraries.
+  set_target_properties(clock_step_test PROPERTIES ENABLE_EXPORTS ON)
 endif()
 
 ament_export_targets(export_mowbite_watch HAS_LIBRARY_TARGET)
