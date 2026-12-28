@@ -29,7 +29,7 @@ from mowbite_host import paths as paths_mod  # noqa: E402
 from mowbite_host.command import nmcli_fields  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
 import support  # noqa: E402
-from test_components import P1, X, ComponentBase  # noqa: E402
+from test_components import X, ComponentBase  # noqa: E402
 from test_kernel_update import FakeTron  # noqa: E402
 from test_updater import A, B, Base  # noqa: E402
 

@@ -1,5 +1,4 @@
-"""Installs a signed bundle of MowBite OS, its app or mowbite-host by hand (SSH), with the same checks as
-mowbite-host.
+"""Installs a signed bundle of MowBite OS, its app or mowbite-host by hand (SSH), with the same checks as mowbite-host.
 
   mowbite-update install <bundle.tar.gz> [<signature>]   (signature default <bundle>.sig)
   mowbite-update rollback [os|app|host [<revision>]]
@@ -12,15 +11,14 @@ mowbite-host.
 
 A bundle is a tar of one directory <revision>/ with bundle.json (format 2: component, revision, serial, ...) beside
 what the component brings; its component is the one whose namespace (mowbite-os, mowbite-app, mowbite-host in
-/etc/mowbite/allowed_signers) the signature holds for. Before the switch of the OS: a serial newer
-than the installed one, the base and runtime packages of this rootfs, every library found (checked as the user
-mowbite). The switch only while the OS is stopped, or idles on the charging contacts without an emergency and holds
-for the update (system.hold over the broker of the OS, the gate reads the files). After it the OS has to come up
-healthy, else it goes back; without the broker its files alone decide. The planner comes with the OS
-alone. The app has to go with the installed OS and switches at any time. Without an installation before it, it goes
-back to the one the OS brings along. A bundle of the host is installed while
-mowbite-host is stopped and tried at its next start; without an installation before it, the host goes back to its
-seed in the rootfs.
+/etc/mowbite/allowed_signers) the signature holds for. Before the switch of the OS: a serial newer than the installed
+one, the base and runtime packages of this rootfs, every library found (checked as the user mowbite). The switch only
+while the OS is stopped, or idles on the charging contacts without an emergency and holds for the update (system.hold
+over the broker of the OS, the gate reads the files). After it the OS has to come up healthy, else it goes back; without
+the broker its files alone decide. The planner comes with the OS alone. The app has to go with the installed OS and
+switches at any time. Without an installation before it, it goes back to the one the OS brings along. A bundle of the
+host is installed while mowbite-host is stopped and tried at its next start; without an installation before it, the host
+goes back to its seed in the rootfs.
 
 unfinished answers a tool of the rootfs that stops the OS itself (mowbite-measure). Such a tool stops mowbite-host and
 holds /run/mowbite-host.lock while it works, which keeps mowbite-host, install, rollback and recover off, and goes on

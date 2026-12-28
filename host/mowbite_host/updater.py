@@ -154,8 +154,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         # Monotonic time before which recover_due does not ask the OS for its hold again; why each component waits.
         self._recover_after = 0.0
         self._recover_waits = {}
-        # The running OS while an unfinished switch of it waits: started of its service, since when it
-        # is looked at (monotonic), whether it answered healthy once and the last line.
+        # The running OS while an unfinished switch of it waits: started of its service, since when it is looked at
+        # (monotonic), whether it answered healthy once and the last line.
         self._judged = None
         self._bad_app_logged = False
         self._first_at = 0.0
@@ -324,9 +324,9 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return None
         return self._revision_info(component, to) if to else self._bundled_info(component)
 
-    # running, previous (where a rollback goes), before_previous (where it may go too) and for the app
-    # source (own while active names their installation, else bundled) and own_skipped {revision, reason} for an own
-    # installation left aside.
+    # running, previous (where a rollback goes), before_previous (where it may go too) and for the app source (own while
+    # active names their installation, else bundled) and own_skipped {revision, reason} for an own installation left
+    # aside.
     def _installed(self, component):
         installer = self.installers[component]
         place, own = installer.place, installer.current()
@@ -700,8 +700,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         except OSError as error:
             print(f"{self.paths.restart_hold}: {error}", flush=True)
 
-    # Waits until the gate opens: an OS that moves the mower granted its hold, any other needs none. The app
-    # needs no gate, only no unfinished switch.
+    # Waits until the gate opens: an OS that moves the mower granted its hold, any other needs none. The app needs no
+    # gate, only no unfinished switch.
     def _wait_gate(self, component, until=None):
         if not self._stops_os(component):
             if gate.unfinished(self.paths):
@@ -1243,10 +1243,10 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         return (bool(no_space) and self._stops_os(component) and
                 self._data_free() < no_space.get("free", 0) + NO_SPACE_MORE)
 
-    # From the main loop: a mower whose OS was never installed (a system just written by the installer) takes os,
-    # then app from the inbox at once, without the window, a sure clock or a known app; the checks of
-    # each bundle stay. A revision that failed is blocked as always; a failed first start is up to the probation of
-    # the system. state first stays set until no first component is left.
+    # From the main loop: a mower whose OS was never installed (a system just written by the installer) takes os, then
+    # app from the inbox at once, without the window, a sure clock or a known app; the checks of each bundle stay. A
+    # revision that failed is blocked as always; a failed first start is up to the probation of the system. state first
+    # stays set until no first component is left.
     def first_install(self):
         if (self.busy() or self._first_given_up or
                 (not self.state.get("first") and self.installer.current())):

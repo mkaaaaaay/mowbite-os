@@ -452,9 +452,9 @@ class Installer:
         back = self._back(before)
         return False, line if back is None else f"{line}; {back}"
 
-    # Back to the installation before the switch; without one the OS stays off, the app is the one of the
-    # OS again. A stop that fails does not keep current on the new one. What went wrong going back, None when the
-    # one before came up healthy or there is none to start.
+    # Back to the installation before the switch; without one the OS stays off, the app is the one of the OS again. A
+    # stop that fails does not keep current on the new one. What went wrong going back, None when the one before came up
+    # healthy or there is none to start.
     def _back(self, before):
         if self._blind(before):
             return self._stay(before)

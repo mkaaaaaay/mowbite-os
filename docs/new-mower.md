@@ -697,7 +697,10 @@ Any tool that stops the OS directly (such as `mowbite-measure` on the Tron) must
   the inbox or published with `publish.py` (`preview` channel by default; promoted to `stable` only explicitly). An OS
   needs `--notes`, a JSON file with what it brings for its users in German and English; the app shows it before the
   update. The index keeps the ten newest versions per component and channel, so newer previews never drop a `stable`
-  version, nor the planner and app its OS brings. ### 4.5 Rootfs pitfalls
+  version, nor the planner and app its OS brings.
+
+### 4.5 Rootfs pitfalls
+
 - Vendor kernels may crash when reading specific `/proc` entries (Tron: `/proc/bluetooth/sleep/btwrite`, locked down by
   `mowbite-bluesleep-lock.service`). Read only individual known `/proc` paths and never walk `/proc` recursively;
   `check-image.sh` rejects files that do.
