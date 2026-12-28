@@ -1003,6 +1003,7 @@ class KernelUpdateTest(CallsBase):
         self.write(self.paths.osrelease, self.tron.running + "\n")
         self.write(self.paths.kernel_write, "#!/bin/sh\n")
         os.chmod(self.paths.kernel_write, 0o755)
+        self.paths.base_write = os.path.join(self.root, "base_write.py")
         with open(self.paths.signers) as f:
             signers = f.read()
         self.write(self.paths.signers, signers.replace("mowbite-index", "mowbite-index,mowbite-kernel"))

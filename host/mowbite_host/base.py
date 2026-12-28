@@ -13,11 +13,10 @@ INSTALLER = "installer"
 TIMES = {"expected_s": 90, "guide_after_s": 240, "battery_after_s": 1500, "check_s": 900}
 
 
-# Whether this mower takes base systems over the app: a Tron (told by the caller) with the mark of its owner, the
-# writer of this host and a key for mowbite-host, which holds for a base system as well.
+# Whether this mower takes base systems over the app: a Tron (told by the caller) with the writer of this host and a key
+# for mowbite-host, which holds for a base system as well.
 def takes_updates(paths):
-    return (os.path.exists(paths.base_updates) and os.path.isfile(paths.base_write)
-            and bool(bundle.keys_for(files.read_text(paths.signers) or "", "host")))
+    return os.path.isfile(paths.base_write) and bool(bundle.keys_for(files.read_text(paths.signers) or "", "host"))
 
 
 # Whether there ever was a second system; without one the writer has nothing to tell apart.

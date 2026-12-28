@@ -138,8 +138,6 @@ class BaseBase(KernelBase):
         # Every mower but the first has the kernel of the vendor.
         self.tron.boot = self.tron.running = VENDOR
         self.write(self.paths.osrelease, VENDOR + "\n")
-        self.write(self.paths.base_updates, "")
-        self.paths.base_write = os.path.join(self.root, "base_write.py")
         self.write(self.paths.base_write, "")
         os.makedirs(self.paths.systems[0])
         self.write(os.path.join(self.paths.host_seed, "bundle.json"),
@@ -241,8 +239,8 @@ class OfferTest(BaseBase):
         self.assertIs(status["base_trial_hold"], False)
 
     def test_none_where_the_mower_takes_none(self):
-        for change in (lambda: os.remove(self.paths.base_updates), lambda: os.remove(self.paths.base_write),
-                       lambda: os.remove(self.paths.device_tree), lambda: self.tron.refuse.update(base_status="STATE")):
+        for change in (lambda: os.remove(self.paths.base_write), lambda: os.remove(self.paths.device_tree),
+                       lambda: self.tron.refuse.update(base_status="STATE")):
             self.setUp()
             change()
             path = self.base_package()

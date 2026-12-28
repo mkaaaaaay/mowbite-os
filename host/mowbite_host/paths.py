@@ -89,11 +89,10 @@ class Paths:
         self.kernel_unhealthy = p + mowbite_boot.VAR + "/kernel-unhealthy.json"
         self.uptime = p + "/proc/uptime"
         # Base systems over the app (base.py, base_update.py): the program that alone writes them, the folders of the
-        # systems as seen from the partition and from inside a second one, the mark that lets this mower take them,
-        # the update that waits for its result over the restarts and the note of a system the host sent back.
+        # systems as seen from the partition and from inside a second one, the update that waits for its result over the
+        # restarts and the note of a system the host sent back.
         self.base_write = os.path.join(PACKAGE, "programs", "base_write.py")
         self.systems = (p + "/systems", p + "/.partition/systems")
-        self.base_updates = p + "/userdata/mowbite-update/base-updates"
         self.base_pending = p + mowbite_boot.VAR + "/base.json"
         self.base_unhealthy = p + mowbite_boot.VAR + "/base-unhealthy.json"
         # The firmware of the boards (firmware_update.py): the program that alone writes it, the state it keeps, and the

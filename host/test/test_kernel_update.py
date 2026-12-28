@@ -142,6 +142,8 @@ class KernelBase(Base):
         self.write(self.paths.osrelease, K11 + "\n")
         self.write(self.paths.kernel_write, "#!/bin/sh\n")
         os.chmod(self.paths.kernel_write, 0o755)
+        # A host without base systems over the app.
+        self.paths.base_write = os.path.join(self.root, "base_write.py")
         namespaces = "mowbite-os,mowbite-planner,mowbite-app,mowbite-host,mowbite-index,mowbite-kernel"
         self.write(self.paths.signers, f'mowbite namespaces="{namespaces}" {self.public()}\n')
         self.paths.kernel_checks = os.path.join(self.root, "checks.json")
