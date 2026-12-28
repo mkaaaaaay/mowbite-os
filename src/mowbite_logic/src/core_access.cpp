@@ -547,4 +547,13 @@ void TellFreed(CoreAccess core, Reason why) {
   core.AddEvent("STUCK", std::move(details));
 }
 
+void LogicCore::OnBladeAreas(std::vector<Ring> mow, std::vector<Ring> nav, std::vector<Ring> unmowed) {
+  blade_areas_ = {std::move(mow), std::move(nav), std::move(unmowed)};
+}
+
+void LogicCore::SetBlade(double ahead, double offset) {
+  blade_ahead_ = ahead;
+  blade_offset_ = offset;
+}
+
 }  // namespace mowbite_logic
