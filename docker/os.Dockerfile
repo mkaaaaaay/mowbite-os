@@ -185,7 +185,7 @@ ARG BUILD_JOBS=2
 # The MowBite Planner at a fixed commit of its branch os-pin: its two ROS 2 packages and the two of MowBite OS
 # (os/: the node and its service) with its licence text, the source removed after.
 # Where its C++ does not build it plans in Python, the same but slower: here that stops the build.
-ARG PLANNER_COMMIT=911f60a0da55258026e139eaf64f430deaa80f1e
+ARG PLANNER_COMMIT=9d20c54042c7074b5f069a58e6312c00e1e287de
 RUN --mount=type=bind,from=planer,target=/src/planer \
     git init -q /tmp/planner && cd /tmp/planner \
  && git -c safe.directory='*' fetch -q --depth 1 /src/planer "$PLANNER_COMMIT" \
