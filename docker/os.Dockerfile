@@ -142,7 +142,7 @@ FROM ros:${ROS_DISTRO}-ros-base AS build
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       libpaho-mqttpp-dev libpaho-mqtt-dev nlohmann-json3-dev libssl-dev libeigen3-dev zlib1g-dev libasound2-dev \
-      libopus-dev libturbojpeg0-dev libcurl4-openssl-dev git ccache \
+      libopus-dev libturbojpeg0-dev libcurl4-openssl-dev git ccache python3-shapely \
  && rm -rf /var/lib/apt/lists/*
 
 # No Rust bindings: rosidl generates for every package in this index group, and nothing here uses Rust.
