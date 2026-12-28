@@ -242,7 +242,7 @@ class TestStackCrash(unittest.TestCase):
         # Stop and blade off count from the kill in the time of fake_tron; t0 is only its newest entry read before.
         kill = time.monotonic() - offset
         os.kill(container, signal.SIGKILL)
-        TestStackCrash.crash = (container, t0)
+        TestStackCrash.crash = container
         # Long enough for fake_tron to drop setpoint and blade by itself, were the heartbeat gone.
         time.sleep(HOST_TIMEOUT + 1.0)
         rx = p.received(t0)
@@ -260,6 +260,7 @@ class TestStackCrash(unittest.TestCase):
         self.assertTrue(cutter, "no blade frame after the crash")
         off = next((e["t"] for e in cutter if e["cutter"] == 0), None)
         self.assertIsNotNone(off, cutter)
+        TestStackCrash.off = off
         self.assertLess(off - kill, BLADE_LEASE + 0.5, f"blade off {off - kill:.2f} s after the crash")
         self.assertFalse([e for e in cutter if e["t"] >= off and e["cutter"] != 0], cutter)
         # The driver went on talking, so it was its own frames that stopped the setpoint and the blade.
@@ -290,7 +291,7 @@ class TestStackCrash(unittest.TestCase):
 
     def test_05_the_container_comes_back_idle_and_says_why(self, proc_info):
         p = self.probe
-        pid, t0 = TestStackCrash.crash
+        pid = TestStackCrash.crash
         self.assertTrue(restarted(proc_info, pid, RESTART_DELAY + 10), "the container did not start again")
         self.assertTrue(p.logged(f"its container ended with exit code -9 (restart 1 of {RESTARTS})", 15),
                         [line for line in p.logs if "restart" in line])
@@ -325,11 +326,12 @@ class TestStackCrash(unittest.TestCase):
         self.assertTrue(p.wait(lambda: drive_on_lock() == {"locked": True}, 5), drive_on_lock())
         speeds = [e for e in p.received(TestStackCrash.stop) if "speed" in e]
         self.assertTrue(all(e["hex"] == ZERO for e in speeds) and len(speeds) <= 3, speeds)
-        self.assertFalse([e for e in p.received(t0) if e.get("cutter", 0) != 0], "the blade on again")
+        # From the blade off after the crash: the frame that turned it on may be the last one before the crash.
+        self.assertFalse([e for e in p.received(TestStackCrash.off) if e.get("cutter", 0) != 0], "the blade on again")
 
     def test_05b_the_runs_without_their_end_are_an_incident(self):
         p = self.probe
-        pid, _ = TestStackCrash.crash
+        pid = TestStackCrash.crash
 
         def crash():
             answer = p.rpc("incidents.list", timeout=2) or {}
