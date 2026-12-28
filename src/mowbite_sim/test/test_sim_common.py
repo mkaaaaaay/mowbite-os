@@ -58,6 +58,15 @@ class StandingTest(unittest.TestCase):
         self.assertTrue(still, (a, b))
         self.assertAlmostEqual(a["x"], SPEED * 0.2)
 
+    def test_what_it_drove_up_to_the_call_does_not_count(self):
+        still, (a, b) = Board(stops=CALL + 0.03).standing()
+        self.assertTrue(still, (a, b))
+        self.assertAlmostEqual(b["x"] - a["x"], SPEED * (CALL + 0.03))
+
+    def test_rolling_on_after_the_call_does_not_stand(self):
+        still, poses = Board(stops=CALL + 0.25).standing()
+        self.assertFalse(still, poses)
+
     def test_driving_on_after_the_call_does_not_stand(self):
         still, (a, b) = Board(stops=1.0).standing()
         self.assertFalse(still, (a, b))
