@@ -61,6 +61,42 @@ TEST_F(SystemStatsTest, ValuesInTheUnitsOfSystemCgi) {
   EXPECT_FALSE(s.contains("wifi_ssid"));
 }
 
+TEST_F(SystemStatsTest, TheCpuUseOfAllCoresBetweenTwoSamples) {
+  CpuUse cpu(sources_.proc);
+  Put("proc/stat", "cpu  1000 0 500 8000 400 50 50 0 900 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n");
+  cpu.Sample();
+  EXPECT_FALSE(cpu.percent()) << "nothing to compare with";
+  EXPECT_FALSE(SystemStats(sources_, cpu.percent()).contains("cpu_percent"));
+  // Of 4000 ticks 600 user, 60 system and 20 interrupts; waiting for a disk (320) is free, a guest is in user.
+  Put("proc/stat", "cpu  1600 0 560 11000 720 60 60 0 1500 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n");
+  cpu.Sample();
+  EXPECT_DOUBLE_EQ(SystemStats(sources_, cpu.percent())["cpu_percent"].get<double>(), 17.0);
+}
+
+TEST_F(SystemStatsTest, NoCpuUseWithoutTwoSamplesInARow) {
+  CpuUse cpu(sources_.proc);
+  Put("proc/stat", "cpu  100 0 0 900 0 0 0 0 0 0\n");
+  cpu.Sample();
+  Put("proc/stat", "cpu  200 0 0 1800 0 0 0 0 0 0\n");
+  cpu.Sample();
+  ASSERT_TRUE(cpu.percent());
+  cpu.Sample();
+  EXPECT_FALSE(cpu.percent()) << "no time went by";
+  fs::remove(dir_ / "proc/stat");
+  cpu.Sample();
+  EXPECT_FALSE(cpu.percent());
+  Put("proc/stat", "cpu  300 0 0 2700 0 0 0 0 0 0\n");
+  cpu.Sample();
+  EXPECT_FALSE(cpu.percent()) << "the sample before could not be read";
+  // iowait may count back: never outside of 0 to 100.
+  Put("proc/stat", "cpu  500 0 0 2700 0 0 0 0 0 0\n");
+  cpu.Sample();
+  EXPECT_DOUBLE_EQ(cpu.percent().value_or(-1), 100.0);
+  Put("proc/stat", "cpu  700 0 0 2600 0 0 0 0 0 0\n");
+  cpu.Sample();
+  EXPECT_DOUBLE_EQ(cpu.percent().value_or(-1), 100.0);
+}
+
 TEST_F(SystemStatsTest, WhatCannotBeReadIsLeftOut) {
   sources_.data = "";
   const Json s = SystemStats(sources_);

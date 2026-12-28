@@ -6,6 +6,7 @@
 #include <sys/statvfs.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -138,12 +139,39 @@ void Network(const std::string& proc, Json* out) {
 
 }  // namespace
 
-Json SystemStats(const SystemSources& sources) {
+std::optional<CpuUse::Ticks> CpuUse::Read() const {
+  const auto lines = Lines(proc_ + "/stat");
+  if (lines.empty()) return std::nullopt;
+  // cpu user nice system idle iowait irq softirq steal; the guests after them are in user and nice already.
+  const auto words = Words(lines[0]);
+  if (words.size() < 9 || words[0] != "cpu") return std::nullopt;
+  Ticks ticks;
+  for (std::size_t i = 1; i < 9; ++i) {
+    double value = 0;
+    if (!Number(words[i], &value)) return std::nullopt;
+    ticks.all += static_cast<int64_t>(value);
+    if (i != 4 && i != 5) ticks.busy += static_cast<int64_t>(value);
+  }
+  return ticks;
+}
+
+void CpuUse::Sample() {
+  const std::optional<Ticks> now = Read();
+  percent_.reset();
+  if (now && last_ && now->all > last_->all) {
+    const double share = static_cast<double>(now->busy - last_->busy) / static_cast<double>(now->all - last_->all);
+    percent_ = std::round(1000 * std::clamp(share, 0.0, 1.0)) / 10;
+  }
+  last_ = now;
+}
+
+Json SystemStats(const SystemSources& sources, std::optional<double> cpu_percent) {
   Json out = Json::object();
   Memory(sources.proc, &out);
   Disk(sources.root, "disk", &out);
   Disk(sources.data, "data", &out);
   LoadUptimeCpus(sources.proc, &out);
+  if (cpu_percent) out["cpu_percent"] = *cpu_percent;
   CpuTemperature(sources.thermal, &out);
   Wifi(sources.proc, &out);
   Network(sources.proc, &out);

@@ -70,6 +70,8 @@ constexpr auto kSavePeriod = 30s;
 constexpr auto kRestartNoteDelay = 1s;
 constexpr auto kProvidersPeriod = 1s;
 constexpr auto kTickPeriod = 250ms;
+// What cpu_percent of system.stats is taken over.
+constexpr auto kCpuPeriod = 5s;
 constexpr char kMethodsTopic[] = "bridge/rpc/methods";
 constexpr char kSensorInfoTopic[] = "bridge/sensor_info";
 constexpr char kActionsTopic[] = "bridge/actions";
@@ -268,7 +270,7 @@ class BridgeNode : public rclcpp::Node {
     core_.AddLocalMethod("system.stats", [this](const Json&) {
       SystemSources sources;
       sources.data = data_dir_;
-      return SystemStats(sources);
+      return SystemStats(sources, cpu_use_.percent());
     });
     core_.Start(WallNow());
 
@@ -368,6 +370,8 @@ class BridgeNode : public rclcpp::Node {
         ExpireStops();
       });
     });
+    cpu_use_.Sample();
+    cpu_timer_ = create_wall_timer(kCpuPeriod, [this] { Locked("cpu", [&] { cpu_use_.Sample(); }); });
     restart_timer_ = create_wall_timer(kRestartNoteDelay, [this] {
       restart_timer_->cancel();
       ReportRestart();
@@ -822,6 +826,8 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr save_timer_;
   rclcpp::TimerBase::SharedPtr providers_timer_;
   rclcpp::TimerBase::SharedPtr tick_timer_;
+  rclcpp::TimerBase::SharedPtr cpu_timer_;
+  CpuUse cpu_use_;
   rclcpp::TimerBase::SharedPtr restart_timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
