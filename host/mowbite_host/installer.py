@@ -1,15 +1,15 @@
 """Switching an installed component: <opt>/<revision> with the links current and previous, the OS under /opt/mowbite,
-the planner and the app in folders of their own.
+the app in a folder of its own.
 
 A power cut leaves current on the old or the new installation, never half; pending says that a switch has not been
 confirmed healthy, and recover goes back to the one before. Two installations are kept, and with room on the disk a
 third one, before_previous: the one that was previous before, also when a way back skipped it. From the stop of the
 old OS until the updater lets go, hold.json holds whichever OS runs.
 
-The OS brings a planner and an app along (<os>/planner, <os>/app). An own installation of them is used only while
-the link active names it: settle sets the link after every change of a current and takes it away when the own
-installation does not go with the OS or is not newer than the one the OS brings along. The readers (os-setup, the
-web server) follow active and else take what the OS brings along; without a current, back is that one as well.
+The OS brings an app along (<os>/app). An own installation of it is used only while the link active names it: settle
+sets the link after every change of a current and takes it away when the own installation does not go with the OS or
+is not newer than the one the OS brings along. The web server follows active and else takes what the OS brings along;
+without a current, back is that one as well. The planner comes with the OS alone (<os>/planner).
 """
 import json
 import os
@@ -58,8 +58,8 @@ def skipped(paths, place):
     return compat.skip_own(place.component, meta_of(place, revision) or {}, os_meta(paths))
 
 
-# active of the planner and the app: on their current while that one is to be used, else gone. Only the host writes
-# it, within pending and before the OS starts; the same files give the same links.
+# active of the app: on its current while that one is to be used, else gone. Only the host writes it, within pending
+# and before the OS starts; the same files give the same links.
 def settle(paths):
     for place in paths.places.values():
         if not place.overlay:
@@ -75,6 +75,25 @@ def settle(paths):
             log(f"{place.component}: no active, the one of the OS is used")
 
 
+# A planner of its own that a host from before installed goes, only while no OS runs: the one that runs may use it, and
+# os-setup takes it while its active is there. active first: a cut leaves no half planner in use.
+def drop_own_planner(paths):
+    left = os.listdir(paths.own_planner) if os.path.isdir(paths.own_planner) else []
+    try:
+        for name in sorted(left, key=lambda name: name != "active"):
+            path = os.path.join(paths.own_planner, name)
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                files.remove(path)
+                files.sync_dir(paths.own_planner)
+    except OSError as error:
+        log(f"the planner of its own stays: {error}")
+        return
+    if left:
+        log("the planner of its own is gone, the one of the OS is used")
+
+
 class FilesOnly:
     """The probe without a broker: the files alone decide."""
 
@@ -88,9 +107,6 @@ class FilesOnly:
         return True
 
     def settled(self):
-        return True, ""
-
-    def planner(self):
         return True, ""
 
 
@@ -172,24 +188,6 @@ class Health:
             time.sleep(self.every)
 
 
-class WithPlanner:
-    """Health of the OS for a switch of its planner: at the end the planner has to answer as well."""
-
-    def __init__(self, health):
-        self.health = health
-
-    def begin(self):
-        self.health.begin()
-
-    def wait_healthy(self, since, progress=lambda done, total: None):
-        ok, line = self.health.wait_healthy(since, progress)
-        if ok:
-            answers, why = self.health.probe.planner()
-            if not answers:
-                return False, why
-        return ok, line
-
-
 class AppFiles:
     """Health of the app, which nothing on the mower runs: the own installation current names has its page and the
     version of its bundle, and the web server, another user, can read all of it. Without a current the app of the OS
@@ -241,8 +239,8 @@ def health_of(paths, carrier, probe=None):
 
 
 class Installer:
-    """The installations at place. carrier is what the switch stops and starts: the OS for itself and for its planner,
-    carrier.Nothing for the app. A revision of None is the installation the OS brings along (planner and app only)."""
+    """The installations at place. carrier is what the switch stops and starts: the OS for itself, carrier.Nothing for
+    the app. A revision of None is the installation the OS brings along (app only)."""
 
     def __init__(self, paths, place, carrier, health):
         self.paths, self.place, self.carrier, self.health = paths, place, carrier, health
@@ -265,12 +263,12 @@ class Installer:
     def meta_of(self, revision):
         return meta_of(self.place, revision)
 
-    # bundle.json of what runs without an own installation: the planner or the app the OS brings along, {} for the OS.
+    # bundle.json of what runs without an own installation: the app the OS brings along, {} for the OS.
     def bundled(self):
         return compat.bundled(os_meta(self.paths), self.place.component) if self.place.overlay else {}
 
-    # Whether something runs without an own installation, where a rollback of the first one goes: the planner or the
-    # app the OS brings along, the seed of the host.
+    # Whether something runs without an own installation, where a rollback of the first one goes: the app the OS
+    # brings along, the seed of the host.
     def has_base(self):
         return self.place.overlay
 
@@ -295,8 +293,10 @@ class Installer:
             return []
         return [f"{self.place.component} unfinished update: {json.dumps(self.pending())}"]
 
-    # current -> revision, or no current for None; then active of the planner and the app follows.
+    # current -> revision, or no current for None; then active of the app follows. The OS is stopped for its own.
     def _set_current(self, revision):
+        if self.place.component == "os":
+            drop_own_planner(self.paths)
         if revision:
             files.set_link(self.place.current, revision)
         else:
@@ -452,8 +452,8 @@ class Installer:
         back = self._back(before)
         return False, line if back is None else f"{line}; {back}"
 
-    # Back to the installation before the switch; without one the OS stays off, the planner and the app are those of
-    # the OS again. A stop that fails does not keep current on the new one. What went wrong going back, None when the
+    # Back to the installation before the switch; without one the OS stays off, the app is the one of the
+    # OS again. A stop that fails does not keep current on the new one. What went wrong going back, None when the
     # one before came up healthy or there is none to start.
     def _back(self, before):
         if self._blind(before):

@@ -670,14 +670,16 @@ its own host integration (not built yet). Required rootfs files:
   `mowbite-host`, and `mowbite-index`,
 - `ca-certificates` for fetching the release index every 6 h (`MOWBITE_UPDATE_NET=off` keeps a mower offline).
 
-Managed components: OS (`/opt/mowbite`), planner, app, and host itself, each with `current`, `previous`, and `pending`
-slots; the first three also keep a third installation, `before_previous`, while 1 GB of the disk is free beside it. An OS bundle declares its `platforms` (`make-bundle.sh` reads `PLATFORMS`, defaulting to `tron`; set yours); the
-host rejects mismatches with `PLATFORM_MISMATCH`, while a bundle omitting `platforms` matches any platform. App and OS
-compatibility is matched via `api_break` and `api` (`compat.py`): increment `kApi` in `mowbite_api/catalog.h` on every
-change, and `kApiBreak` only for breaking changes. Whatever launches the planner or serves the app reads the `active`
-symlink in its directory first, falling back to `<os>/planner` or `<os>/app`, without making its own version decisions
-(Tron: `os-setup` for the planner, `mowbite-web` for the app). `mowbite-update-recover.service` runs at boot whenever
-OS, planner, or app has a `pending` slot; the host itself rolls back via `mowbite_boot`. End-to-end test:
+Managed components: OS (`/opt/mowbite`), app, and host itself, each with `current`, `previous`, and `pending` slots; the
+first two also keep a third installation, `before_previous`, while 1 GB of the disk is free beside it. An OS bundle
+declares its `platforms` (`make-bundle.sh` reads `PLATFORMS`, defaulting to `tron`; set yours); the host rejects
+mismatches with `PLATFORM_MISMATCH`, while a bundle omitting `platforms` matches any platform. App and OS compatibility
+is matched via `api_break` and `api` (`compat.py`): increment `kApi` in `mowbite_api/catalog.h` on every change, and
+`kApiBreak` only for breaking changes. Whatever serves the app reads the `active` symlink in its directory first,
+falling back to `<os>/app`, without making its own version decisions (Tron: `mowbite-web`). The planner comes with the
+OS alone (`<os>/planner`); a new mower needs no `/opt/mowbite-planner`. On the Tron `os-setup` still takes the planner a
+host from before put there, until the next update of the OS removes it. `mowbite-update-recover.service` runs at boot
+whenever OS or app has a `pending` slot; the host itself rolls back via `mowbite_boot`. End-to-end test:
 `host/test/test_e2e.py`.
 
 Any tool that stops the OS directly (such as `mowbite-measure` on the Tron) must stop `mowbite-host`, acquire
@@ -690,15 +692,12 @@ Any tool that stops the OS directly (such as `mowbite-measure` on the Tron) must
   `/version.json`, and `/cgi-bin/*`. Hashed assets under `/_next/static/` are also served from previous installations so
   an already open page keeps working across an update. The broker WebSocket listens on port 9001
   (`docker/mower/mosquitto.conf`). A Compose stack may use any static server that enforces these rules.
-- Bundles (`platform/tron/bundle/`): built with `make-bundle.sh` (OS), `make-planner-bundle.sh`, `make-app-bundle.sh`,
-  and `make-host-bundle.sh`, signed with `sign-bundle.sh`, then dropped into the inbox or published with `publish.py`
-  (`preview` channel by default; promoted to `stable` only explicitly). An OS needs `--notes`, a JSON file with what it
-  brings for its users in German and English; the app shows it before the update. The index keeps the ten newest
-  versions per component and channel, so newer previews never drop a `stable` version, nor the planner and app its OS
-  brings.
-
-### 4.5 Rootfs pitfalls
-
+- Bundles (`platform/tron/bundle/`): built with `make-bundle.sh` (OS), `make-app-bundle.sh`, `make-host-bundle.sh`, and
+  `make-planner-bundle.sh` (only for hosts and installers from before), signed with `sign-bundle.sh`, then dropped into
+  the inbox or published with `publish.py` (`preview` channel by default; promoted to `stable` only explicitly). An OS
+  needs `--notes`, a JSON file with what it brings for its users in German and English; the app shows it before the
+  update. The index keeps the ten newest versions per component and channel, so newer previews never drop a `stable`
+  version, nor the planner and app its OS brings. ### 4.5 Rootfs pitfalls
 - Vendor kernels may crash when reading specific `/proc` entries (Tron: `/proc/bluetooth/sleep/btwrite`, locked down by
   `mowbite-bluesleep-lock.service`). Read only individual known `/proc` paths and never walk `/proc` recursively;
   `check-image.sh` rejects files that do.

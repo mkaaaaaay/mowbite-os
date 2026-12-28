@@ -576,7 +576,8 @@ Field Revision(std::string name, std::string text) {
                           Time("date", "When it was built, null when the bundle does not say"), Version()}));
 }
 
-// The components the updater keeps.
+// The components the updater keeps. The planner comes with the OS; only a host from before api 141 keeps one of its
+// own.
 const std::vector<std::string> kComponents = {"os", "planner", "app", "host"};
 
 Field Component(std::string name = "component") {
@@ -619,11 +620,11 @@ std::vector<Field> Auto(bool required) {
           Text("to", "End of the window, HH:MM local time", required)};
 }
 
-// reset_jobs of update.start and update.rollback; the planner waits for the end of the mowing job without it.
+// reset_jobs of update.start and update.rollback, for the planner of a host from before api 141.
 Field ResetJobs() {
   return Bool("reset_jobs",
-              "planner only (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which "
-              "then starts its area anew",
+              "Only for the planner of a host that still lists it (else INVALID): switch without waiting for an "
+              "unfinished mowing job (JOB_OPEN), which then starts its area anew",
               false);
 }
 
@@ -781,11 +782,13 @@ Field UpdateStatus() {
        GateCharge(), GateLimit(),
        Time("at", "With reason SCHEDULED_START: when the plan starts; else null"),
        Nullable(Integer("percent", "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In "
-                        "checking of the host, the OS and the planner: how much of the time it has to stay healthy is "
+                        "checking of the host and the OS: how much of the time it has to stay healthy is "
                         "over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 "
                         "and does not tell the result, that comes in last. Else null")),
        Nullable(Integer("bytes", "In verifying and unpacking: the bytes copied or unpacked so far; else null")),
-       Rows("components", "Each component the updater keeps",
+       Rows("components",
+            "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before "
+            "api 141 lists it as well",
             {Component("id"), Text("name", "Its name to show"),
              Revision("running", "What runs, null without an installation"), Available(),
              Revision("previous", "What ran before it, where update.rollback goes; null without one. After a way back "
@@ -797,10 +800,10 @@ Field UpdateStatus() {
              Time("installed_at", "When what runs was installed"),
              Integer("crashes_since_install", "Ends of the container since then"),
              Bool("auto", "Whether updates install by themselves at night"),
-             Text("source", "planner and app: own while their own installation is used, else bundled (the one the OS "
-                  "brings along)", false, {"own", "bundled"}),
+             Text("source", "app: own while its own installation is used, else bundled (the one the OS brings along)",
+                  false, {"own", "bundled"}),
              Nullable(Object("own_skipped",
-                             "planner and app: their own installation the OS does not use, null without one",
+                             "app: its own installation the OS does not use, null without one",
                              {Text("revision", "The revision"),
                               Text("reason", "Why: a reason of UPDATE in x-reasons")}, false))}),
        UpdateKernel(),
@@ -2397,9 +2400,9 @@ const std::vector<Method>& Methods() {
        "What the updater does and what is there; the same retained on mowbite/update/status", UpdateParams({}),
        UpdateStatus(), kHostOffered},
       {"update.start", "mowbite_host",
-       "Installs the newest available revision of the component or the one given, one update at a time; os and "
-       "planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also "
-       "for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result "
+       "Installs the newest available revision of the component or the one given, one update at a time; os waits "
+       "for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the app and the host for "
+       "none. The host starts itself anew and gives the result "
        "once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there "
        "or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for "
        "charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and "
@@ -2420,8 +2423,8 @@ const std::vector<Method>& Methods() {
       {"update.abort", "mowbite_host", "Stops the update before its switch; after it the health check decides",
        UpdateParams({}), UpdateStatus(), kHostOffered},
       {"update.rollback", "mowbite_host",
-       "Goes back to the previous installation through the same gate, planner and app without an own one before to "
-       "the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way "
+       "Goes back to the previous installation through the same gate, the app without an own one before to the "
+       "bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way "
        "are then not installed by themselves. The app sends revision whenever the component has before_previous in "
        "update.status, null included: without it a second call goes forward again. "
        "NO_PREVIOUS with no installation kept to go to, the seed of the host among them. os: BASE_TOO_OLD when that "

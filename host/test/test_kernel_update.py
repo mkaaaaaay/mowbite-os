@@ -286,7 +286,7 @@ class OfferTest(KernelBase):
         self.package(K12)
         self.updater.check(fetch=True)
         status = self.updater.status()
-        self.assertEqual([c["id"] for c in status["components"]], ["os", "planner", "app", "host"])
+        self.assertEqual([c["id"] for c in status["components"]], ["os", "app", "host"])
         limits = kernel.LIMITS
         self.assertEqual(status["kernel"], {
             "id": "kernel", "name": "MowBite Kernel", "running": {"revision": K11, "date": None, "version": None},

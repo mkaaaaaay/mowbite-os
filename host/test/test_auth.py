@@ -730,7 +730,7 @@ class Targets(Base):
         self.assertIsNotNone(self.auth.target_refusal("host", old))
         self.assertIsNone(self.auth.target_refusal("os", new))
         self.assertIsNone(self.auth.target_refusal("host", new))
-        self.assertIsNone(self.auth.target_refusal("planner", old))
+        self.assertIsNone(self.auth.target_refusal("app", old))
 
     def os_folder(self, name):
         """A new folder of an OS and the path of its API schema in it."""

@@ -290,7 +290,8 @@ def read_base_meta(path):
     return meta, said["space"]
 
 
-# What bundle.json of the planner and the app has to name, and the file the component is used through.
+# What bundle.json of the planner (published for hosts and installers from before) and the app has to name, and the file
+# the component is used through.
 def _check_fields(meta, names):
     component = meta["component"]
     if component == "app":
@@ -358,47 +359,6 @@ def check_base(bundle, base_file):
     missing = missing_packages(bundle.meta.get("runtime_packages", []))
     if missing:
         raise Refused("BASE_TOO_OLD", f"runtime packages missing: {' '.join(missing)}")
-
-
-# Prints each entry of requires {name: oldest version} on stdin that this python does not meet: python itself, any
-# other name as an installed distribution.
-REQUIRES_SCRIPT = """
-import json, sys
-from importlib import metadata
-
-def numbers(text):
-    found = []
-    for part in text.split("."):
-        digits = part[:len(part) - len(part.lstrip("0123456789"))]
-        if not digits:
-            break
-        found.append(int(digits))
-    return found
-
-for name, need in sorted(json.load(sys.stdin).items()):
-    if name == "python":
-        have = ".".join(str(n) for n in sys.version_info[:3])
-    else:
-        try:
-            have = metadata.version(name)
-        except metadata.PackageNotFoundError:
-            have = None
-    if have is None or numbers(have) < numbers(need):
-        print(f"{name} {need} (found {have or 'none'})")
-"""
-
-
-# Refused BASE_TOO_OLD when the python of the rootfs, asked as USER, misses what the bundle requires.
-def check_requires(bundle, env):
-    requires = bundle.meta.get("requires")
-    if not requires:
-        return
-    result = run(as_user([sys.executable, "-I", "-c", REQUIRES_SCRIPT]), input=json.dumps(requires), env=env,
-                 timeout=60)
-    if result.returncode != 0:
-        raise Refused("BASE_TOO_OLD", f"what the bundle requires cannot be checked: {result.stderr.strip()[-300:]}")
-    if result.stdout.strip():
-        raise Refused("BASE_TOO_OLD", "the bundle requires " + ", ".join(result.stdout.splitlines()))
 
 
 # freed: bytes that could be let go there before it.

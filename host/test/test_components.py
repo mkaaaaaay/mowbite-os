@@ -1,5 +1,5 @@
-"""Tests of the planner and the app as components of their own beside the OS: own or bundled, their gates, the way
-back, a cut in every step of a switch.
+"""Tests of the app as a component of its own beside the OS: own or bundled, the way back, a cut in every step of a
+switch; and of the planner that comes with the OS alone.
 
   python3 -I host/test/test_components.py
 """
@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import sys
-import threading
 import time
 import unittest
 
@@ -19,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from mowbite_host import Refused, bundle, files, gate, installer, origin, updater  # noqa: E402
 from test_updater import A, B, Base  # noqa: E402
 
-P1, P2, P3 = "1111111", "2222222", "3333333"
+P1, P2 = "1111111", "2222222"
 X, Y, Z = "d0d0d0d", "e0e0e0e", "f0f0f0f"
 OS_META = {"api": 15, "api_break": 1, "planner_interface": 1, "planner_files_version": 1}
 
@@ -43,10 +42,10 @@ class ComponentBase(Base):
         return self.bundle(rev, component="app", extra=export, modes=modes,
                            **{"version": version, "api": {"min": 14, "max": 15}, **meta})
 
-    def install(self, component, rev, reset_jobs=False, **meta):
+    def install(self, component, rev, **meta):
         getattr(self, f"{component}_bundle")(rev, **meta)
         self.updater.check()
-        return self.run_update(component, rev, reset_jobs=reset_jobs)
+        return self.run_update(component, rev)
 
     def installed(self, component, rev, **meta):
         last = self.install(component, rev, **meta)
@@ -237,118 +236,101 @@ class AppTest(ComponentBase):
                          ("bundled", "abcdef0", {"revision": X, "reason": "OLD_SERIAL"}))
 
     def test_never_with_an_unfinished_switch(self):
-        self.write(self.paths.places["planner"].pending, "{}")
+        self.write(self.paths.os.pending, "{}")
         last = self.install("app", X)
         self.assertEqual((last["result"], last["reason"]), ("refused", "UNFINISHED"), last)
 
 
-class PlannerTest(ComponentBase):
+class OwnPlannerTest(ComponentBase):
+    """The planner comes with the OS alone: a bundle of it is left out, and one a host from before installed goes."""
+
     def setUp(self):
         super().setUp()
         self.installed("os", A)
 
-    # Decision S2: the OS restarts with it, through the gate of the OS and held like an update of the OS.
-    def test_restarts_the_os_with_it(self):
-        start, left = self.fake.start, []
+    # As a host from before leaves its folder, P1 in use.
+    def own_planner(self, pending=False):
+        for revision in (P1, P2):
+            self.write(os.path.join(self.paths.own_planner, revision, "planner", "local_setup.bash"), "")
+        for name, revision in (("previous", P2), ("current", P1), ("active", P1)):
+            files.set_link(os.path.join(self.paths.own_planner, name), revision)
+        if pending:
+            self.write(os.path.join(self.paths.own_planner, "pending"), json.dumps({"to": P1, "from": P2, "ran": True}))
 
-        def start_and_look():
-            left.append((files.read_json(self.paths.hold) or {}).get("until", 0) - time.time())
-            return start()
-        self.fake.start = start_and_look
-        starts, asked = self.fake.starts, len(self.fake.holds)
-        self.installed("planner", P1)
-        self.assertEqual(self.links("planner"), (P1, None, P1))
-        self.assertEqual((self.fake.starts, self.fake.stops, self.fake.planner), (starts + 1, 1, P1))
-        self.assertGreater(left[0], installer.HOLD_SECONDS - 60)
-        self.assertEqual(self.fake.holds[asked:], [900, 0])
-        self.assertFalse(os.path.exists(self.paths.hold))
-        self.assertEqual(self.link("os", "current"), A)
-        entry = self.entry("planner")
-        self.assertEqual((entry["source"], entry["running"]["revision"], entry["running"]["version"]),
-                         ("own", P1, "2.0.0"))
+    def left(self):
+        return sorted(os.listdir(self.paths.own_planner))
 
-    def test_gate_of_the_os(self):
-        self.planner_bundle(P1)
+    def test_a_bundle_of_it_is_left_out(self):
+        path = self.planner_bundle(P1)
         self.updater.check()
-        for session, reason in (({"state": "MOWING"}, "BUSY"), ({"emergency": True}, "EMERGENCY"),
-                                ({"charging": False}, "NO_DOCK_CONTACT")):
-            self.fake.session(**session)
-            self.assertEqual(self.run_update("planner", P1)["reason"], reason)
-        self.assertEqual((self.fake.stops, self.links("planner")), (0, (None, None, None)))
+        self.assertEqual([c["id"] for c in self.updater.status()["components"]], ["os", "app", "host"])
+        self.assertFalse(os.path.exists(path))
+        for call in (self.updater.start, self.updater.rollback):
+            with self.assertRaises(Refused) as refused:
+                call("planner")
+            self.assertEqual(refused.exception.reason, "INVALID")
 
-    def test_unhealthy_goes_back_to_the_bundled_one_and_the_os_runs(self):
-        self.fake.broken.add(P1)
-        last = self.install("planner", P1)
-        self.assertEqual((last["result"], last["reason"]), ("rolled_back", "UNHEALTHY"), last)
-        self.assertEqual(self.links("planner"), (None, None, None))
-        self.assertEqual((self.fake.running, self.fake.planner), (True, None))
-        self.assertEqual(self.blocked("planner")[P1]["result"], "rolled_back")
-        self.assertFalse(os.path.lexists(self.paths.places["planner"].pending))
+    def test_it_stays_until_the_os_switches(self):
+        self.own_planner()
+        self.fake.restart()
+        self.updater.recover()
+        self.installed("app", X)
+        self.assertEqual((self.fake.planner, self.left()), (P1, sorted([P1, P2, "active", "current", "previous"])))
+        seen = {}
+        start, stop = self.fake.start, self.fake.stop
+        self.fake.stop = lambda: (seen.update(stop=self.left()), stop())
+        self.fake.start = lambda: (seen.update(start=self.left()), start())[1]
+        self.installed("os", B)
+        self.assertEqual((len(seen["stop"]), seen["start"], self.fake.planner), (5, [], None))
 
-    def test_unhealthy_goes_back_to_the_own_one_before(self):
-        self.installed("planner", P1)
-        self.fake.broken.add(P2)
-        self.assertEqual(self.install("planner", P2)["result"], "rolled_back")
-        self.assertEqual(self.links("planner"), (P1, None, P1))
-        self.assertEqual((self.fake.running, self.fake.planner), (True, P1))
+    def test_the_os_goes_back_without_it(self):
+        self.own_planner()
+        self.fake.broken.add(B)
+        self.assertEqual(self.install("os", B)["result"], "rolled_back")
+        self.assertEqual((self.link("os", "current"), self.fake.running, self.fake.planner, self.left()),
+                         (A, True, None, []))
 
-    def test_planner_that_does_not_answer_is_unhealthy(self):
-        self.updater.installer.health.probe.planner = lambda: (False, "planner.settings does not answer")
-        last = self.install("planner", P1)
-        self.assertEqual(last["result"], "rolled_back")
-        self.assertEqual(last["message"], "planner.settings does not answer; not healthy after going back either: "
-                                          "planner.settings does not answer")
-        self.assertEqual(self.links("planner"), (None, None, None))
-        # An update of the OS does not ask the planner.
-        self.assertEqual(self.install("os", B)["result"], "installed")
+    def test_one_cut_off_in_its_switch_goes_before_the_os_starts(self):
+        self.own_planner(pending=True)
+        # An OS that runs may use it.
+        self.updater.recover()
+        self.assertEqual(len(self.left()), 6)
+        self.fake.stop()
+        self.updater.recover()
+        self.assertEqual(self.left(), [])
 
-    def test_has_to_go_with_the_os(self):
-        for meta, reason in (({"interface": 2}, "PLANNER_INTERFACE"), ({"files_version": 2}, "PLANNER_DATA")):
-            last = self.install("planner", P1, **meta)
-            self.assertEqual((last["result"], last["reason"]), ("refused", reason), last)
-            self.assertEqual(self.entry("planner")["available"]["blocked"], {"reason": reason, "t": None})
-        self.assertEqual((self.fake.stops, self.blocked("planner")), (0, {}))
+    def test_one_that_cannot_go_stops_no_update(self):
+        self.own_planner()
+        remove = files.remove
 
-    def test_requires_of_the_rootfs(self):
-        last = self.install("planner", P1, requires={"python": "99.0", "no-such-distribution": "1.0"})
-        self.assertEqual((last["result"], last["reason"]), ("refused", "BASE_TOO_OLD"), last)
-        self.assertIn("python 99.0", last["message"])
-        self.assertIn("no-such-distribution 1.0 (found none)", last["message"])
-        self.assertEqual(self.blocked("planner")[P1]["reason"], "BASE_TOO_OLD")
-        self.assertEqual(self.install("planner", P2, requires={"python": "3.8"})["result"], "installed")
+        def refuse(path):
+            if path.startswith(self.paths.own_planner):
+                raise OSError(5, "Input/output error")
+            remove(path)
+        files.remove = refuse
+        try:
+            self.installed("os", B)
+        finally:
+            files.remove = remove
 
-    def test_machine_code_refused(self):
-        last = self.install("planner", P1, extra={"planner/lib/fast.so": b"\x7fELF" + bytes(60)})
-        self.assertEqual((last["result"], last["reason"]), ("refused", "BAD_BUNDLE"), last)
-        self.assertEqual((self.fake.stops, os.listdir(self.paths.places["planner"].opt)), (0, []))
+
+class GateTest(ComponentBase):
+    def setUp(self):
+        super().setUp()
+        self.installed("os", A)
 
     def test_smaller_limit_than_the_os(self):
         limits = dict(bundle.MAX_BUNDLE)
-        bundle.MAX_BUNDLE.update(planner=600, os=10 ** 6)
+        bundle.MAX_BUNDLE.update(app=600, os=10 ** 6)
         try:
-            padding = {"planner/pad": os.urandom(2000)}
-            self.planner_bundle(P1, extra=padding)
+            padding = {"app/pad": os.urandom(2000)}
+            self.app_bundle(X, extra=padding)
             self.os_bundle(B, extra=padding)
             self.updater.check()
         finally:
             bundle.MAX_BUNDLE.update(limits)
-        self.assertIsNone(self.entry("planner")["available"])
+        self.assertIsNone(self.entry("app")["available"])
         self.assertEqual(self.entry("os")["available"]["revision"], B)
-
-    def test_back_to_the_bundled_one_restarts_the_os(self):
-        self.installed("planner", P1)
-        starts = self.fake.starts
-        self.assertEqual(self.rollback("planner")["result"], "installed")
-        self.assertEqual(self.links("planner"), (None, P1, None))
-        self.assertEqual((self.fake.starts, self.fake.planner), (starts + 1, None))
-
-
-class JobTest(ComponentBase):
-    def setUp(self):
-        super().setUp()
-        self.installed("os", A)
-        self.planner_bundle(P1)
-        self.updater.check()
 
     def test_what_counts_as_an_open_job(self):
         self.assertFalse(gate.job_open(self.paths))
@@ -366,37 +348,17 @@ class JobTest(ComponentBase):
         os.symlink(self.paths.session, self.paths.checkpoint)
         self.assertTrue(gate.job_open(self.paths))
 
-    def test_open_job_closes_the_gate_of_the_planner_only(self):
+    # The kernel, the base system and the firmware wait for the end of the job, the OS and the app do not.
+    def test_an_open_job_closes_the_gate_of_a_restart_only(self):
         self.checkpoint(index=40)
-        holds = list(self.fake.holds)
-        last = self.run_update("planner", P1)
-        self.assertEqual((last["result"], last["reason"]), ("refused", "JOB_OPEN"), last)
-        self.assertEqual((self.fake.stops, self.fake.holds), (0, holds))
-        # The host drops nothing.
-        self.assertEqual(files.read_json(self.paths.checkpoint)["index"], 40)
+        self.assertEqual(self.updater._closed(True, True)[0], "JOB_OPEN")
+        self.assertIsNone(self.updater._closed(False, True))
         self.assertEqual(self.install("app", X)["result"], "installed")
         self.assertEqual(self.install("os", B)["result"], "installed")
-
-    def test_waits_for_the_end_of_the_job(self):
-        self.checkpoint(path=3)
-        self.updater.gate_wait = 30
-        seen = threading.Event()
-        self.updater.on_change = lambda status: (status["phase"], status["reason"]) == (
-            "waiting_gate", "JOB_OPEN") and seen.set()
-        self.updater.start("planner", P1)
-        self.assertTrue(seen.wait(10))
-        self.checkpoint()
-        self.assertEqual(self.updater.join()["result"], "installed")
-
-    def test_reset_jobs_goes_on(self):
-        self.checkpoint(index=40)
-        self.assertEqual(self.run_update("planner", P1, reset_jobs=True)["result"], "installed")
+        # The host drops nothing.
         self.assertEqual(files.read_json(self.paths.checkpoint)["index"], 40)
-        self.checkpoint(index=41)
-        self.assertEqual(self.rollback("planner")["reason"], "JOB_OPEN")
-        self.assertEqual(self.rollback("planner", reset_jobs=True)["result"], "installed")
 
-    # A job that begins while the hold is asked for: no switch, and the hold is given back.
+    # A job that begins while the hold is asked for: no restart, and the hold is given back.
     def test_job_begun_before_the_hold_was_granted(self):
         request_hold = self.fake.request_hold
 
@@ -404,13 +366,12 @@ class JobTest(ComponentBase):
             self.checkpoint(index=1)
             request_hold(seconds)
         self.fake.request_hold = begin_and_grant
-        last = self.run_update("planner", P1)
-        self.assertEqual((last["result"], last["reason"]), ("refused", "JOB_OPEN"), last)
-        self.assertEqual((self.fake.stops, self.fake.holds[-1]), (0, 0))
+        self.assertEqual(self.updater._ask_hold(True)[0], "JOB_OPEN")
+        self.assertEqual(self.fake.holds[-1], 0)
 
 
 class FirstInstallTest(ComponentBase):
-    """A mower whose OS was never installed takes os, planner and app from the inbox at once."""
+    """A mower whose OS was never installed takes os and app from the inbox at once."""
 
     def first(self):
         self.updater._first_at = 0.0
@@ -418,13 +379,14 @@ class FirstInstallTest(ComponentBase):
         self.updater.first_install()
         return self.updater.join()
 
-    def test_os_planner_app_in_turn_without_window_or_clock(self):
+    # An installer from before brings a bundle of the planner as well.
+    def test_os_and_app_in_turn_without_window_or_clock(self):
         self.assertFalse(self.updater.clock_ok())
         self.assertFalse(self.updater.state["auto"]["enabled"])
         self.os_bundle(A, **OS_META)
         self.planner_bundle(P1)
         self.app_bundle(X)
-        for component in ("os", "planner", "app"):
+        for component in ("os", "app"):
             last = self.first()
             self.assertEqual((last["result"], last["component"]), ("installed", component), last)
             self.assertTrue(self.updater.state["first"])
@@ -460,21 +422,10 @@ class FirstInstallTest(ComponentBase):
         self.assertFalse(self.updater.state["first"])
         self.assertTrue(self.updater._first_given_up)
 
-    # The owner has the mower open and off its station: after the OS the gate needs its hold, not the contacts.
-    def test_after_the_os_the_gate_needs_no_contacts(self):
-        self.os_bundle(A, **OS_META)
-        self.planner_bundle(P1)
-        self.assertEqual(self.first()["component"], "os")
-        self.fake.session(charging=False)
-        last = self.first()
-        self.assertEqual((last["result"], last["component"]), ("installed", "planner"), last)
-
     # A gate that stays closed: a growing pause, then the first installation gives up and leaves the mower free.
     def test_a_closed_gate_pauses_and_then_gives_up(self):
         self.os_bundle(A, **OS_META)
-        self.planner_bundle(P1)
-        self.first()
-        self.fake.grant = False
+        self.fake.state = "activating"
         started, start = [], self.updater.start
         self.updater.start = lambda *args, **kwargs: (started.append(args[0]), start(*args, **kwargs))[1]
         pauses = []
@@ -485,9 +436,9 @@ class FirstInstallTest(ComponentBase):
             self.updater.join()
             if self.updater._first_at - before > 1.5 * updater.FIRST_EVERY:
                 pauses.append(round((self.updater._first_at - before) / updater.FIRST_EVERY))
-        self.assertEqual(started, ["planner"] * updater.FIRST_TRIES)
+        self.assertEqual(started, ["os"] * updater.FIRST_TRIES)
         self.assertEqual(pauses, [2 ** n for n in range(1, updater.FIRST_TRIES)])
-        self.assertEqual(self.updater.state["last"]["reason"], "NO_HOLD")
+        self.assertEqual(self.updater.state["last"]["reason"], "BUSY")
         self.assertFalse(self.updater.state["first"])
         self.assertFalse(self.updater.busy())
 
@@ -535,53 +486,43 @@ class SettleTest(ComponentBase):
     def setUp(self):
         super().setUp()
         self.installed("os", A)
-        self.installed("planner", P1)
         self.installed("app", X)
 
-    def test_own_ones_left_aside_by_an_os_they_do_not_go_with(self):
-        self.installed("os", B, api=16, planner_interface=2)
-        self.assertEqual((self.links("planner"), self.links("app")), ((P1, None, None), (X, None, None)))
-        # The OS started without the own planner.
-        self.assertIsNone(self.fake.planner)
-        planner, app = self.entry("planner"), self.entry("app")
-        self.assertEqual((planner["source"], planner["own_skipped"]),
-                         ("bundled", {"revision": P1, "reason": "PLANNER_INTERFACE"}))
+    def test_own_one_left_aside_by_an_os_it_does_not_go_with(self):
+        self.installed("os", B, api=16)
+        self.assertEqual(self.links("app"), (X, None, None))
+        app = self.entry("app")
         self.assertEqual((app["source"], app["own_skipped"]), ("bundled", {"revision": X, "reason": "APP_TOO_OLD"}))
-        # Back at the OS they go with they are used again.
+        # Back at the OS it goes with it is used again.
         self.assertEqual(self.rollback("os")["result"], "installed")
-        self.assertEqual((self.links("planner"), self.links("app"), self.fake.planner),
-                         ((P1, None, P1), (X, None, X), P1))
-        self.assertEqual((self.entry("planner")["source"], self.entry("planner")["own_skipped"]), ("own", None))
+        self.assertEqual(self.links("app"), (X, None, X))
+        self.assertEqual((self.entry("app")["source"], self.entry("app")["own_skipped"]), ("own", None))
 
     def test_os_that_brings_a_newer_one_along(self):
-        newer = {"planner": {"revision": "abcdef1", "version": "2.1.0", "serial": 10 ** 6},
-                 "app": {"revision": "abcdef2", "version": "1.6.0", "serial": 10 ** 6}}
-        self.installed("os", B, bundled=newer)
-        for component in ("planner", "app"):
-            entry = self.entry(component)
-            self.assertEqual((entry["source"], entry["own_skipped"]["reason"], entry["running"]["revision"]),
-                             ("bundled", "OLD_SERIAL", newer[component]["revision"]))
+        self.installed("os", B, bundled={"app": {"revision": "abcdef2", "version": "1.6.0", "serial": 10 ** 6}})
+        entry = self.entry("app")
+        self.assertEqual((entry["source"], entry["own_skipped"]["reason"], entry["running"]["revision"]),
+                         ("bundled", "OLD_SERIAL", "abcdef2"))
         # What comes now has to be newer than the one the OS brings along.
-        self.planner_bundle(P2)
+        self.app_bundle(Y)
         self.updater.check()
-        self.assertIsNone(self.entry("planner")["available"])
+        self.assertIsNone(self.entry("app")["available"])
 
-    def test_unhealthy_os_goes_back_and_the_own_ones_with_it(self):
+    def test_unhealthy_os_goes_back_and_the_own_one_with_it(self):
         self.fake.broken.add(B)
-        self.assertEqual(self.install("os", B, planner_interface=2)["result"], "rolled_back")
-        self.assertEqual((self.link("os", "current"), self.links("planner"), self.fake.planner),
-                         (A, (P1, None, P1), P1))
+        self.assertEqual(self.install("os", B, api=16)["result"], "rolled_back")
+        self.assertEqual((self.link("os", "current"), self.links("app")), (A, (X, None, X)))
 
     def test_same_files_same_links(self):
         os.remove(self.paths.places["app"].active)
-        os.symlink("0000000", self.paths.places["planner"].active + ".new")
+        os.symlink("0000000", self.paths.places["app"].active + ".new")
         installer.settle(self.paths)
         installer.settle(self.paths)
-        self.assertEqual((self.links("planner"), self.links("app")), ((P1, None, P1), (X, None, X)))
+        self.assertEqual(self.links("app"), (X, None, X))
         # Without an OS nothing own is used.
         os.remove(self.paths.os.current)
         installer.settle(self.paths)
-        self.assertEqual((self.links("planner"), self.links("app")), ((P1, None, None), (X, None, None)))
+        self.assertEqual(self.links("app"), (X, None, None))
 
 
 class CutTest(ComponentBase):
@@ -628,26 +569,6 @@ class CutTest(ComponentBase):
         self.assertEqual((last["result"], last["reason"], last["component"], last["revision"]),
                          ("failed", "INTERRUPTED", component, rev), step)
 
-    def test_planner(self):
-        # P2 lies unpacked beside the own P1, then beside none.
-        self.installed("planner", P1)
-        self.installed("planner", P2)
-        self.rollback("planner")
-        for before in (P1, None):
-            if before is None:
-                self.rollback("planner", reset_jobs=True)
-                self.rollback("planner")
-                os.remove(self.paths.places["planner"].previous)
-                self.updater.installers["planner"]._set_current(None)
-                self.fake.restart()
-            for step in ("stop", "link", "settle", "start", "health"):
-                with self.subTest(before=before, step=step):
-                    self.cut_and_recover("planner", P2, step)
-                    self.assertEqual((self.link("planner", "current"), self.link("planner", "active")),
-                                     (before, before))
-                    self.assertEqual((self.fake.running, self.fake.planner, self.link("os", "current")),
-                                     (True, before, A))
-
     def test_app(self):
         self.installed("app", X)
         self.installed("app", Y)
@@ -663,16 +584,15 @@ class CutTest(ComponentBase):
                     self.assertEqual((self.link("app", "current"), self.link("app", "active")), (before, before))
         self.assertEqual((self.fake.running, self.fake.starts, self.fake.stops), (True, starts, 0))
 
-    # The new OS does not go with the own planner; cut before active followed, the old OS finds its planner again.
-    def test_os_with_an_own_planner(self):
-        self.installed("planner", P1)
-        self.installed("os", B, planner_interface=2)
+    # The new OS does not go with the own app; cut before active followed, the old OS finds its app again.
+    def test_os_with_an_own_app(self):
+        self.installed("app", X)
+        self.installed("os", B, api=16)
         self.rollback("os")
         for step in ("stop", "link", "settle", "start", "health"):
             with self.subTest(step=step):
                 self.cut_and_recover("os", B, step)
-                self.assertEqual((self.link("os", "current"), self.links("planner")[::2], self.fake.planner),
-                                 (A, (P1, P1), P1))
+                self.assertEqual((self.link("os", "current"), self.links("app")[::2]), (A, (X, X)))
                 self.assertTrue(self.fake.running)
 
     def test_before_without_its_folder_leaves_the_os_off(self):
@@ -689,7 +609,7 @@ class InboxTest(ComponentBase):
         path = self.bundle(B, component="camera")
         self.updater.check()
         self.assertTrue(os.path.exists(path))
-        self.assertEqual([c["available"] for c in self.updater.status()["components"]], [None] * 4)
+        self.assertEqual([c["available"] for c in self.updater.status()["components"]], [None] * 3)
 
     def test_index_names_what_goes_with_the_os(self):
         self.installed("os", A)
@@ -721,23 +641,28 @@ class AutoTest(ComponentBase):
         self.updater.tick(now)
         return self.updater.join() or {}
 
-    def test_app_then_planner_then_os(self):
+    def test_app_then_os(self):
         self.os_bundle(B)
         self.planner_bundle(P1)
         self.app_bundle(X)
         now = time.time()
-        self.assertEqual([self.tick(now + n).get("component") for n in range(4)], ["app", "planner", "os", None])
-        self.assertEqual((self.link("os", "current"), self.links("planner"), self.links("app")),
-                         (B, (P1, None, P1), (X, None, X)))
+        self.assertEqual([self.tick(now + n).get("component") for n in range(3)], ["app", "os", None])
+        self.assertEqual((self.link("os", "current"), self.links("app")), (B, (X, None, X)))
 
     # A revision tried this night does not hold up the components after it.
     def test_tried_one_lets_the_next_have_its_turn(self):
-        self.checkpoint(index=7)
-        self.planner_bundle(P1)
+        self.app_bundle(X)
         self.os_bundle(B)
+        unpack = self.updater._unpack
+
+        def broken(component, *args):
+            if component == "app":
+                raise RuntimeError("disk")
+            unpack(component, *args)
+        self.updater._unpack = broken
         now = time.time()
         last = self.tick(now)
-        self.assertEqual((last["component"], last["reason"]), ("planner", "JOB_OPEN"))
+        self.assertEqual((last["component"], last["reason"]), ("app", "INTERNAL"))
         last = self.tick(now + 300)
         self.assertEqual((last["component"], last["result"]), ("os", "installed"))
         self.assertEqual(self.tick(now + 600), {})
@@ -747,14 +672,14 @@ class AutoTest(ComponentBase):
         self.assertEqual(self.tick(time.time()), {})
         self.assertIsNone(self.updater.state["components"]["app"]["auto_tried"])
 
-    def test_os_stopped_by_hand_keeps_its_planner_the_app_updates(self):
+    def test_os_stopped_by_hand_stays_the_app_updates(self):
         self.fake.stop()
-        self.planner_bundle(P1)
+        self.os_bundle(B)
         self.app_bundle(X)
         now = time.time()
         self.assertEqual(self.tick(now).get("component"), "app")
         self.assertEqual(self.tick(now + 300), {})
-        self.assertEqual((self.fake.running, self.links("planner")), (False, (None, None, None)))
+        self.assertEqual((self.fake.running, self.link("os", "current")), (False, A))
 
 
 if __name__ == "__main__":

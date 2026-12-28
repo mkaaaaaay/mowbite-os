@@ -231,7 +231,7 @@ class OfferTest(BaseBase):
         self.base_package()
         self.updater.check(fetch=True)
         status = self.updater.status()
-        self.assertEqual([c["id"] for c in status["components"]], ["os", "planner", "app", "host"])
+        self.assertEqual([c["id"] for c in status["components"]], ["os", "app", "host"])
         self.assertEqual(status["base"], {
             "id": "base", "name": "MowBite Base", "running": {"revision": "installer", "date": 100, "version": "12"},
             "available": {"revision": B1, "date": 200, "min_app": None, "version": "12", "blocked": None,

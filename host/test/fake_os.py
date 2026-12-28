@@ -3,8 +3,7 @@
 It writes os-session.json as the logic does, answers rpc.methods, system.info and system.hold on the broker and sends
 robot_state. Files in $MOWBITE_UPDATE_PREFIX/state steer it: os-state (the state it reports, IDLE without), slow-start
 (waits 2 s before it comes up), slow-stop (takes 1.5 s to stop); a file broken beside it makes it end at once with 3.
-Like os-setup it takes the planner /opt/mowbite-planner/active names, else its own, and answers planner.settings for
-it unless that planner holds a file silent.
+Like os-setup it takes the planner /opt/mowbite-planner/active names, else its own.
 """
 import json
 import os
@@ -43,7 +42,6 @@ try:
     PLANNER = os.readlink(P + "/opt/mowbite-planner/active")
 except OSError:
     PLANNER = None
-PLANNER_SILENT = PLANNER is not None and os.path.exists(f"{P}/opt/mowbite-planner/{PLANNER}/planner/silent")
 API = json.loads(read(os.path.join(HERE, "bundle.json"), "{}")).get("api")
 
 
@@ -88,7 +86,7 @@ def answer(client, userdata, message):
         result = {"name": "mowbite-os", "api": API, "revision": REVISION}
     elif method == "system.hold":
         result = {"hold_until": hold(params.get("seconds"), params.get("owner"))}
-    elif method == "planner.settings" and not PLANNER_SILENT:
+    elif method == "planner.settings":
         result = {"settings": {}}
     else:
         return

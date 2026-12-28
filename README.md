@@ -83,7 +83,7 @@ the [MowBite Discord](https://discord.gg/VpPFRx9Ce4).
 1. **Install.** The [MowBite OS installer](https://github.com/mkaaaaaay/airseekers-tron-installer) puts MowBite OS
    on an Airseekers Tron from a Windows or Linux PC over a USB cable. It reads a full backup of the mower's flash
    first, and that backup is the way back to the vendor system. What you need and how it runs is in its README.
-2. **First start.** The mower joins your Wi-Fi and installs the OS, the planner and the app from what the installer
+2. **First start.** The mower joins your Wi-Fi and installs the OS and the app from what the installer
    gave it. The installer finds it in your network and confirms the start.
 3. **Set up.** Open the app and follow the setup. You check every stop button, the lift sensor, the bumper and the
    IMU by hand and enter your NTRIP caster. Then come the wheels with the mower on a stand, a short drive on the
@@ -172,14 +172,14 @@ something is taken away or changes its meaning.
 
 ![Release, check, install, switch, verify](docs/updates.svg)
 
-- Four parts are updated on their own: the OS, the planner, the app and mowbite-host. Each comes as a signed bundle,
-  and the mower only installs what holds for the keys in its root file system.
+- Three parts are updated on their own: the OS, the app and mowbite-host. The planner comes with the OS. Each comes
+  as a signed bundle, and the mower only installs what holds for the keys in its root file system.
 - Bundles are published as releases of [mowbite-releases](https://github.com/mkaaaaaay/mowbite-releases) and listed
   in a signed `index.json`. The mower looks there every 6 hours and when you ask in the app. Without internet a bundle
   can be put into the inbox folder on the mower.
 - Two channels: `stable` (the default) and `preview`. So far every release is a preview.
 - Installing is your tap in the app, or automatic at night if you switch that on (off by default, 02:00 to 05:00).
-- The OS and the planner switch only while the mower idles on its charging contacts without an emergency. After the
+- The OS switches only while the mower idles on its charging contacts without an emergency. After the
   switch the new OS has to come up healthy, else the one before comes back. You can also go back by hand.
 - Before a new OS writes anything it copies the map and the settings; the last two copies stay on the mower. Without
   room for the copy the update stops and the old OS goes on. When the new OS never comes up healthy, the old one gets

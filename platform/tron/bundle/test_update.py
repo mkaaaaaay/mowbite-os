@@ -321,56 +321,38 @@ class UpdateTest(Base):
         self.assertEqual(self.last()["reason"], "OS_TOO_OLD")
         self.assertEqual(self.installed(APP), [])
 
-    def test_planner_restarts_the_os(self):
+    # The planner comes with the OS alone; one a host from before installed goes with the switch of the OS.
+    def test_a_planner_of_its_own(self):
         self.install(self.bundle(A))
-        mark = len(self.calls())
-        self.assertEqual(self.install(self.bundle(D, component="planner")), 0)
-        self.assertEqual((self.link("current", PLANNER), self.link("active", PLANNER)), (D, D))
-        self.assertEqual(self.calls(mark), ["stop", "reset-failed", "start"])
-        self.assertEqual(self.link("current"), A)
-        self.session(state="MOWING")
-        self.assertEqual(self.tool.main(["mowbite-update", "rollback", "planner"]), 1)
-        self.assertEqual(self.last()["reason"], "BUSY")
-
-    def test_planner_waits_for_the_job_unless_told(self):
-        self.install(self.bundle(A))
-        self.write(os.path.join(self.prefix, "userdata/mowbite/checkpoint.json"),
-                   json.dumps({"version": 1, "area": 0, "path": 1, "index": 12}))
-        path = self.bundle(D, component="planner")
-        self.assertEqual(self.install(path), 1)
-        self.assertEqual(self.last()["reason"], "JOB_OPEN")
-        self.assertEqual(self.tool.main(["mowbite-update", "install", "--reset-jobs", path]), 0)
-        self.assertEqual(self.link("active", PLANNER), D)
-
-    def test_unhealthy_planner_goes_back_to_the_one_of_the_os(self):
-        self.install(self.bundle(A))
-        self.write(self.state(f"broken-{D}"), "")
         self.assertEqual(self.install(self.bundle(D, component="planner")), 1)
-        self.assertEqual(self.last()["result"], "rolled_back")
-        self.assertEqual((self.link("current", PLANNER), self.link("active", PLANNER), self.service()),
-                         (None, None, "active"))
+        self.assertFalse(os.path.exists(os.path.join(self.prefix, PLANNER)))
+        self.assertEqual(self.tool.main(["mowbite-update", "rollback", "planner"]), 2)
+        self.write(os.path.join(self.prefix, PLANNER, D, "planner", "local_setup.bash"), "")
+        os.symlink(D, os.path.join(self.prefix, PLANNER, "active"))
+        self.assertEqual(self.install(self.bundle(B)), 0)
+        self.assertEqual(self.installed(PLANNER), [])
 
     def test_recover_of_every_place(self):
         self.install(self.bundle(A))
-        self.install(self.bundle(D, component="planner"))
-        self.killed_during_health(E, self.bundle(E, component="planner"))
-        self.assertEqual(self.link("current", PLANNER), E)
-        self.assertIn("pending", self.installed(PLANNER))
-        # Nothing switches meanwhile, not even the app.
-        self.assertEqual(self.install(self.bundle(D, component="app")), 1)
+        self.install(self.bundle(D, component="app"))
+        self.write(os.path.join(self.prefix, APP, "pending"), json.dumps({"to": E, "from": D, "ran": False}))
+        os.remove(os.path.join(self.prefix, APP, "current"))
+        os.symlink(E, os.path.join(self.prefix, APP, "current"))
+        # Nothing switches meanwhile, not even the OS.
+        self.assertEqual(self.install(self.bundle(B)), 1)
         self.assertEqual(self.last()["reason"], "UNFINISHED")
         self.assertEqual(self.tool.main(["mowbite-update", "recover"]), 0)
-        self.assertEqual((self.link("current", PLANNER), self.link("active", PLANNER)), (D, D))
-        self.assertNotIn("pending", self.installed(PLANNER))
+        self.assertEqual((self.link("current", APP), self.link("active", APP)), (D, D))
+        self.assertNotIn("pending", self.installed(APP))
         self.assertEqual((self.last()["reason"], self.last()["component"], self.service()),
-                         ("INTERRUPTED", "planner", "active"))
+                         ("INTERRUPTED", "app", "active"))
 
     def test_status_of_every_place(self):
         self.install(self.bundle(A))
         self.install(self.bundle(D, component="app"))
         out = subprocess.run([sys.executable, "-I", TOOL, "status"], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
-        for line in (f"os current: {A}", "service: active", "planner current: -", "planner in use: the one of the OS",
+        for line in (f"os current: {A}", "service: active",
                      f"app current: {D}", "app in use: current"):
             self.assertIn(line, out.stdout.splitlines())
 
@@ -385,7 +367,7 @@ class UpdateTest(Base):
         self.assertEqual(self.unfinished(), (0, []))
         self.install(self.bundle(A))
         self.assertEqual(self.unfinished(), (0, []))
-        for component, opt in (("os", "opt/mowbite"), ("planner", PLANNER), ("app", APP), ("host", HOST)):
+        for component, opt in (("os", "opt/mowbite"), ("app", APP), ("host", HOST)):
             pending = os.path.join(self.prefix, opt, "pending")
             for record in (json.dumps({"to": B, "from": A}), "cut off"):
                 self.write(pending, record)

@@ -5,9 +5,7 @@ granted the hold the host asked for (hold.json: from then on nothing starts the 
 not run moves nothing, nor one that halted before its nodes started or stays down after its crashes. Never with an
 unfinished switch of any component, a restart hold or a kernel crash the OS has not judged yet.
 
-A switch of the planner restarts the OS and so passes the same gate; before it the mowing job has to be finished
-(checkpoint.json), since the logic begins the area of a job again when its planner changed. The app passes no gate:
-its switch touches nothing that runs.
+The app passes no gate: its switch touches nothing that runs.
 """
 import collections
 import os

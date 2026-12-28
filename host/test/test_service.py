@@ -197,7 +197,9 @@ class RequestTest(HostBase):
                                ("update.set_auto", {"enabled": "yes"}),
                                ("update.start", {"component": "os", "reset_jobs": True}),
                                ("update.rollback", {"component": "app", "reset_jobs": True}),
-                               ("update.start", {"component": "planner", "reset_jobs": "yes"})):
+                               ("update.rollback", {"component": "os", "reset_jobs": "yes"}),
+                               ("update.start", {"component": "planner"}),
+                               ("update.rollback", {"component": "planner"})):
             error = self.answer(method, params)["error"]
             self.assertEqual((error["code"], error["data"]["reason"]), (-32602, "INVALID"), (method, params))
 
@@ -218,36 +220,15 @@ class RequestTest(HostBase):
 
 
 class ComponentsTest(ComponentBase, HostBase):
-    def test_four_components(self):
+    def test_three_components(self):
         components = self.answer("update.status")["result"]["components"]
         self.assertEqual([(c["id"], c["name"]) for c in components],
-                         [("os", "MowBite OS"), ("planner", "MowBite Planner"), ("app", "MowBite App"),
-                          ("host", "MowBite Host")])
-        self.assertEqual([c.get("source") for c in components], [None, "bundled", "bundled", None])
-
-    def test_reset_jobs_only_when_asked_for(self):
-        self.installed("os", A)
-        self.planner_bundle(P1)
-        self.checkpoint(index=3)
-        self.answer("update.check")
-        self.assertIn("result", self.answer("update.start", {"component": "planner", "reset_jobs": False}))
-        self.assertEqual(self.updater.join()["reason"], "JOB_OPEN")
-        self.assertIn("result", self.answer("update.start", {"component": "planner", "reset_jobs": True}))
-        self.assertEqual(self.updater.join()["result"], "installed")
-        planner = self.published.last(service.UPDATE_STATUS)[1]["components"][1]
-        self.assertEqual((planner["source"], planner["running"]["revision"]), ("own", P1))
-        # The way back of the planner waits for the job as well.
-        self.assertIn("result", self.answer("update.rollback", {"component": "planner"}))
-        self.assertEqual(self.updater.join()["reason"], "JOB_OPEN")
-        self.assertIn("result", self.answer("update.rollback", {"component": "planner", "reset_jobs": True}))
-        self.assertEqual(self.updater.join()["result"], "installed")
-        self.assertEqual(self.published.last(service.UPDATE_STATUS)[1]["components"][1]["source"], "bundled")
+                         [("os", "MowBite OS"), ("app", "MowBite App"), ("host", "MowBite Host")])
+        self.assertEqual([c.get("source") for c in components], [None, "bundled", None])
 
     def test_rollback_of_each_component(self):
         self.installed("os", A)
         self.installed("app", X)
-        self.assertEqual(self.answer("update.rollback", {"component": "planner"})["error"]["data"]["reason"],
-                         "NO_PREVIOUS")
         self.assertEqual(self.answer("update.rollback", {"component": "app", "revision": X})["error"]["data"]["reason"],
                          "UNKNOWN_REVISION")
         self.assertIn("result", self.answer("update.rollback", {"component": "app"}))
@@ -415,7 +396,7 @@ class OsStateTest(HostBase):
 
     def test_updating_while_it_switches(self):
         self.install()
-        for component, state in (("os", "updating"), ("planner", "updating"), ("app", "running")):
+        for component, state in (("os", "updating"), ("app", "running")):
             self.updater._phase = {**self.updater._phase, "phase": "checking", "component": component}
             self.assertEqual(self.read()["state"], state)
 

@@ -1,4 +1,4 @@
-"""The table of what goes with what: an app or a planner beside an OS, and an own installation beside a bundled one.
+"""The table of what goes with what: an app beside an OS, and an own installation beside a bundled one.
 
   python3 -I host/test/test_compat.py
 """
@@ -16,7 +16,6 @@ OS = {"api": 15, "api_break": 1, "min_app": "1.5.0", "planner_interface": 2, "pl
       "bundled": {"app": {"revision": "aaaaaaa", "version": "1.5.0", "serial": 100},
                   "planner": {"revision": "bbbbbbb", "version": "2.0.0", "serial": 200}}}
 APP = {"version": "1.5.0", "api": {"min": 14, "max": 15}, "serial": 101}
-PLANNER = {"version": "2.1.0", "interface": 2, "files_version": 3, "serial": 201}
 
 # component, changes to its bundle.json, changes to the one of the OS, the reason.
 FITS = (
@@ -65,17 +64,6 @@ FITS = (
     ("app", {"api": {"min": 15, "max": 14, "break": 1}}, {}, "APP_TOO_OLD"),
     ("app", {"api": {"min": 14, "max": None, "break": 1}}, {}, "APP_TOO_OLD"),
     ("app", {"version": "1.4.0", "api": {"min": 14, "break": 2}}, {}, "APP_TOO_OLD"),
-    ("planner", {}, {}, None),
-    ("planner", {"interface": 1}, {}, "PLANNER_INTERFACE"),
-    ("planner", {"interface": 3}, {}, "PLANNER_INTERFACE"),
-    ("planner", {"interface": None}, {}, "PLANNER_INTERFACE"),
-    ("planner", {}, {"planner_interface": None}, "PLANNER_INTERFACE"),
-    ("planner", {"interface": None}, {"planner_interface": None}, "PLANNER_INTERFACE"),
-    ("planner", {"interface": True}, {"planner_interface": 1}, "PLANNER_INTERFACE"),
-    ("planner", {"files_version": 2}, {}, "PLANNER_DATA"),
-    ("planner", {"files_version": 4}, {}, "PLANNER_DATA"),
-    ("planner", {"files_version": None}, {"planner_files_version": None}, "PLANNER_DATA"),
-    ("planner", {"interface": 1, "files_version": 2}, {}, "PLANNER_INTERFACE"),
     ("os", {}, {}, None),
 )
 
@@ -89,9 +77,6 @@ OWN = (
     ("app", {}, {"bundled": {"app": {"serial": "100"}}}, None),
     ("app", {"api": {"min": 14, "max": 14}, "serial": 99}, {}, "APP_TOO_OLD"),
     ("app", {"api": {"min": 14, "break": 2}}, {}, "APP_API_BREAK"),
-    ("planner", {}, {}, None),
-    ("planner", {"serial": 200}, {}, "OLD_SERIAL"),
-    ("planner", {"interface": 1}, {}, "PLANNER_INTERFACE"),
 )
 
 
@@ -102,7 +87,7 @@ def changed(base, changes):
 class CompatTest(unittest.TestCase):
     def rows(self, table, judge):
         for component, changes, os_changes, expected in table:
-            meta = changed({"app": APP, "planner": PLANNER, "os": OS}[component], changes)
+            meta = changed({"app": APP, "os": OS}[component], changes)
             with self.subTest(component=component, changes=changes, os=os_changes):
                 self.assertEqual(judge(component, meta, changed(OS, os_changes)), expected)
 
@@ -114,7 +99,6 @@ class CompatTest(unittest.TestCase):
 
     def test_without_an_os_nothing_fits(self):
         self.assertEqual(compat.reason("app", APP, {}), "OS_TOO_OLD")
-        self.assertEqual(compat.reason("planner", PLANNER, {}), "PLANNER_INTERFACE")
 
     def test_every_reason_has_its_text(self):
         reasons = {row[3] for row in FITS if row[3]}
@@ -124,21 +108,25 @@ class CompatTest(unittest.TestCase):
     def test_tables_name_the_same_components(self):
         # The host is no place of the installer: mowbite_boot takes it back.
         self.assertEqual(set(updater.COMPONENTS), {*paths.PLACES, "host"})
-        self.assertEqual({*updater.COMPONENTS, updater.KERNEL, updater.BASE}, set(bundle.MAX_BUNDLE))
+        # A bundle of the planner is still published, for hosts and installers from before.
+        self.assertEqual({*updater.COMPONENTS, "planner", updater.KERNEL, updater.BASE}, set(bundle.MAX_BUNDLE))
         self.assertEqual({*updater.COMPONENTS, updater.KERNEL, updater.BASE}, set(updater.NAMES))
         self.assertEqual(sorted(updater.AUTO_ORDER), sorted(updater.COMPONENTS))
         overlays = {c for c, (_, overlay) in paths.PLACES.items() if overlay}
         self.assertEqual({*overlays, updater.KERNEL, updater.BASE}, set(compat.CHECKS))
 
-    # The app learns the components and the reasons of the host from the catalog of the OS.
+    # The app learns the components and the reasons of the host from the catalog of the OS, which may run beside a host
+    # from before that keeps a planner of its own.
     def test_the_catalog_names_them(self):
         with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "src", "mowbite_api",
                                "api.schema.json")) as f:
             schema = json.load(f)
         enum = schema["$defs"]["update.start.params"]["properties"]["component"]["enum"]
-        self.assertEqual(enum, [*updater.COMPONENTS, updater.KERNEL, updater.BASE])
+        self.assertEqual(enum, ["os", "planner", "app", "host", updater.KERNEL, updater.BASE])
         status = schema["$defs"]["update.status.result"]["properties"]
-        self.assertEqual(status["components"]["items"]["properties"]["id"]["enum"], list(updater.COMPONENTS))
+        self.assertEqual(status["components"]["items"]["properties"]["id"]["enum"],
+                         ["os", "planner", "app", "host"])
+        self.assertLessEqual(set(updater.COMPONENTS), set(enum))
         self.assertLessEqual(set(compat.EXPLAIN), set(schema["x-reasons"]["UPDATE"]))
         # The kernel of a Tron: why it fell back, why its update waits or ends, and its times.
         fell_back = {*kernel.STARTER_REASONS.values(), "STARTER_ERROR", "UNHEALTHY"}

@@ -1,8 +1,8 @@
-"""Installs a signed bundle of MowBite OS, its planner, its app or mowbite-host by hand (SSH), with the same checks
-as mowbite-host.
+"""Installs a signed bundle of MowBite OS, its app or mowbite-host by hand (SSH), with the same checks as
+mowbite-host.
 
-  mowbite-update install [--reset-jobs] <bundle.tar.gz> [<signature>]   (signature default <bundle>.sig)
-  mowbite-update rollback [--reset-jobs] [os|planner|app|host [<revision>]]
+  mowbite-update install <bundle.tar.gz> [<signature>]   (signature default <bundle>.sig)
+  mowbite-update rollback [os|app|host [<revision>]]
                                                           back to the installation before (default os), or to this one
                                                           of the kept ones (status: previous, before_previous)
   mowbite-update recover                                  after an update that did not finish (at boot); MowBite OS
@@ -11,15 +11,14 @@ as mowbite-host.
   mowbite-update unfinished                               0 when no update is unfinished, else 1 and which
 
 A bundle is a tar of one directory <revision>/ with bundle.json (format 2: component, revision, serial, ...) beside
-what the component brings; its component is the one whose namespace (mowbite-os, mowbite-planner, mowbite-app,
-mowbite-host in /etc/mowbite/allowed_signers) the signature holds for. Before the switch of the OS: a serial newer
+what the component brings; its component is the one whose namespace (mowbite-os, mowbite-app, mowbite-host in
+/etc/mowbite/allowed_signers) the signature holds for. Before the switch of the OS: a serial newer
 than the installed one, the base and runtime packages of this rootfs, every library found (checked as the user
 mowbite). The switch only while the OS is stopped, or idles on the charging contacts without an emergency and holds
 for the update (system.hold over the broker of the OS, the gate reads the files). After it the OS has to come up
-healthy, else it goes back; without the broker its files alone decide. The planner has to go with the installed OS
-and switches like the OS, once the mowing job is finished (--reset-jobs: also with an unfinished one, the logic then
-begins its area again). The app has to go with the installed OS and switches at any time. Without an installation
-before it, the planner and the app go back to the one the OS brings along. A bundle of the host is installed while
+healthy, else it goes back; without the broker its files alone decide. The planner comes with the OS
+alone. The app has to go with the installed OS and switches at any time. Without an installation before it, it goes
+back to the one the OS brings along. A bundle of the host is installed while
 mowbite-host is stopped and tried at its next start; without an installation before it, the host goes back to its
 seed in the rootfs.
 
@@ -106,14 +105,13 @@ def wait_and_report(tool):
 
 def main(argv):
     prefix = os.environ.get("MOWBITE_UPDATE_PREFIX", "")
-    args = [arg for arg in argv[1:] if arg != "--reset-jobs"]
-    reset_jobs = len(args) < len(argv) - 1
+    args = argv[1:]
     command = args[0] if args else None
     if command == "install" and len(args) in (2, 3):
         signature = args[2] if len(args) == 3 else args[1] + ".sig"
     elif command == "rollback" and len(args) <= 3 and (args[1:] or ["os"])[0] in updater.COMPONENTS:
         component, revision = (args[1:2] or ["os"])[0], (args[2:] or [None])[0]
-    elif args not in (["recover"], ["status"], ["unfinished"]) or reset_jobs:
+    elif args not in (["recover"], ["status"], ["unfinished"]):
         print(__doc__, file=sys.stderr)
         return 2
     tool = make(prefix, command in ("install", "rollback"))
@@ -144,11 +142,11 @@ def main(argv):
                 installer.settle(tool.paths)
                 return 1 if gate.unfinished(tool.paths) else 0
             if command == "rollback":
-                tool.rollback(component, revision, reset_jobs)
+                tool.rollback(component, revision)
             else:
                 candidate = candidate_of(tool, args[1], signature)
                 tool.offer(candidate)
-                tool.start(candidate["component"], candidate["revision"], reset_jobs=reset_jobs)
+                tool.start(candidate["component"], candidate["revision"])
             return 0 if wait_and_report(tool) else 1
         except Refused as why:
             print(f"refused: {why.reason}: {why}", file=sys.stderr)

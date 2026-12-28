@@ -1,4 +1,4 @@
-"""Whether an installation of the planner, the app, a kernel or a base system goes with an OS: pure functions over what
+"""Whether an installation of the app, a kernel or a base system goes with an OS: pure functions over what
 their bundle says of itself.
 
 The OS names api, api_break, min_app, planner_interface, planner_files_version and what it brings along (bundled
@@ -88,15 +88,6 @@ def app_with_os(app, os_meta):
     return api_fits(app.get("api"), os_meta.get("api"), os_meta.get("api_break"))
 
 
-# files_version: a planner with another one writes files the OS, or the planner it goes back to, does not read.
-def planner_with_os(planner, os_meta):
-    def same(key, os_key):
-        return whole(planner.get(key)) and whole(os_meta.get(os_key)) and planner[key] == os_meta[os_key]
-    if not same("interface", "planner_interface"):
-        return "PLANNER_INTERFACE"
-    return None if same("files_version", "planner_files_version") else "PLANNER_DATA"
-
-
 def kernel_with_os(_, os_meta):
     api = os_meta.get("api")
     return None if whole(api) and api >= KERNEL_API else "OS_TOO_OLD"
@@ -107,14 +98,12 @@ def knows_firmware_hold(os_meta):
     return whole(api) and api >= FIRMWARE_API
 
 
-CHECKS = {"app": app_with_os, "planner": planner_with_os, "kernel": kernel_with_os, "base": kernel_with_os}
+CHECKS = {"app": app_with_os, "kernel": kernel_with_os, "base": kernel_with_os}
 # English text for the log, by reason.
 EXPLAIN = {"APP_TOO_OLD": "the app is too old for the OS that is installed",
            "APP_API_BREAK": "the app was built for another break of the api than the OS that is installed",
            "OS_TOO_OLD": "the OS that is installed is too old for it",
-           "HOST_TOO_OLD": "mowbite-host is too old for it",
-           "PLANNER_INTERFACE": "the planner speaks another interface than the OS that is installed",
-           "PLANNER_DATA": "the planner keeps its files in another version than the OS that is installed"}
+           "HOST_TOO_OLD": "mowbite-host is too old for it"}
 
 
 # Why meta of component does not go with the OS of os_meta ({} without an OS); None when it does, and for the OS.

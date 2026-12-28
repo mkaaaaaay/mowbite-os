@@ -13,7 +13,9 @@ ENV_FILES = ("/usr/lib/mowbite/os.defaults", "/etc/mowbite/os.conf")
 
 
 # The folder of each component and whether its installations lie over the one the OS brings along.
-PLACES = {"os": ("/opt/mowbite", False), "planner": ("/opt/mowbite-planner", True), "app": ("/opt/mowbite-app", True)}
+PLACES = {"os": ("/opt/mowbite", False), "app": ("/opt/mowbite-app", True)}
+# Where hosts from before kept a planner of its own beside the OS (installer.drop_own_planner).
+OWN_PLANNER = "/opt/mowbite-planner"
 
 
 class Place:
@@ -38,6 +40,7 @@ class Paths:
         self.prefix = prefix
         self.places = {component: Place(component, p + opt, overlay) for component, (opt, overlay) in PLACES.items()}
         self.os = self.places["os"]
+        self.own_planner = p + OWN_PLANNER
         self.signers = p + "/etc/mowbite/allowed_signers"
         # The version of the rootfs or base image, an integer; a bundle names the oldest it runs on.
         self.base = p + "/usr/lib/mowbite/base"

@@ -1,6 +1,6 @@
 """End to end: mowbite-host as a process under a prefix with the carrier process, a private mosquitto, signed bundles
 whose OS is fake_os.py, and the app side on the broker. A -> B -> broken C -> back; kill -9 of the host in every phase
-of an update of the OS and of its planner, then its next start recovers; a foreign origin, an old serial, swapped
+of an update of the OS, then its next start recovers; a foreign origin, an old serial, swapped
 files, a closed gate; an app installed while the OS mows.
 
   python3 -I host/test/test_e2e.py   (needs mosquitto, ssh-keygen and paho-mqtt)
@@ -188,8 +188,7 @@ class EndToEnd(unittest.TestCase):
         support.sign(path, key or self.key, namespace)
 
     # A signed bundle of rev as make-bundle.sh lays it out, with fake_os.py as its OS and an ELF file for the check
-    # of the libraries; in the inbox unless folder is given. Of the planner (broken: it does not answer) or the app:
-    # what those bring.
+    # of the libraries; in the inbox unless folder is given. Of the planner or the app: what those bring.
     def bundle(self, rev, serial=None, broken=False, key=None, folder=None, name=None, component="os"):
         if serial is None:
             self.serial += 1
@@ -227,8 +226,6 @@ class EndToEnd(unittest.TestCase):
                         add(f"mowbite_host/{name}", data)
             elif component == "planner":
                 add("planner/local_setup.bash", b"")
-                if broken:
-                    add("planner/silent", b"")
             else:
                 add("app/index.html", b"<html></html>")
                 add("app/version.json", json.dumps({"version": meta["version"], "level": 1}).encode())
@@ -433,45 +430,21 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(self.P, "opt/mowbite"))),
                          sorted([A, "f000006", "current", "previous"]))
 
-    # The planner switches like the OS: a cut in every phase leaves the OS with the planner it had, here its own.
-    def test_planner_kill_in_every_phase_and_back(self):
+    # A planner of its own from a host before: the OS runs with it until its next update, then with the one it brings.
+    def test_a_planner_of_its_own_goes_with_the_next_os(self):
+        own = os.path.join(self.P, PLANNER)
+        os.makedirs(os.path.join(own, "d000001", "planner"))
+        for name in ("current", "active"):
+            os.symlink("d000001", os.path.join(own, name))
         self.start_host()
+        # Without an installed OS nothing runs with it: the first one starts without it.
         self.assertEqual(self.install(A)["result"], "installed")
         self.wait_os(A)
-        self.assertIsNone(self.fake()["planner"])
-        phases = (("verifying", "slow-verify"), ("waiting_gate", "os-state"), ("switching", "slow-stop"),
-                  ("checking", "slow-start"))
-        for n, (phase, marker) in enumerate(phases):
-            with self.subTest(phase=phase):
-                rev = f"d00000{n}"
-                self.start_into(phase, marker, rev, component="planner")
-                if phase == "switching":
-                    until(lambda: os.path.exists(os.path.join(self.P, PLANNER, "pending")), what="pending")
-                last = self.cut_and_restart(marker, rev, phase in ("switching", "checking"))
-                self.assertEqual((self.current(), self.current(PLANNER), self.current(PLANNER, "active")),
-                                 (A, None, None))
-                self.assertFalse(os.path.lexists(os.path.join(self.P, PLANNER, "pending")))
-                self.assertIsNone(self.fake()["planner"])
-                if last:
-                    self.assertEqual((last["result"], last["reason"], last["component"]),
-                                     ("failed", "INTERRUPTED", "planner"), last)
-        good, silent = "d000007", "d000008"
-        last = self.install(good, component="planner")
-        self.assertEqual((last["result"], last["component"]), ("installed", "planner"), last)
-        self.wait_os(A)
-        self.assertEqual((self.current(PLANNER, "active"), self.fake()["planner"]), (good, good))
-        self.assertEqual(self.component("planner")["source"], "own")
-        # A planner that does not answer through the OS: back to the one before, and the OS runs with it.
-        last = self.install(silent, component="planner", broken=True)
-        self.assertEqual((last["result"], last["reason"]), ("rolled_back", "UNHEALTHY"), last)
-        self.assertIn("planner.settings", last["message"])
-        self.wait_os(A)
-        self.assertEqual((self.current(PLANNER, "active"), self.fake()["planner"]), (good, good))
-        last = self.run_update("update.rollback", component="planner")
-        self.assertEqual((last["result"], last["revision"]), ("installed", None), last)
-        self.wait_os(A)
-        self.assertEqual((self.current(PLANNER, "active"), self.fake()["planner"]), (None, None))
-        self.assertEqual(self.component("planner")["source"], "bundled")
+        self.assertEqual((self.fake()["planner"], os.listdir(own)), (None, []))
+        self.bundle("d000002", component="planner")
+        self.check()
+        self.assertEqual([c["id"] for c in self.app.update()["components"]], ["os", "app", "host"])
+        self.assertIn("error", self.app.call("update.start", component="planner", revision="d000002"))
 
     # Decision S1: the app is installed while the OS mows; the OS is neither stopped nor held nor reported updating.
     def test_app_while_the_os_mows(self):
@@ -497,15 +470,15 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(mowing())
         self.assertFalse(os.path.exists(os.path.join(self.P, "userdata/mowbite/hold.json")))
         self.assertNotIn("updating", self.app.os_states[seen:])
-        # The planner waits for the OS to idle on its contacts.
-        self.bundle("d000001", component="planner")
+        # The next OS waits for the one that runs to idle on its contacts.
+        self.bundle(B)
         self.check()
-        self.app.call("update.start", component="planner", revision="d000001")
+        self.app.call("update.start", component="os", revision=B)
         self.app.wait(lambda: self.app.update().get("phase") == "waiting_gate" and
                       self.app.update().get("reason") == "BUSY", "gate closed")
         self.assertIn("result", self.app.call("update.abort"))
         self.app.wait(lambda: (self.app.update().get("last") or {}).get("result") == "aborted", "aborted")
-        self.assertEqual((self.fake()["pid"], self.current(PLANNER)), (pid, None))
+        self.assertEqual((self.fake()["pid"], self.current()), (pid, A))
 
     def test_origin_swapped_files_and_gate(self):
         self.start_host()

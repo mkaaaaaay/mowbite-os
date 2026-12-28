@@ -1,16 +1,15 @@
-"""The updater of MowBite OS for its components os, planner and app: what is there, one update at a time, by hand or
-at night.
+"""The updater of MowBite OS for its components os and app: what is there, one update at a time, by hand or at night.
 
 Phases: idle, verifying, unpacking, waiting_gate, switching, checking. The last result {result installed|rolled_back|
 refused|aborted|failed, reason, message, revision, t} stays until the next one. A revision that ended rolled_back or
 failed, that was taken back by hand or that cannot run on this mower is blocked: never installed by itself again, only
 by hand (rule P4). By itself a revision is tried once a night, and an OS stopped by hand is left alone.
 
-The OS and the planner switch through the gate of the OS and restart it, the planner only once the mowing job is
-finished. The app switches at any time: only files change, nothing that runs is touched. The host switches at any
-time as well and ends; its result comes from the new one once it confirmed itself, or from the note of mowbite_boot
-when it went back. An own planner or app that
-does not go with the installed OS is not installed; one already installed is left aside (installer.settle).
+The OS switches through its gate and starts again. The app switches at any time: only files change, nothing that runs
+is touched. The host switches at any time as well and ends; its result comes from the new one once it confirmed
+itself, or from the note of mowbite_boot when it went back. An own app that does not go with the installed OS is not
+installed; one already installed is left aside (installer.settle). The planner comes with the OS alone: a bundle of
+it, for hosts from before, is left out.
 
 The kernel and the base system of a Tron are no components of the list: kernel and base of the status, each with a way
 of its own (kernel_update.py, base_update.py).
@@ -26,17 +25,17 @@ import mowbite_host
 from mowbite_host import (Aborted, Refused, bundle, carrier as carriers, compat, files, firmware_hold, gate, kernel,
                           net, origin, trial)
 from mowbite_host.compat import app_suffices
-from mowbite_host.installer import HOLD_SECONDS, AppFiles, HostInstaller, Installer, WithPlanner, os_meta, skipped
+from mowbite_host.installer import HOLD_SECONDS, AppFiles, HostInstaller, Installer, drop_own_planner, os_meta, skipped
 from mowbite_host.base_update import BASE, NAME as BASE_NAME, BaseUpdates
 from mowbite_host.firmware_update import FirmwareUpdates
 from mowbite_host.kernel_update import KERNEL, NAME as KERNEL_NAME, KernelUpdates
 
-COMPONENTS = {"os": "MowBite OS", "planner": "MowBite Planner", "app": "MowBite App", "host": "MowBite Host"}
+COMPONENTS = {"os": "MowBite OS", "app": "MowBite App", "host": "MowBite Host"}
 NAMES = {**COMPONENTS, KERNEL: KERNEL_NAME, BASE: BASE_NAME}
 # The order the automatic takes them in: a new host may be needed for the bundles after it.
-AUTO_ORDER = ("host", "app", "planner", "os")
+AUTO_ORDER = ("host", "app", "os")
 # What a mower without an OS takes from the inbox at once, and how often it looks.
-FIRST_ORDER = ("os", "planner", "app")
+FIRST_ORDER = ("os", "app")
 FIRST_EVERY = 30.0
 # The first installation waits this long at a closed gate, then pauses twice as long each time and gives up after
 # FIRST_TRIES tries without success: the mower stays reachable for host.usb_mode and its trial period decides.
@@ -80,7 +79,7 @@ HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 MAX_APP_VERSION = 64
 # The line of the health check for an OS that halted since data_dir has no room for its backup.
 NO_SPACE = "halted: DATA_NO_SPACE"
-# After such a halt the automatic leaves the OS and its planner alone until data_dir has this much more room.
+# After such a halt the automatic leaves the OS alone until data_dir has this much more room.
 NO_SPACE_MORE = 256 * 1024 * 1024
 
 
@@ -122,7 +121,6 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         self.paths, self.carrier, self.inbox, self.os_rpc, self.net = paths, carrier, inbox, os_rpc, net
         places = paths.places
         self.installers = {"os": Installer(paths, places["os"], carrier, health),
-                           "planner": Installer(paths, places["planner"], carrier, WithPlanner(health)),
                            "app": Installer(paths, places["app"], carriers.Nothing(), AppFiles(places["app"])),
                            "host": HostInstaller(paths)}
         self.installers["app"].hold = False
@@ -156,7 +154,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         # Monotonic time before which recover_due does not ask the OS for its hold again; why each component waits.
         self._recover_after = 0.0
         self._recover_waits = {}
-        # The running OS while an unfinished switch of it or its planner waits: started of its service, since when it
+        # The running OS while an unfinished switch of it waits: started of its service, since when it
         # is looked at (monotonic), whether it answered healthy once and the last line.
         self._judged = None
         self._bad_app_logged = False
@@ -239,18 +237,20 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     def _stops_os(self, component):
         return self.installers[component].carrier is self.carrier
 
-    # Whether the OS is in a switch, its own or the one of its planner.
+    # Whether the OS is in a switch.
     def os_switching(self):
         phase, component = self._phase["phase"], self._phase["component"]
         return phase in ("switching", "checking") and component in self.installers and self._stops_os(component)
 
-    # The serial a bundle of component has to be newer than: the one of its installation, for the planner and the app
-    # also the one the OS brings along.
+    # The serial a bundle of component has to be newer than: the one of its installation, for the app also the one
+    # the OS brings along. No bundle is newer for a component that is not installed on its own.
     def serial_of(self, component):
         if component == KERNEL:
             return self._kernel_serial()
         if component == BASE:
             return self._base_serial()
+        if component not in self.installers:
+            return float("inf")
         installer = self.installers[component]
         meta = installer.meta_of(installer.current()) or {}
         serial = compat.serial(meta) if meta.get("format") == bundle.FORMAT else 0
@@ -265,7 +265,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return None
         return self._info(revision, self.installers[component].meta_of(revision) or {})
 
-    # The planner or the app the OS brings along, the seed of the host; None when there is none.
+    # The app the OS brings along, the seed of the host; None when there is none.
     def _bundled_info(self, component):
         return self._meta_info(self.installers[component].bundled())
 
@@ -324,7 +324,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return None
         return self._revision_info(component, to) if to else self._bundled_info(component)
 
-    # running, previous (where a rollback goes), before_previous (where it may go too) and for the planner and the app
+    # running, previous (where a rollback goes), before_previous (where it may go too) and for the app
     # source (own while active names their installation, else bundled) and own_skipped {revision, reason} for an own
     # installation left aside.
     def _installed(self, component):
@@ -603,10 +603,9 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             if not restarting:
                 self._changed()
 
-    # update.start: runs in its own thread; Refused right away when it cannot begin. reset_jobs: the planner is
-    # installed although a mowing job is unfinished. gate_until: the monotonic time the gate is given up at the latest.
-    # first: the first installation, whose gate needs no charging contacts (the owner has the mower open).
-    def start(self, component, revision=None, by_hand=True, reset_jobs=False, gate_until=None, first=False):
+    # update.start: runs in its own thread; Refused right away when it cannot begin. gate_until: the monotonic time the
+    # gate is given up at the latest.
+    def start(self, component, revision=None, by_hand=True, gate_until=None):
         with self._lock:
             if component == KERNEL:
                 raise Refused("KERNEL_CONFIRM_NEEDED", "a kernel is installed over the app only (start_kernel)")
@@ -616,7 +615,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             blocked = self._entry(component)["blocked"].get(candidate["revision"])
             if blocked and not by_hand:
                 raise Refused("BLOCKED", f"{candidate['revision']} ended {blocked.get('result')} before")
-            self._run("update", lambda: self._install(candidate, reset_jobs, gate_until, contacts=not first))
+            self._run("update", lambda: self._install(candidate, gate_until))
 
     # Under the lock the switch begins under: an abort that is accepted is never followed by the switch.
     def abort(self):
@@ -644,15 +643,15 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         if self.busy():
             raise Refused("HOLD", "an update runs")
 
-    # Back to the previous installation, or to revision of the kept ones; the planner and the app without one go back
-    # to the one of the OS.
-    def rollback(self, component, revision=None, reset_jobs=False):
+    # Back to the previous installation, or to revision of the kept ones; the app without one goes back to the one
+    # of the OS.
+    def rollback(self, component, revision=None):
         with self._lock:
             if component not in COMPONENTS:
                 raise Refused("INVALID", f"no component {component}")
             previous = self.installers[component].target_of(revision)
             self._refuse_blind(component, previous)
-            self._run("rollback", lambda: self._roll_back(component, previous, reset_jobs))
+            self._run("rollback", lambda: self._roll_back(component, previous))
 
     # Refused when the installed OS may not run under the firmware hold that stands.
     def refuse_blind_os(self):
@@ -686,7 +685,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         no_os = not active and self.installer.current() is None
         why = gate.before_hold(self.paths, active, still, recovering, contacts, no_os)
         if why is None and jobs and gate.job_open(self.paths):
-            why = "JOB_OPEN", "a mowing job is unfinished: finish or reset it, or update with reset_jobs"
+            why = "JOB_OPEN", "a mowing job is unfinished: finish or reset it"
         return why
 
     # A crash of the kernel that an OS which is halted or down will not judge: restart-hold.json as MowBite OS writes it
@@ -701,14 +700,13 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         except OSError as error:
             print(f"{self.paths.restart_hold}: {error}", flush=True)
 
-    # Waits until the gate opens: an OS that moves the mower granted its hold, any other needs none. The planner
-    # waits for the end of the mowing job as well unless reset_jobs. The app needs no gate, only no unfinished switch.
-    def _wait_gate(self, component, reset_jobs=False, until=None, contacts=True):
+    # Waits until the gate opens: an OS that moves the mower granted its hold, any other needs none. The app
+    # needs no gate, only no unfinished switch.
+    def _wait_gate(self, component, until=None):
         if not self._stops_os(component):
             if gate.unfinished(self.paths):
                 raise Refused("UNFINISHED", "an update did not finish: recover first")
             return
-        jobs = component == "planner" and not reset_jobs
         deadline = min(time.monotonic() + self.gate_wait, until or float("inf"))
         while True:
             self._check_abort()
@@ -719,12 +717,12 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
                 active = state == "active"
                 # Given up by systemd after its crashes it is down as well: nobody could release a restart hold.
                 still = state == "failed" or (active and gate.off(self.paths, started) is not None)
-                why = self._closed(jobs, active, still, contacts=contacts)
+                why = self._closed(False, active, still)
                 # until: a switch of the automatic.
                 if why is None and active and not still and until is not None and gate.goes_on_later(self.paths):
                     why = "BUSY", "the mower goes on with its mowing job by itself later"
                 if why is None and active and not still:
-                    why = self._ask_hold(jobs, contacts=contacts)
+                    why = self._ask_hold(False)
                 if why is None:
                     if until is not None and time.monotonic() >= until:
                         raise Refused("BUSY", "the time for this switch ended before the gate opened")
@@ -802,7 +800,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
                 return
         print("hold: MowBite OS did not give it back, it ends there when its time runs out", flush=True)
 
-    # revision None: to the planner or the app the OS brings along, to the seed of the host. by_hand_from: a rollback
+    # revision None: to the app the OS brings along, to the seed of the host. by_hand_from: a rollback
     # by hand away from that revision.
     def _switch(self, component, revision, by_hand_from=None):
         entry = self._entry(component)
@@ -915,13 +913,12 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         try:
             bundle.check_platform(staged, self.platform())
             bundle.check_base(staged, self.paths.base)
-            bundle.check_requires(staged, self._env())
         except Refused as refused:
             self._block(component, staged.revision, refused.reason)
             raise
 
     # Why the tree unpacked from a bundle of component is not installed: (reason, text), None when it is good. The OS
-    # has to find its libraries; the planner and the app bring no machine code.
+    # has to find its libraries; the app and the host bring no machine code.
     def _tree_problem(self, component, tree):
         if component == "os":
             problems = bundle.unresolved_libraries(tree, self.paths.os_setup, self._env())
@@ -1003,7 +1000,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             shutil.rmtree(partial, ignore_errors=True)
         files.sync_dir(place.opt)
 
-    def _install(self, candidate, reset_jobs=False, gate_until=None, contacts=True):
+    def _install(self, candidate, gate_until=None):
         component, revision = candidate["component"], candidate["revision"]
         installer = self.installers[component]
         place = installer.place
@@ -1025,7 +1022,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
                 self._unpack(component, staged, place)
             self._refuse_without_login(component, target)
             self._set_phase("waiting_gate")
-            self._wait_gate(component, reset_jobs, gate_until, contacts)
+            self._wait_gate(component, gate_until)
             ok, line = self._switch(component, revision)
             installer.prune()
             # An OS that halted for want of room in data_dir says nothing about the revision.
@@ -1053,7 +1050,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             shutil.rmtree(self.inbox.install_stage(), ignore_errors=True)
             self._release_hold()
 
-    def _roll_back(self, component, previous, reset_jobs=False):
+    def _roll_back(self, component, previous):
         installer = self.installers[component]
         current = installer.current()
         to = compat.serial((installer.meta_of(previous) if previous else installer.bundled()) or {})
@@ -1065,7 +1062,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
                 place = self.installers[component].place
                 self._refuse_without_login(component, place.of(previous) if previous else self.paths.host_seed)
             self._set_phase("waiting_gate", component=component, revision=previous)
-            self._wait_gate(component, reset_jobs)
+            self._wait_gate(component)
             ok, line = self._switch(component, previous, by_hand_from=current)
             if ok:
                 # Taken back by hand: neither the newer one nor one skipped on the way comes back by itself.
@@ -1122,13 +1119,12 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         if broken is not None:
             print(f"{component}: the running OS is undone without its gate: {broken}", flush=True)
             return None
-        jobs = component == "planner"
-        why = self._closed(jobs, True, recovering=True)
+        why = self._closed(False, True, recovering=True)
         if why is not None:
             return why
         if self.judges_by_broker and not self.connected():
             return "NO_BROKER", "the broker is not connected"
-        why = self._ask_hold(jobs, recovering=True)
+        why = self._ask_hold(False, recovering=True)
         if why is not None:
             self._recover_after = time.monotonic() + RECOVER_RETRY
         return why
@@ -1190,6 +1186,9 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     # At the start of the host: every component back from a switch that was cut off; a revision cut off MAX_ATTEMPTS
     # times is blocked.
     def recover(self, start_stopped=False):
+        # An own planner cut off in its switch by a host from before is not taken up by the OS that starts next.
+        if os.path.lexists(os.path.join(self.paths.own_planner, "pending")) and not self.carrier.active():
+            drop_own_planner(self.paths)
         for component, installer in self.installers.items():
             if os.path.lexists(installer.place.pending):
                 why = self._recover_gate(component)
@@ -1245,7 +1244,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
                 self._data_free() < no_space.get("free", 0) + NO_SPACE_MORE)
 
     # From the main loop: a mower whose OS was never installed (a system just written by the installer) takes os,
-    # then planner, then app from the inbox at once, without the window, a sure clock or a known app; the checks of
+    # then app from the inbox at once, without the window, a sure clock or a known app; the checks of
     # each bundle stay. A revision that failed is blocked as always; a failed first start is up to the probation of
     # the system. state first stays set until no first component is left.
     def first_install(self):
@@ -1283,7 +1282,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
                 self.state["first"] = True
                 self._save_or_log()
             try:
-                self.start(component, available["revision"], by_hand=False, first=True,
+                self.start(component, available["revision"], by_hand=False,
                            gate_until=time.monotonic() + FIRST_GATE)
                 self._first_started = (component, available["revision"])
             except Refused as why:
@@ -1303,15 +1302,16 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         now = time.time() if now is None else now
         if not in_window(time.localtime(now), auto["from"], auto["to"]):
             return
-        # An OS stopped by hand stays as it is, and its planner with it; one that gave up after crashes gets its
-        # update, as does one that was never installed. The app and the host do not touch the OS.
+        # An OS stopped by hand stays as it is; one that gave up after crashes gets its update, as does one that was
+        # never installed. The app and the host do not touch the OS.
         runs = self.carrier.show()[0] in ("active", "failed")
-        left_alone = {"os": bool(self.installer.current()) and not runs, "planner": not runs}
+        os_left_alone = bool(self.installer.current()) and not runs
         self.check()
         platform = self.platform()
         for component in AUTO_ORDER:
             available = self._available(component, platform)
-            if (left_alone.get(component) or not available or available["blocked"] or self._wants_room(component) or
+            if ((component == "os" and os_left_alone) or not available or available["blocked"] or
+                    self._wants_room(component) or
                     not app_suffices(self.state["app_version"], available.get("min_app"))):
                 continue
             entry = self._entry(component)

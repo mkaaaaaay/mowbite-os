@@ -1,4 +1,4 @@
-"""mowbite-host (mowbite-host.service): updates of MowBite OS, its planner, its app and of itself over the app and how
+"""mowbite-host (mowbite-host.service): updates of MowBite OS, its app and of itself over the app and how
 the OS is, beside the OS as root.
 
 It answers update.* and host.* on the broker of the OS, keeps mowbite/host/status and mowbite/update/status retained,

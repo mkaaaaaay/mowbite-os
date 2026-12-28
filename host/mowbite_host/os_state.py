@@ -1,6 +1,6 @@
 """How the OS is, from systemd and its files only: os of mowbite/host/status.
 
-state: updating while the updater switches or checks the OS or its planner; stopped (inactive by hand); down when it
+state: updating while the updater switches or checks the OS; stopped (inactive by hand); down when it
 stays off after crashes (the container after its last restart, or systemd gave up); halted with the reason of the halt
 line; starting until the logic wrote its session after the start; then running.
 """

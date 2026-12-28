@@ -24236,7 +24236,7 @@
           ]
         },
         "components": {
-          "description": "Each component the updater keeps",
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
           "items": {
             "additionalProperties": false,
             "description": "One item",
@@ -24410,7 +24410,7 @@
               },
               "own_skipped": {
                 "additionalProperties": false,
-                "description": "planner and app: their own installation the OS does not use, null without one",
+                "description": "app: its own installation the OS does not use, null without one",
                 "properties": {
                   "reason": {
                     "description": "Why: a reason of UPDATE in x-reasons",
@@ -24499,7 +24499,7 @@
                 ]
               },
               "source": {
-                "description": "planner and app: own while their own installation is used, else bundled (the one the OS brings along)",
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
                 "enum": [
                   "own",
                   "bundled"
@@ -25046,7 +25046,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -25462,7 +25462,7 @@
           ]
         },
         "components": {
-          "description": "Each component the updater keeps",
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
           "items": {
             "additionalProperties": false,
             "description": "One item",
@@ -25636,7 +25636,7 @@
               },
               "own_skipped": {
                 "additionalProperties": false,
-                "description": "planner and app: their own installation the OS does not use, null without one",
+                "description": "app: its own installation the OS does not use, null without one",
                 "properties": {
                   "reason": {
                     "description": "Why: a reason of UPDATE in x-reasons",
@@ -25725,7 +25725,7 @@
                 ]
               },
               "source": {
-                "description": "planner and app: own while their own installation is used, else bundled (the one the OS brings along)",
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
                 "enum": [
                   "own",
                   "bundled"
@@ -26272,7 +26272,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -26452,7 +26452,7 @@
           "type": "boolean"
         },
         "reset_jobs": {
-          "description": "planner only (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
+          "description": "Only for the planner of a host that still lists it (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
           "type": "boolean"
         },
         "revision": {
@@ -26822,7 +26822,7 @@
           ]
         },
         "components": {
-          "description": "Each component the updater keeps",
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
           "items": {
             "additionalProperties": false,
             "description": "One item",
@@ -26996,7 +26996,7 @@
               },
               "own_skipped": {
                 "additionalProperties": false,
-                "description": "planner and app: their own installation the OS does not use, null without one",
+                "description": "app: its own installation the OS does not use, null without one",
                 "properties": {
                   "reason": {
                     "description": "Why: a reason of UPDATE in x-reasons",
@@ -27085,7 +27085,7 @@
                 ]
               },
               "source": {
-                "description": "planner and app: own while their own installation is used, else bundled (the one the OS brings along)",
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
                 "enum": [
                   "own",
                   "bundled"
@@ -27632,7 +27632,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -28060,7 +28060,7 @@
           ]
         },
         "components": {
-          "description": "Each component the updater keeps",
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
           "items": {
             "additionalProperties": false,
             "description": "One item",
@@ -28234,7 +28234,7 @@
               },
               "own_skipped": {
                 "additionalProperties": false,
-                "description": "planner and app: their own installation the OS does not use, null without one",
+                "description": "app: its own installation the OS does not use, null without one",
                 "properties": {
                   "reason": {
                     "description": "Why: a reason of UPDATE in x-reasons",
@@ -28323,7 +28323,7 @@
                 ]
               },
               "source": {
-                "description": "planner and app: own while their own installation is used, else bundled (the one the OS brings along)",
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
                 "enum": [
                   "own",
                   "bundled"
@@ -28870,7 +28870,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -29296,7 +29296,7 @@
           ]
         },
         "components": {
-          "description": "Each component the updater keeps",
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
           "items": {
             "additionalProperties": false,
             "description": "One item",
@@ -29470,7 +29470,7 @@
               },
               "own_skipped": {
                 "additionalProperties": false,
-                "description": "planner and app: their own installation the OS does not use, null without one",
+                "description": "app: its own installation the OS does not use, null without one",
                 "properties": {
                   "reason": {
                     "description": "Why: a reason of UPDATE in x-reasons",
@@ -29559,7 +29559,7 @@
                 ]
               },
               "source": {
-                "description": "planner and app: own while their own installation is used, else bundled (the one the OS brings along)",
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
                 "enum": [
                   "own",
                   "bundled"
@@ -30106,7 +30106,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -30178,7 +30178,7 @@
           "type": "boolean"
         },
         "reset_jobs": {
-          "description": "planner only (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
+          "description": "Only for the planner of a host that still lists it (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
           "type": "boolean"
         },
         "revision": {
@@ -30548,7 +30548,7 @@
           ]
         },
         "components": {
-          "description": "Each component the updater keeps",
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
           "items": {
             "additionalProperties": false,
             "description": "One item",
@@ -30722,7 +30722,7 @@
               },
               "own_skipped": {
                 "additionalProperties": false,
-                "description": "planner and app: their own installation the OS does not use, null without one",
+                "description": "app: its own installation the OS does not use, null without one",
                 "properties": {
                   "reason": {
                     "description": "Why: a reason of UPDATE in x-reasons",
@@ -30811,7 +30811,7 @@
                 ]
               },
               "source": {
-                "description": "planner and app: own while their own installation is used, else bundled (the one the OS brings along)",
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
                 "enum": [
                   "own",
                   "bundled"
@@ -31358,7 +31358,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -31774,7 +31774,7 @@
           ]
         },
         "components": {
-          "description": "Each component the updater keeps",
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
           "items": {
             "additionalProperties": false,
             "description": "One item",
@@ -31948,7 +31948,7 @@
               },
               "own_skipped": {
                 "additionalProperties": false,
-                "description": "planner and app: their own installation the OS does not use, null without one",
+                "description": "app: its own installation the OS does not use, null without one",
                 "properties": {
                   "reason": {
                     "description": "Why: a reason of UPDATE in x-reasons",
@@ -32037,7 +32037,7 @@
                 ]
               },
               "source": {
-                "description": "planner and app: own while their own installation is used, else bundled (the one the OS brings along)",
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
                 "enum": [
                   "own",
                   "bundled"
@@ -32584,7 +32584,7 @@
           "type": "object"
         },
         "percent": {
-          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host, the OS and the planner: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
           "type": [
             "integer",
             "null"
@@ -33245,11 +33245,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:140",
+  "$id": "urn:mowbite-os:api:141",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 140,
+  "x-api": 141,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -35320,7 +35320,7 @@
       "result": "#/$defs/update.news.result"
     },
     "update.rollback": {
-      "description": "Goes back to the previous installation through the same gate, planner and app without an own one before to the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way are then not installed by themselves. The app sends revision whenever the component has before_previous in update.status, null included: without it a second call goes forward again. NO_PREVIOUS with no installation kept to go to, the seed of the host among them. os: BASE_TOO_OLD when that one needs a newer base system than the one that runs. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs. base: the same, back to previous of base; BASE_STILL_NEEDED while something installed or the kernel that runs needs the newer one",
+      "description": "Goes back to the previous installation through the same gate, the app without an own one before to the bundled one, the host to its seed in the rootfs; the revision left and every newer one skipped on the way are then not installed by themselves. The app sends revision whenever the component has before_previous in update.status, null included: without it a second call goes forward again. NO_PREVIOUS with no installation kept to go to, the seed of the host among them. os: BASE_TOO_OLD when that one needs a newer base system than the one that runs. kernel: only with confirm, through the gate of its update back to the fixed kernel with one restart (kernel.restart), nothing is written; NO_PREVIOUS while the fixed kernel runs. base: the same, back to previous of base; BASE_STILL_NEEDED while something installed or the kernel that runs needs the newer one",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -35344,7 +35344,7 @@
       "result": "#/$defs/update.set_channel.result"
     },
     "update.start": {
-      "description": "Installs the newest available revision of the component or the one given, one update at a time; os and planner wait for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the planner also for the end of the mowing job, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery. base (a Tron with base in update.status): the same with BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those hardware checks that were ok before. When MowBite OS halted because it needs a newer base system, base goes in all the same, without the gate asking for the contacts, the charge or the job, also while the firmware of a board is not finished, and MowBite OS starts held in it. Only one of kernel, base and the components at a time",
+      "description": "Installs the newest available revision of the component or the one given, one update at a time; os waits for the gate (IDLE on the charging contacts, the hold granted) for up to 30 min, the app and the host for none. The host starts itself anew and gives the result once the new one confirmed itself after 60 s, else it goes back. Refused (UPDATE_REFUSED) when none is there or one runs. kernel (a Tron with kernel in update.status): only with confirm; its gate asks besides for charging (NOT_CHARGING), the charge of battery_min of the platform (BATTERY_LOW with battery_percentage and limit) and no unfinished mowing job (JOB_OPEN). kernel.restart tells the restart; under the new kernel the host confirms it once the hardware checks of host.confirm_start are ok and MowBite OS is healthy, else the mower restarts into the fixed kernel after kernel.times.check_s and last ends rolled_back with KERNEL_FELL_BACK. A write that fails restarts nothing (KERNEL_WRITE_FAILED). BUSY while a kernel on trial of the installer waits in recovery. base (a Tron with base in update.status): the same with BASE_CONFIRM_NEEDED, base.restart, BASE_FELL_BACK and BASE_WRITE_FAILED; healthy means MowBite OS and those hardware checks that were ok before. When MowBite OS halted because it needs a newer base system, base goes in all the same, without the gate asking for the contacts, the charge or the job, also while the firmware of a board is not finished, and MowBite OS starts held in it. Only one of kernel, base and the components at a time",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",

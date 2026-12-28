@@ -1,9 +1,10 @@
 #!/bin/bash
-# A bundle of the MowBite Planner for mowbite-host from a commit of its repo: <out dir>/mowbite-planner-<revision>.tar.gz
-# with <revision>/planner (the colcon installation of mowbite_planner and of mowbite_planner_os, the node of MowBite
-# OS, local_setup.bash at its top; the interfaces stay those of the OS) and bundle.json. Built in a throwaway
-# container of ROS_IMAGE without network; serial is the commit time, version, interface, files_version and requires
-# come from the package (host/bundle/planner_meta.py, contract.json required). Unsigned; sign it with sign-bundle.sh.
+# A bundle of the MowBite Planner from a commit of its repo, for installers and hosts from before it came with the OS
+# alone: <out dir>/mowbite-planner-<revision>.tar.gz with <revision>/planner (the colcon installation of
+# mowbite_planner and of mowbite_planner_os, the node of MowBite OS, local_setup.bash at its top; the interfaces stay
+# those of the OS) and bundle.json. Built in a throwaway container of ROS_IMAGE without network; serial is the commit
+# time, version, interface, files_version and requires come from the package (host/bundle/planner_meta.py,
+# contract.json required). Unsigned; sign it with sign-bundle.sh.
 # Without the C++ of the planner (CXX=false): a bundle fits every mower and mowbite-host takes no machine code in it;
 # it plans the same in Python, the planner in the OS has the C++.
 set -euo pipefail

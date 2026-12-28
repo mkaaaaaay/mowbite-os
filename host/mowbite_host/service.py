@@ -104,12 +104,10 @@ def _component(params):
     return component
 
 
-# reset_jobs: only for the planner, whose update and rollback wait for the end of the mowing job without it.
-def _reset_jobs(params):
-    reset = params.get("reset_jobs", False)
-    if not isinstance(reset, bool) or (reset and params.get("component") != "planner"):
-        raise Invalid("reset_jobs has to be true or false, and true only for the planner")
-    return reset
+# reset_jobs was for a planner of its own: true is for no component any more.
+def _no_reset_jobs(params):
+    if params.get("reset_jobs", False) is not False:
+        raise Invalid("reset_jobs is for a planner of its own, and the planner comes with MowBite OS")
 
 
 class Host:
@@ -457,17 +455,19 @@ class Host:
     # The kernel and the base system only with confirm, which the other components do not look at.
     def _update_start(self, params):
         component, revision = _component(params), _text(params, "revision", required=False)
-        reset, confirm = _reset_jobs(params), _flag(params, "confirm")
+        _no_reset_jobs(params)
+        confirm = _flag(params, "confirm")
         if component == KERNEL:
             self.updater.start_kernel(revision, confirm)
         elif component == BASE:
             self.updater.start_base(revision, confirm)
         else:
-            self.updater.start(component, revision, reset_jobs=reset)
+            self.updater.start(component, revision)
 
     def _update_rollback(self, params):
         component, revision = _component(params), _text(params, "revision", required=False)
-        reset, confirm = _reset_jobs(params), _flag(params, "confirm")
+        _no_reset_jobs(params)
+        confirm = _flag(params, "confirm")
         if component == KERNEL:
             if revision is not None:
                 raise Refused("INVALID", "the kernel goes back to the fixed one alone")
@@ -477,7 +477,7 @@ class Host:
                 raise Refused("INVALID", "the base system goes back to the one before alone")
             self.updater.rollback_base(confirm)
         else:
-            self.updater.rollback(component, revision, reset_jobs=reset)
+            self.updater.rollback(component, revision)
 
     def _firmware_get(self, params):
         state = self.updater.firmware()

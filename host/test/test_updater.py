@@ -73,7 +73,7 @@ class FakeOs:
     def start(self):
         self.running, self.state = True, None
         self.started = time.time()
-        self.planner = files.link_target(self.paths.places["planner"].active)
+        self.planner = files.link_target(os.path.join(self.paths.own_planner, "active"))
         self.starts += 1
         if not {os.readlink(self.paths.os.current), self.planner} & self.broken:
             self.session()
@@ -1535,19 +1535,6 @@ class FlowTest(Base):
         self.assertEqual(self.run_update("os", B)["result"], "installed")
         self.assertEqual(self.told[2:], [("back", B, A), ("update", A, B)])
         self.assertEqual(files.read_text(self.settings), "since")
-
-    def test_a_planner_says_nothing_about_the_data(self):
-        self.bundle(A, planner_interface=1, planner_files_version=1)
-        self.updater.check()
-        self.run_update("os", A)
-        told = files.read_text(self.paths.data_switch)
-        self.fake.broken.add(D)
-        for revision, result in ((C, "installed"), (D, "rolled_back")):
-            self.bundle(revision, component="planner", extra={"planner/local_setup.bash": b""}, version="2.0.0",
-                        interface=1, files_version=1)
-            self.updater.check()
-            self.assertEqual(self.run_update("planner", revision)["result"], result)
-        self.assertEqual(files.read_text(self.paths.data_switch), told)
 
     def test_going_back_does_not_need_its_word(self):
         self.install(A)
