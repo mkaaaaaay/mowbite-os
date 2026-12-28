@@ -1400,6 +1400,18 @@ class CheckTest(KernelBase):
         self.assertEqual(self.tron.reboots, 1)
         self.assertFalse(os.path.exists(self.paths.hold))
 
+    def test_a_host_that_starts_late_does_not_look_at_the_kernel_again(self):
+        self.install()
+        self.restart()
+        self.settle()
+        self.restart()
+        self.write(self.paths.uptime, "1800.00 1.00\n")
+        self.updater.kernel_due()
+        for thread in threading.enumerate():
+            if thread.name == "kernel-confirm":
+                thread.join(5)
+        self.assertEqual(self.tron.selection["left"], 2)
+
     def test_the_deadline_of_the_platform_reads_as_unhealthy(self):
         self.install()
         self.tron.restart()

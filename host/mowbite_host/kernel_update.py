@@ -614,7 +614,8 @@ class KernelUpdates:
                 print(f"kernel: {release or 'the selected kernel'} did not start, {reason}: the fixed kernel runs",
                       flush=True)
                 self._changed()
-        elif seen.get("running") == kernel.selected(seen) and not self._kernel_probe():
+        elif (seen.get("running") == kernel.selected(seen) and not self._kernel_probe() and
+              self._uptime() < CONFIRM_UNTIL):
             threading.Thread(target=self._confirm_again, name="kernel-confirm", daemon=True).start()
 
     # What an update had staged when the power went at its gate: nothing goes on with it.
