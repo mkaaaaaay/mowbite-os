@@ -234,7 +234,7 @@ class ComponentsTest(ComponentBase, HostBase):
         self.assertIn("result", self.answer("update.rollback", {"component": "app"}))
         last = self.updater.join()
         self.assertEqual((last["result"], last["component"], last["revision"]), ("installed", "app", None))
-        self.assertEqual(self.published.last(service.UPDATE_STATUS)[1]["components"][2]["source"], "bundled")
+        self.assertEqual(self.published.last(service.UPDATE_STATUS)[1]["components"][1]["source"], "bundled")
 
 
 class RestartTest(HostBase):
