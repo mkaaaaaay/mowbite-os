@@ -17,6 +17,7 @@ import time
 from mowbite_host import (Refused, alerts, cellular, command, files, gate, gesture, kernel, login_default, ssh, trial,
                           wifi)
 from mowbite_host.auth import APP_BOX_HOST
+from mowbite_host.kernel_update import REBOOT
 from mowbite_host.login import AWAY
 from mowbite_host.updater import BASE, KERNEL, NAMES
 
@@ -24,9 +25,9 @@ SCHEMA = 1
 HOST_STATUS = "mowbite/host/status"
 UPDATE_STATUS = "mowbite/update/status"
 METHODS = ("firmware.get", "firmware.stop_test", "firmware.update", "host.confirm_start", "host.hardware",
-           "host.kernel_probe", "host.restart_os", "host.ssh", "host.usb_mode", "host.wifi_scan", "host.wifi_set",
-           "update.abort", "update.check", "update.news", "update.rollback", "update.set_auto", "update.set_channel",
-           "update.start", "update.status")
+           "host.kernel_probe", "host.reboot", "host.restart_os", "host.ssh", "host.usb_mode", "host.wifi_scan",
+           "host.wifi_set", "update.abort", "update.check", "update.news", "update.rollback", "update.set_auto",
+           "update.set_channel", "update.start", "update.status")
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
                     "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
@@ -56,7 +57,7 @@ WIFI_WAIT_RETRY = 60.0
 LOOK_EVERY = 2.0
 # How often the trial period is held while the first installation runs; the tool lets it go after 30 min.
 HOLD_EVERY = 60.0
-# host.usb_mode and host.kernel_probe answer first and reboot this much later.
+# host.reboot, host.usb_mode and host.kernel_probe answer first and reboot this much later.
 REBOOT_AFTER = 2.0
 LOADER_REBOOT = ("systemctl", "--no-block", "--reboot-argument=loader", "reboot")
 # One start of the kernel on recovery: U-Boot sets the mode back to normal before the kernel starts, so any later
@@ -145,8 +146,8 @@ class Host:
         self._setup_until = None
         self.requests = queue.Queue(maxsize=MAX_WAITING)
         self.rebooting = False
-        # The last reboot of host.usb_mode and of host.kernel_probe that failed: {t, error}, None after a new try.
-        self.reboot_failed = {"usb_mode": None, "kernel_probe": None}
+        # The last try of each that failed: {t, error}, None after a new one.
+        self.reboot_failed = {"usb_mode": None, "kernel_probe": None, "reboot": None}
         self._os = None
         self._shown = None
         self._update_text = None
@@ -171,6 +172,7 @@ class Host:
             "host.confirm_start": self._confirm_start,
             "host.wifi_scan": lambda p: self.wifi.scan(),
             "host.wifi_set": lambda p: self.wifi.set(p.get("ssid"), p.get("password"), p.get("hidden", False)),
+            "host.reboot": self._reboot_mower,
             "host.usb_mode": self._usb_mode,
             "host.kernel_probe": self._kernel_probe,
             "host.ssh": self._ssh,
@@ -411,7 +413,7 @@ class Host:
         if not isinstance(params, dict):
             raise Invalid("params has to be an object")
         if self.rebooting:
-            raise Refused("BUSY", "the mower reboots into the USB mode")
+            raise Refused("BUSY", "the mower restarts")
         if method.startswith("update.") and isinstance(params.get("app_version"), str):
             self.updater.remember_app(params["app_version"])
         result = self._methods[method](params)
@@ -588,6 +590,12 @@ class Host:
 
     def _tron(self):
         return kernel.is_tron(self.paths, self.updater.platform())
+
+    # The whole mower anew, through the gate of host.usb_mode. The host gives the hold back once the OS runs again.
+    def _reboot_mower(self, params):
+        self.updater.refuse_restart()
+        self._reboot_soon("reboot", REBOOT)
+        return {"rebooting": True}
 
     # Tron only: through the gate (hold_for_reboot), then a reboot into the loader mode of U-Boot, where the PC program
     # reaches the mower over USB. The answer goes out before the reboot.

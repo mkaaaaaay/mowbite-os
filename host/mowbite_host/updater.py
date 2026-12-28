@@ -736,6 +736,13 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     def _gate_pause(self):
         self._abort.wait(GATE_EVERY)
 
+    # host.reboot: refused while the next start counts for a system or a kernel on trial, or a board is not finished.
+    def refuse_restart(self):
+        self._refuse_firmware_hold()
+        if trial.active(self.paths):
+            raise Refused("BUSY", "the first installation is still on trial")
+        self._refuse_on_trial(self._kernel_look(fresh=True) or {})
+
     # The gate of host.usb_mode, judged once without waiting: an OS that runs idles without an emergency, on its
     # contacts or not, and grants the hold, so nothing starts the wheels or the blade until the reboot. The hold stays;
     # release_hold() gives it back when the reboot fails.

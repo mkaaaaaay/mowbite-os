@@ -155,16 +155,20 @@ class BaseUpdates:
     def _halted_for_base(self):
         return not self._os_answers() and gate.halt_reason(self.paths) == gate.NEEDS_BASE
 
+    # A restart would use up a start of the base system or the kernel on trial. kernels: what kernel-write tells.
+    def _refuse_on_trial(self, kernels):
+        if self._base_on_trial():
+            raise Refused("BUSY", "the base system that runs is on trial")
+        selection = kernels.get("selection")
+        if self._kernel_probe() or isinstance(selection, dict) and selection.get("confirmed") is False:
+            raise Refused("BUSY", "a kernel is on trial")
+
     def _base_ready(self, confirm, halted=False):
         seen = self._base_look(fresh=True) if base.takes_updates(self.paths) else None
         if seen is None:
             raise Refused("UNSUPPORTED", "this mower takes no base system over the app")
-        if self._base_on_trial():
-            raise Refused("BUSY", "the base system that runs is on trial")
         kernels = self._kernel_look(fresh=True) or {}
-        selection = kernels.get("selection")
-        if self._kernel_probe() or isinstance(selection, dict) and selection.get("confirmed") is False:
-            raise Refused("BUSY", "a kernel is on trial")
+        self._refuse_on_trial(kernels)
         self._refuse_open_switches(kernels)
         if not halted:
             self._refuse_firmware_hold()

@@ -716,6 +716,85 @@ class UsbModeTest(CallsBase):
         self.assertIsNone(self.host.host_status()["usb_mode_failed"])
 
 
+class RebootTest(CallsBase):
+    """host.reboot: the whole mower anew, through the gate of host.usb_mode."""
+
+    def setUp(self):
+        super().setUp()
+        self.install()
+        self.commands.on(list(service.REBOOT), (0, "", ""))
+        self.fake.holds.clear()
+        self.after = service.REBOOT_AFTER
+        service.REBOOT_AFTER = 0.05
+
+    def tearDown(self):
+        service.REBOOT_AFTER = self.after
+        super().tearDown()
+
+    def reboot(self):
+        return self.answer("host.reboot")
+
+    def rebooted(self):
+        time.sleep(0.3)
+        return self.commands.ran(*service.REBOOT) != []
+
+    def refused(self, reason):
+        self.assertEqual(self.reboot()["error"]["data"]["reason"], reason)
+        self.assertFalse(self.rebooted())
+        self.assertFalse(self.host.rebooting)
+
+    def test_idle_with_the_hold_also_off_the_contacts_and_on_any_platform(self):
+        self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=nx60i\n")
+        self.fake.session(charging=False)
+        self.assertEqual(self.reboot()["result"], {"rebooting": True})
+        self.assertTrue(self.rebooted())
+        self.assertTrue(os.path.exists(self.paths.hold))
+        self.assertEqual(self.answer("update.status")["error"]["data"]["reason"], "BUSY")
+
+    def test_refused_while_it_works_in_an_emergency_or_without_the_hold(self):
+        self.fake.session(state="MOWING")
+        self.refused("BUSY")
+        self.fake.session(emergency=True)
+        self.refused("EMERGENCY")
+        self.fake.session()
+        self.fake.grant = False
+        self.refused("NO_HOLD")
+
+    def test_refused_during_the_first_installation(self):
+        self.write(self.paths.trial, "")
+        self.refused("BUSY")
+        self.assertEqual(self.fake.holds, [])
+
+    # Its next start would go back to the system before.
+    def test_refused_while_a_base_system_is_on_trial(self):
+        self.updater._base_seen = {"running": {"id": "a"}, "trial": {"id": "a"}}
+        self.refused("BUSY")
+        self.assertEqual(self.fake.holds, [])
+
+    def test_refused_while_a_kernel_is_on_trial(self):
+        selection = {"release": "6.12.1-mowbite", "confirmed": False}
+        self.updater._kernel_look = lambda fresh=False: {"selection": selection}
+        self.refused("BUSY")
+        self.assertEqual(self.fake.holds, [])
+        selection["confirmed"] = True
+        self.assertEqual(self.reboot()["result"], {"rebooting": True})
+
+    def test_refused_while_a_board_is_not_finished(self):
+        self.write(self.paths.firmware_hold, "{}")
+        self.refused("FIRMWARE_LOCKED")
+
+    def test_a_failure_gives_the_hold_back_and_is_shown(self):
+        self.assertIsNone(self.host.host_status()["reboot_failed"])
+        self.commands.on(list(service.REBOOT), (1, "", "Access denied"))
+        with redirect_stdout(StringIO()):
+            self.assertEqual(self.reboot()["result"], {"rebooting": True})
+            self.assertTrue(self.rebooted())
+        self.assertFalse(os.path.exists(self.paths.hold))
+        self.assertFalse(self.host.rebooting)
+        self.host.look()
+        self.assertEqual(self.published.last(service.HOST_STATUS)[1]["reboot_failed"]["error"], "Access denied")
+
+
 KERNEL_RULES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "platform", "tron", "kernel")
 ITB = b"FIT image of the kernel on trial" * 100
 

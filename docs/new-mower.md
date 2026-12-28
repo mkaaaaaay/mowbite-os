@@ -788,6 +788,9 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
   the access point up until the deadline in `/run/mowbite/setup-ap.until` and removes the file on exit. No traffic is
   routed through it: the unit disables IPv4 and IPv6 forwarding, keeps both off while active, and tears down the access
   point if that fails (Tron: `mowbite-setup-ap.service`).
+- **Restart from the app:** `host.reboot` restarts the whole computer through the gate of an update, without the charging
+  contacts. Nothing to do for the platform, but its boards may stay powered meanwhile: measure that the wheels and the
+  blade stay still from the last command of the driver to its first one after the start.
 - **Wi-Fi repeater:** A second Wi-Fi interface repeats the home network, configured in `/usr/lib/mowbite/hotspot.conf`
   (`unit`, `iface`, `uplink_wifi`; optional `hot_c`, 40 to 100 °C, default 70; requires a thermal zone). The host
   configures the firewall (`nftables.py`), and the platform unit enforces:
