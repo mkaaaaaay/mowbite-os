@@ -16,7 +16,7 @@ RUN --mount=type=bind,source=docker/fastdds,target=/tmp/fastdds \
 # The MowBite Planner (own process of the stack) at a fixed commit of its branch os-pin, taken from a local clone:
 #   docker buildx build --load --build-context planer=<clone of mowbite-planner> -f docker/dev.Dockerfile ...
 # Source it after ROS: . /opt/ros/jazzy/setup.bash && . /opt/mowbite_planner/setup.bash
-ARG PLANNER_COMMIT=911f60a0da55258026e139eaf64f430deaa80f1e
+ARG PLANNER_COMMIT=c5884539fadd446012319abf4530b63a93fe03c0
 RUN --mount=type=bind,from=planer,target=/src/planer \
     git init -q /tmp/planner && cd /tmp/planner \
  && git -c safe.directory='*' fetch -q --depth 1 /src/planer "$PLANNER_COMMIT" \

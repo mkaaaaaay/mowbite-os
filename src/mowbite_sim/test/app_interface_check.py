@@ -1121,12 +1121,15 @@ if args.target == "mowbite-os" and offers("planner.settings"):
                                    "obstacles": []}, rid, 30) or {}).get("result") or {}
         return sum(p["pose_index"][-1] + 1 for p in res.get("paths", []) if p["is_outline"])
 
+    # With auto_layout the planner picks the loops itself.
+    rpc("planner.settings.set", {"auto_layout": False}, "19", 10)
     before = outline_poses("14")
     rpc("planner.settings.set", {"perimeter_passes": 1}, "15", 10)
     fewer = outline_poses("16")
     rpc("planner.settings.set", {"perimeter_passes": None}, "17", 10)
     check("planner.settings perimeter_passes counts for a plan of mowing.plan", 0 < fewer < before
           and outline_poses("18") == before, f"3 passes {before} poses, 1 pass {fewer}")
+    rpc("planner.settings.set", {"auto_layout": None}, "20", 10)
 
 for params, message in ((None, "parameters must be an object"), ({"area_id": "nobody"}, "no mowing area with id: nobody"),
                         ({"area_id": "tree"}, "no mowing area with id: tree"),
