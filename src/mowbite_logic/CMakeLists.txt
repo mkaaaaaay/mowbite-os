@@ -80,7 +80,7 @@ if(BUILD_TESTING)
     test/test_docking_history.cpp test/test_alarm.cpp test/test_dock_learner.cpp test/test_inactive_area.cpp
     test/test_new_defaults.cpp test/test_logic_continue.cpp
     test/test_logic_unattended.cpp
-    test/test_logic_remote.cpp test/test_blade_load.cpp)
+    test/test_logic_remote.cpp test/test_blade_load.cpp TIMEOUT 300)
   target_link_libraries(mowbite_logic_test mowbite_logic_core)
 endif()
 

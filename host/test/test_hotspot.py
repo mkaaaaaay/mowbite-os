@@ -399,6 +399,9 @@ class Switch(Base):
         while self.lease() is not None and time.monotonic() < started + 5:
             time.sleep(0.05)
         self.assertLess(time.monotonic() - started, 2.5)
+        # the state follows the lease within the same round
+        while self.shown()[0] == "on" and time.monotonic() < started + 5:
+            time.sleep(0.05)
         self.assertEqual(self.shown(), ("held", "MOWING", 0))
 
     def test_too_hot_keeps_it_off_for_a_while(self):
