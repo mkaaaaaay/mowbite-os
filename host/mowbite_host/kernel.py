@@ -43,9 +43,13 @@ def is_tron(paths, platform):
         return False
 
 
+def kind_of(release):
+    return "mowbite" if release.endswith("-mowbite") else "vendor"
+
+
 def kernel(paths):
     release = (files.read_text(paths.osrelease) or "").strip()
-    return {"release": release, "kind": "mowbite" if release.endswith("-mowbite") else "vendor"}
+    return {"release": release, "kind": kind_of(release)}
 
 
 # The rule files come with the host and stay until its next start.
@@ -109,7 +113,7 @@ def proof(paths, challenge, shown):
     return None if challenge is None else trial.proof(paths, f"{challenge}:{canonical(shown)}")
 
 
-# {feature: reason} of the features the running kernel lacks, for the app to leave out.
+# {feature: reason} of the features a kernel of that kind lacks, for the app to leave out.
 def features_off(paths, kind):
     return {name: need["reason"] for name, need in sorted(_features(paths.kernel_features).items())
             if isinstance(need, dict) and need.get("kernel") in KINDS and need["kernel"] != kind

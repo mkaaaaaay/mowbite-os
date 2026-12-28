@@ -156,6 +156,8 @@ class KernelUpdates:
         return {"id": KERNEL, "name": NAME, "running": self._info(seen.get("running"), {}),
                 "available": self._available(KERNEL, self.platform()),
                 "previous": None if on_boot else self._info(seen["boot"], {}),
+                "previous_features_off": {} if on_boot else kernel.features_off(self.paths,
+                                                                                kernel.kind_of(seen["boot"])),
                 "installed_at": entry["installed_at"], "crashes_since_install": entry["crashes_since_install"],
                 "auto": False, "kind": kernel.kernel(self.paths)["kind"], "slot": kernel.slot(seen),
                 "vendor_exit": seen.get("vendor_exit") is True,

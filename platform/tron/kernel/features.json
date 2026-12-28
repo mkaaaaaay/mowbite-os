@@ -1,4 +1,7 @@
 {
- "watchdog_reboot": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
- "cellular_vpn": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"}
+ "cellular": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "cellular_vpn": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "remote": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "repeater": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"},
+ "watchdog_reboot": {"kernel": "mowbite", "reason": "KERNEL_VENDOR"}
 }

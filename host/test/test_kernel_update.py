@@ -22,6 +22,7 @@ from mowbite_host import Refused, bundle, cli, compat, files, installer, kernel,
 from test_updater import A, B, Base, FakeOs  # noqa: E402
 
 PLATFORM = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "platform", "tron", "rootfs")
+KERNEL_RULES = os.path.join(PLATFORM, "..", "kernel")
 K11, K12, K13 = "6.12.69-11-mowbite", "6.12.69-12-mowbite", "6.12.69-13-mowbite"
 VENDOR = "5.10.209"
 
@@ -294,7 +295,8 @@ class OfferTest(KernelBase):
             "id": "kernel", "name": "MowBite Kernel", "running": {"revision": K11, "date": None, "version": None},
             "available": {"revision": K12, "date": None, "min_app": None, "version": None, "blocked": None,
                           "from": "inbox", "news": False},
-            "previous": None, "installed_at": None, "crashes_since_install": 0, "auto": False, "kind": "mowbite",
+            "previous": None, "previous_features_off": {}, "installed_at": None, "crashes_since_install": 0,
+            "auto": False, "kind": "mowbite",
             "slot": "boot", "vendor_exit": True, "fallback": None, "restart": None,
             "times": {key: limits[key] for key in ("expected_s", "guide_after_s", "battery_after_s", "check_s")}})
 
@@ -1914,9 +1916,11 @@ class RollbackTest(KernelBase):
     def test_a_kernel_from_recovery_without_its_selection_still_shows_and_goes_back(self):
         self.on_recovery()
         self.tron.selection = None
+        self.paths.kernel_features = os.path.join(KERNEL_RULES, "features.json")
         self.updater.check(fetch=True)
         shown = self.shown()
-        self.assertEqual((shown["slot"], shown["previous"]["revision"]), ("recovery", K11))
+        self.assertEqual((shown["slot"], shown["previous"]["revision"], shown["previous_features_off"]),
+                         ("recovery", K11, {}))
         self.package(K13)
         self.updater.check(fetch=True)
         with self.assertRaises(Refused) as refused:
@@ -2178,14 +2182,15 @@ class VendorTest(KernelBase):
         super().setUp()
         self.tron.boot = self.tron.running = VENDOR
         self.write(self.paths.osrelease, VENDOR + "\n")
+        self.paths.kernel_features = os.path.join(KERNEL_RULES, "features.json")
         self.updater = self.host()
 
     def test_every_mowbite_kernel_is_newer(self):
         self.package("6.12.69-1-mowbite")
         self.updater.check(fetch=True)
         shown = self.shown()
-        self.assertEqual((shown["running"]["revision"], shown["kind"], shown["slot"], shown["previous"]),
-                         (VENDOR, "vendor", "boot", None))
+        self.assertEqual((shown["running"]["revision"], shown["kind"], shown["slot"], shown["previous"],
+                          shown["previous_features_off"]), (VENDOR, "vendor", "boot", None, {}))
         self.assertEqual(shown["available"]["revision"], "6.12.69-1-mowbite")
 
     def test_confirmed_and_back_again(self):
@@ -2194,6 +2199,9 @@ class VendorTest(KernelBase):
         self.assertEqual(self.settle()["result"], "installed")
         shown = self.shown()
         self.assertEqual((shown["kind"], shown["slot"], shown["previous"]["revision"]), ("mowbite", "recovery", VENDOR))
+        # Its nf_tables and TUN are missing: neither the rules of the repeater and the modem nor a tunnel.
+        self.assertEqual(shown["previous_features_off"], dict.fromkeys(
+            ("cellular", "cellular_vpn", "remote", "repeater", "watchdog_reboot"), "KERNEL_VENDOR"))
         self.updater.rollback_kernel(confirm=True)
         self.updater.join()
         self.restart()

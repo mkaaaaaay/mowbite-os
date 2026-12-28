@@ -729,7 +729,9 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
 5. Define `checks.json` for the installer's trial boot: include only paths present when a driver is bound and
    subsystems powered at boot across all hardware variants, naming devices at their driver paths. Currently `pack.sh`
    reads `checks.json`, `features.json` and `update.json` only from `platform/tron/kernel/`; another platform needs its
-   own path wired up there first. The installer puts the modules of that kernel and a note naming it
+   own path wired up there first. `features.json` names every feature one of the two kernels lacks, for the app to leave
+   out (Tron: the vendor kernel has neither `nf_tables` nor `TUN`, so no repeater, modem or remote access).
+   The installer puts the modules of that kernel and a note naming it
    (`/etc/mowbite/kernel-trial.json`) into the pack of the base image, which takes those two and no other kernel
    (`unpack`). The line `kernel` after the empty mark of the reserved pack file says that a base image does so; without
    it the installer offers no kernel. Both sides test against the same sample, `platform/tron/rootfs/pack-with-kernel`:

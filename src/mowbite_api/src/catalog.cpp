@@ -708,6 +708,10 @@ Field UpdateKernel() {
       {Text("id", "Always kernel", true, {"kernel"}), Text("name", "Its name to show"),
        Revision("running", "The kernel that runs"), Available(),
        Revision("previous", "Where update.rollback goes: the fixed kernel; null while it runs"),
+       Open(Object("previous_features_off",
+                   "What the mower lacks after update.rollback, as features_off of mowbite/host/status tells it of the "
+                   "running kernel, for the dialog before it; {} while the fixed kernel runs and when it lacks nothing",
+                   {}, false)),
        Time("installed_at", "When the kernel of the app was confirmed, null on the fixed kernel"),
        Integer("crashes_since_install", "Crashes of the kernel since then"),
        Bool("auto", "Always false: update.set_auto never reaches the kernel, it is never installed by itself"),
@@ -2612,8 +2616,9 @@ const std::vector<Method>& Methods() {
        "(/etc/mowbite/kernel-trial.json), UNSUPPORTED on other mowers, BUSY while a kernel of the app is selected "
        "or its update waits for its result (they share recovery). A restart that fails gives the hold back and "
        "shows as kernel_probe_failed {t (unix s), error} in mowbite/host/status until the next try. kernel {release, "
-       "kind}, kernel_checks and features_off {feature: reason} (what the app leaves out, reason KERNEL_VENDOR) in "
-       "mowbite/host/status tell the running kernel on a Tron, null, {} and {} elsewhere",
+       "kind}, kernel_checks ({} under the kernel of the vendor) and features_off {feature: reason} (what the app "
+       "leaves out, reason KERNEL_VENDOR) in mowbite/host/status tell the running kernel on a Tron, null, {} and {} "
+       "elsewhere",
        NoParams(), Object("result", "Answered before the restart", {Bool("rebooting", "Always true")}), kHostOffered},
       {"host.ssh", "mowbite_host",
        "SSH of the owner, off from the start: on with a password of root, or off. A new password needs no old one; "
