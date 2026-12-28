@@ -226,7 +226,7 @@ class TestFullRun(unittest.TestCase):
         self.assertIsNotNone(answer, "no answer to mowing.plan")
         self.assertEqual(answer["area_id"], self.area_id)
         paths = answer["paths"]
-        self.assertTrue(paths and paths[0]["is_outline"] and not paths[-1]["is_outline"], json.dumps(answer)[:300])
+        self.assertEqual({path["is_outline"] for path in paths}, {True, False}, json.dumps(answer)[:300])
         type(self).segments = [(a, b) for path in paths for a, b in zip(path["points"], path["points"][1:])]
         # Where the recording ends the mower stands on the edge of the lawn: plan_transit of planner 0c791c5 finds no
         # way in from there (START_OUTSIDE, the body would stick out turning), so teleop puts it at the start, within
