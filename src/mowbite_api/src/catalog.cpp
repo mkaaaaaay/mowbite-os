@@ -2824,6 +2824,8 @@ const std::vector<SensorEntry>& Sensors() {
       {"drive_right_temp", "Right Drive Temp", "deg.C", false, "logic", "Temperature of the right motor board",
        "om_right_esc_temp", "Right ESC Temp"},
       {"battery_temp", "Battery Temp", "deg.C", false, "logic", "Temperature of the battery from its BMS"},
+      {"cpu_percent", "CPU Usage", "%", false, "bridge",
+       "How busy all CPU cores together were over the last 5 s, as cpu_percent of system.stats"},
       {"os_correction_age", "RTK Correction Age", "s", false, "gnss", "Age of the last RTK correction"},
       {"os_ntrip_state", "NTRIP", "", true, "ntrip", "State of the connection to the caster"},
       {"os_obstacle_sight", "Obstacle Sight", "", true, "obstacles",

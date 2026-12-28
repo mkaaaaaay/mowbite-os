@@ -6,6 +6,7 @@
 #include <cctype>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -29,6 +30,7 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <std_msgs/msg/string.hpp>
 
+#include "mowbite_api/catalog.h"
 #include "mowbite_bridge/bridge_core.h"
 #include "mowbite_bridge/event_builder.h"
 #include "mowbite_bridge/event_log.h"
@@ -70,10 +72,12 @@ constexpr auto kSavePeriod = 30s;
 constexpr auto kRestartNoteDelay = 1s;
 constexpr auto kProvidersPeriod = 1s;
 constexpr auto kTickPeriod = 250ms;
-// What cpu_percent of system.stats is taken over.
+// What cpu_percent of system.stats and the sensor of that name are taken over.
 constexpr auto kCpuPeriod = 5s;
 constexpr char kMethodsTopic[] = "bridge/rpc/methods";
 constexpr char kSensorInfoTopic[] = "bridge/sensor_info";
+constexpr char kSensorValueTopic[] = "bridge/sensor_value";
+constexpr char kCpuSensor[] = "cpu_percent";
 constexpr char kActionsTopic[] = "bridge/actions";
 constexpr int kReachableTimeoutMs = 1000;
 // The account of the bridge at the internal listener of the login (FP56); its key is in mqtt_key_file.
@@ -119,6 +123,20 @@ std::string ProviderName(const Bytes& gid) {
 std::optional<double> Limit(double value) {
   if (std::isfinite(value)) return value;
   return std::nullopt;
+}
+
+msg::SensorSpec CpuSensor() {
+  const mowbite_api::SensorEntry& entry = *mowbite_api::FindSensor(kCpuSensor);
+  msg::SensorSpec spec;
+  spec.id = entry.id;
+  spec.name = entry.name;
+  spec.unit = entry.unit;
+  spec.kind = msg::SensorSpec::KIND_NUMBER;
+  spec.meaning = msg::SensorSpec::MEANING_UNKNOWN;
+  spec.min = 0;
+  spec.max = 100;
+  spec.critical_low = spec.critical_high = std::numeric_limits<double>::quiet_NaN();
+  return spec;
 }
 
 SensorDescription Describe(const msg::SensorSpec& spec) {
@@ -293,7 +311,7 @@ class BridgeNode : public rclcpp::Node {
                                      text_sensors_[m.id] = m.kind == msg::SensorSpec::KIND_TEXT;
                                      core_.OnSensor(Describe(m), provider);
                                    });
-    Subscribe<msg::SensorValue>("bridge/sensor_value", rclcpp::QoS(100), [this](const msg::SensorValue& m) {
+    Subscribe<msg::SensorValue>(kSensorValueTopic, rclcpp::QoS(100), [this](const msg::SensorValue& m) {
       const auto known = text_sensors_.find(m.sensor_id);
       const bool text = known != text_sensors_.end() && known->second;
       core_.OnSensorValue(m.sensor_id, text ? Json(m.text) : Json(m.value), WallNow());
@@ -370,8 +388,12 @@ class BridgeNode : public rclcpp::Node {
         ExpireStops();
       });
     });
+    // Sent as the sensors of the other nodes are, so mowbite_stats keeps its history too.
+    sensor_info_pub_ = create_publisher<msg::SensorSpec>(kSensorInfoTopic, Latched(1));
+    sensor_value_pub_ = create_publisher<msg::SensorValue>(kSensorValueTopic, 10);
+    sensor_info_pub_->publish(CpuSensor());
     cpu_use_.Sample();
-    cpu_timer_ = create_wall_timer(kCpuPeriod, [this] { Locked("cpu", [&] { cpu_use_.Sample(); }); });
+    cpu_timer_ = create_wall_timer(kCpuPeriod, [this] { Locked("cpu", [&] { SampleCpu(); }); });
     restart_timer_ = create_wall_timer(kRestartNoteDelay, [this] {
       restart_timer_->cancel();
       ReportRestart();
@@ -492,6 +514,15 @@ class BridgeNode : public rclcpp::Node {
    private:
     BridgeNode& node_;
   };
+
+  void SampleCpu() {
+    cpu_use_.Sample();
+    if (!cpu_use_.percent()) return;
+    msg::SensorValue value;
+    value.sensor_id = kCpuSensor;
+    value.value = *cpu_use_.percent();
+    sensor_value_pub_->publish(value);
+  }
 
   // A store that cannot be written is told once, and once more when it works again.
   void Written(const char* what, bool ok, bool* failed) {
@@ -826,6 +857,8 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr save_timer_;
   rclcpp::TimerBase::SharedPtr providers_timer_;
   rclcpp::TimerBase::SharedPtr tick_timer_;
+  rclcpp::Publisher<msg::SensorSpec>::SharedPtr sensor_info_pub_;
+  rclcpp::Publisher<msg::SensorValue>::SharedPtr sensor_value_pub_;
   rclcpp::TimerBase::SharedPtr cpu_timer_;
   CpuUse cpu_use_;
   rclcpp::TimerBase::SharedPtr restart_timer_;

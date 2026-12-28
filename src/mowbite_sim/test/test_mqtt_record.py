@@ -181,3 +181,9 @@ class TestMqttRecord(unittest.TestCase):
         lost, added = additions(reference, record)
         print("added since the recording:\n  " + "\n  ".join(added or ["nothing"]), file=sys.stderr)
         self.assertEqual(lost, [])
+
+    def test_2_the_cpu_use_has_a_history(self):
+        def points():
+            sensors = self.rpc("sensors.history", {"sensor_ids": ["cpu_percent"]}).get("sensors", [])
+            return sensors[0]["points"] if sensors else []
+        self.assertTrue(wait_until(points, 20, poll=1.0), "no points of cpu_percent")

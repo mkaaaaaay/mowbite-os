@@ -185,6 +185,17 @@ class TestBridgeMqtt5(unittest.TestCase):
         self.assertLessEqual(stats["disk_free"], stats["disk_total"])
         self.assertGreaterEqual(stats["cpus"], 1)
 
+    def test_1_cpu_use_is_a_sensor(self):
+        def sent(topic):
+            with self.listener.lock:
+                return [p for t, p, _ in self.listener.got if t == topic]
+        value = wait_for(lambda: sent("sensors/cpu_percent/data"), 15)
+        self.assertTrue(value, "no cpu_percent")
+        self.assertTrue(0 <= float(value[-1]) <= 100, value[-1])
+        info = {i["sensor_id"]: i for i in json.loads(sent("sensor_infos/json")[-1])}["cpu_percent"]
+        self.assertEqual((info["sensor_name"], info["unit"], info["value_type"]), ("CPU Usage", "%", "DOUBLE"))
+        self.assertEqual((info["has_min_max"], info["min_value"], info["max_value"]), (1, 0, 100))
+
     def test_2_answer_only_to_the_response_topic_with_correlation(self):
         correlation = b"\x00\x01corr\xff"
         ask(self.five, "rpc.ping", "same", "rpc/response/five", correlation)
