@@ -740,7 +740,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     def refuse_restart(self):
         self._refuse_firmware_hold()
         if trial.active(self.paths):
-            raise Refused("BUSY", "the first installation is still on trial")
+            raise Refused("BUSY", "the first installation is still on trial", state="INSTALL_TRIAL")
         self._refuse_on_trial(self._kernel_look(fresh=True) or {})
 
     # The gate of host.usb_mode, judged once without waiting: an OS that runs idles without an emergency, on its
@@ -758,7 +758,14 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         if why is None and active and not still:
             why = self._ask_hold(False, contacts=False)
         if why is not None:
-            raise Refused(why[0], why[1])
+            raise Refused(why[0], why[1], **self._told_with(why))
+
+    # The fields of the catalog for a closed gate: when the plan starts, what MowBite OS does.
+    def _told_with(self, why):
+        if len(why) > 2:
+            return {"at": why[2]}
+        session = gate.session_of_this_boot(self.paths) if why[0] == "BUSY" else None
+        return {"state": session["state"]} if session and gate.unrest(session) and session.get("state") else {}
 
     def release_hold(self):
         self._release_hold()

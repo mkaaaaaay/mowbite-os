@@ -158,10 +158,10 @@ class BaseUpdates:
     # A restart would use up a start of the base system or the kernel on trial. kernels: what kernel-write tells.
     def _refuse_on_trial(self, kernels):
         if self._base_on_trial():
-            raise Refused("BUSY", "the base system that runs is on trial")
+            raise Refused("BUSY", "the base system that runs is on trial", state="BASE_TRIAL")
         selection = kernels.get("selection")
         if self._kernel_probe() or isinstance(selection, dict) and selection.get("confirmed") is False:
-            raise Refused("BUSY", "a kernel is on trial")
+            raise Refused("BUSY", "a kernel is on trial", state="KERNEL_TRIAL")
 
     def _base_ready(self, confirm, halted=False):
         seen = self._base_look(fresh=True) if base.takes_updates(self.paths) else None

@@ -2589,10 +2589,11 @@ const std::vector<Method>& Methods() {
        "Restarts the whole mower, not only MowBite OS (host.restart_os). Through the gate of host.usb_mode: a running "
        "MowBite OS idles without an emergency (EMERGENCY: release it first) and grants its hold, so wheels and blade "
        "stay off until it runs again; an update that has not begun its switch ends for it (result aborted), during a "
-       "switch HOLD. BUSY while the first installation, a base system or a kernel is on trial, FIRMWARE_LOCKED while "
-       "the firmware of a board is not finished. The mower goes offline about 2 s after the answer. A restart that "
-       "fails gives the hold back and shows as reboot_failed {t (unix s), error} in mowbite/host/status until the "
-       "next try",
+       "switch HOLD. BUSY names in state what the mower does, or INSTALL_TRIAL, BASE_TRIAL or KERNEL_TRIAL while the "
+       "next start counts for the first installation, a base system or a kernel on trial; SCHEDULED_START names in at "
+       "when the plan starts; FIRMWARE_LOCKED while the firmware of a board is not finished. The mower goes offline "
+       "about 2 s after the answer and is back once boot_id in mowbite/host/status is another one. A restart that "
+       "fails gives the hold back and shows as reboot_failed {t (unix s), error} there until the next try",
        NoParams(), Object("result", "Answered before the restart", {Bool("rebooting", "Always true")}), kHostOffered},
       {"host.usb_mode", "mowbite_host",
        "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back "

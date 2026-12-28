@@ -40,7 +40,7 @@ def off(paths, started):
     return None
 
 
-def _boot_id(paths):
+def boot_id(paths):
     try:
         with open(paths.boot_id) as f:
             return f.read().strip()
@@ -51,7 +51,7 @@ def _boot_id(paths):
 # os-session.json when the OS wrote it in this boot, else None.
 def session_of_this_boot(paths):
     session = files.read_json(paths.session)
-    boot = _boot_id(paths)
+    boot = boot_id(paths)
     if session is None or not boot or session.get("boot_id") != boot:
         return None
     return session

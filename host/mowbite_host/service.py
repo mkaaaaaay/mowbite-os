@@ -200,7 +200,8 @@ class Host:
             })
 
     def host_status(self):
-        return {"schema": SCHEMA, "online": True, "t": int(time.time()), "methods": list(self.methods), "os": self._os,
+        return {"schema": SCHEMA, "online": True, "t": int(time.time()), "boot_id": gate.boot_id(self.paths),
+                "methods": list(self.methods), "os": self._os,
                 "trial": trial.active(self.paths), "wifi": self.wifi.status(),
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),

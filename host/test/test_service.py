@@ -738,10 +738,23 @@ class RebootTest(CallsBase):
         time.sleep(0.3)
         return self.commands.ran(*service.REBOOT) != []
 
-    def refused(self, reason):
-        self.assertEqual(self.reboot()["error"]["data"]["reason"], reason)
+    def refused(self, reason, **fields):
+        data = self.reboot()["error"]["data"]
+        self.assertEqual((data["reason"], {k: v for k, v in data.items() if k in ("state", "at")}), (reason, fields))
         self.assertFalse(self.rebooted())
         self.assertFalse(self.host.rebooting)
+
+    # The app tells a restart from a loss of the WLAN by it.
+    def test_the_status_names_the_start(self):
+        self.write(self.paths.boot_id, "b1\n")
+        self.assertEqual(self.host.host_status()["boot_id"], "b1")
+        self.write(self.paths.boot_id, "b2\n")
+        self.assertEqual(self.host.host_status()["boot_id"], "b2")
+
+    def test_a_plan_that_starts_soon_is_named(self):
+        self.fake.grant = False
+        self.fake.request_hold = lambda seconds: {"scheduled_start": True, "next_start": 1700000000}
+        self.refused("SCHEDULED_START", at=1700000000)
 
     def test_idle_with_the_hold_also_off_the_contacts_and_on_any_platform(self):
         self.write(self.paths.env_files[1], "MOWBITE_PLATFORM=nx60i\n")
@@ -753,7 +766,7 @@ class RebootTest(CallsBase):
 
     def test_refused_while_it_works_in_an_emergency_or_without_the_hold(self):
         self.fake.session(state="MOWING")
-        self.refused("BUSY")
+        self.refused("BUSY", state="MOWING")
         self.fake.session(emergency=True)
         self.refused("EMERGENCY")
         self.fake.session()
@@ -762,19 +775,19 @@ class RebootTest(CallsBase):
 
     def test_refused_during_the_first_installation(self):
         self.write(self.paths.trial, "")
-        self.refused("BUSY")
+        self.refused("BUSY", state="INSTALL_TRIAL")
         self.assertEqual(self.fake.holds, [])
 
     # Its next start would go back to the system before.
     def test_refused_while_a_base_system_is_on_trial(self):
         self.updater._base_seen = {"running": {"id": "a"}, "trial": {"id": "a"}}
-        self.refused("BUSY")
+        self.refused("BUSY", state="BASE_TRIAL")
         self.assertEqual(self.fake.holds, [])
 
     def test_refused_while_a_kernel_is_on_trial(self):
         selection = {"release": "6.12.1-mowbite", "confirmed": False}
         self.updater._kernel_look = lambda fresh=False: {"selection": selection}
-        self.refused("BUSY")
+        self.refused("BUSY", state="KERNEL_TRIAL")
         self.assertEqual(self.fake.holds, [])
         selection["confirmed"] = True
         self.assertEqual(self.reboot()["result"], {"rebooting": True})

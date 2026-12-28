@@ -513,14 +513,14 @@ class OneAtATimeTest(BaseBase):
         self.refused(lambda: self.updater.start_base(confirm=True), "BUSY")
         os.remove(self.paths.trial)
         self.write(self.paths.kernel_probe_mark, json.dumps({"release": VENDOR}))
-        self.refused(lambda: self.updater.start_base(confirm=True), "BUSY")
+        self.refused(lambda: self.updater.start_base(confirm=True), "BUSY", state="KERNEL_TRIAL")
         os.remove(self.paths.kernel_probe_mark)
         self.tron.boot = self.tron.running = K11
         self.write(self.paths.osrelease, K11 + "\n")
         self.updater = self.host()
         self.updater.check(fetch=True)
         self.tron.selection = {"release": K12, "left": 1, "confirmed": False}
-        self.refused(lambda: self.updater.start_base(confirm=True), "BUSY")
+        self.refused(lambda: self.updater.start_base(confirm=True), "BUSY", state="KERNEL_TRIAL")
 
     def test_no_kernel_while_a_base_system_waits_and_none_is_judged(self):
         self.tron.boot = self.tron.running = K11
