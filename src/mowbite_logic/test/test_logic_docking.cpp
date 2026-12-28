@@ -1638,22 +1638,138 @@ TEST(Docking, AContactWhileWaitingForAPositionChecksTheCharge) {
   EXPECT_FALSE(Find(events, "DOCKING_FAILED"));
 }
 
-TEST(Docking, AContactBeforeTheWayOutAfterAFailedLegChecksTheCharge) {
-  TestCore core = OntoTheContacts();
-  // The end of the line with the first raw contact; debounced only after the leg ended.
+// The end of the way onto the station with its first contact, which the driver has not confirmed yet.
+TestCore Settling(const LogicConfig& config = Tron()) {
+  TestCore core = OntoTheContacts(config);
   core.OnHardwareStatus(At(Healthy(false, true), 99.0));
   core.OnPose(PoseAt(-1.0, 0.0, 0.0));
   core.OnDockingLegEnded(LegEnd::kDone, Reason("DONE", "done"));
+  return core;
+}
+
+TEST(Docking, TheEndOfTheLineWaitsForItsContactToSettle) {
+  TestCore core = Settling();
+  EXPECT_TRUE(core.Docking());
+  EXPECT_FALSE(core.FollowerActive());
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_FALSE(core.TakeChargeOff());
+  core.OnHardwareStatus(At(Healthy(false, true), 100.0));
+  EXPECT_FALSE(core.TakeDockingLeg());
+  core.OnHardwareStatus(At(Healthy(true), 100.2));
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_FALSE(core.TakeChargeOff());
+  core.OnHardwareStatus(Charging(101.0));
+  core.OnHardwareStatus(Charging(106.0));
+  EXPECT_TRUE(core.Idle());
+  const auto events = core.TakeEvents();
+  EXPECT_TRUE(Find(events, "DOCKED"));
+  EXPECT_FALSE(Find(events, "DOCKING_RETRY"));
+}
+
+TEST(Docking, ALegThatFailsOnItsContactWaitsForItToSettle) {
+  TestCore core = OntoTheContacts();
+  core.OnHardwareStatus(At(Healthy(false, true), 99.0));
+  core.OnDockingLegEnded(LegEnd::kFailed, Reason("TIMEOUT", "no progress"));
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_FALSE(core.TakeChargeOff());
+  core.OnHardwareStatus(At(Healthy(true), 100.0));
+  core.OnHardwareStatus(Charging(101.0));
+  core.OnHardwareStatus(Charging(106.0));
+  EXPECT_TRUE(Find(core.TakeEvents(), "DOCKED"));
+}
+
+TEST(Docking, AContactThatGoesAtTheEndOfTheLineBacksOffOnce) {
+  TestCore core = Settling();
+  core.OnHardwareStatus(At(Healthy(), 99.5));
+  Take(core, DockingLeg::Kind::kNudge);
+  // Judged once.
+  core.OnHardwareStatus(At(Healthy(), 99.6));
+  EXPECT_FALSE(core.TakeDockingLeg());
+}
+
+TEST(Docking, AContactThatNeverSettlesFailsTheTry) {
+  TestCore core = Settling();
+  core.OnHardwareStatus(At(Healthy(false, true), 103.9));
+  EXPECT_FALSE(core.TakeChargeOff());
+  core.OnHardwareStatus(At(Healthy(false, true), 104.1));
+  EXPECT_TRUE(core.TakeChargeOff());
+  core.OnChargeOff(true, "");
+  Take(core, DockingLeg::Kind::kOut);
+}
+
+TEST(Docking, AnAbortOrEmergencyEndsTheWaitForTheContact) {
+  TestCore aborted = Settling();
+  ASSERT_EQ(aborted.OnAction(kAbort), ActionResult::kDone);
+  EXPECT_TRUE(aborted.Idle());
+  // Nothing of it is left for the next docking.
+  aborted.OnHardwareStatus(At(Healthy(), 99.5));
+  CompleteJob(aborted);
+  aborted.OnHardwareStatus(At(Healthy(), 99.6));
+  // This close to the station the next one begins with the way out to the point in front of it.
+  Take(aborted, DockingLeg::Kind::kOut);
+
+  TestCore stopped = Settling();
+  HardwareSnapshot stop = At(Healthy(false, true), 99.5);
+  stop.emergency = true;
+  stop.emergency_reason = kEmergencyLatch | kEmergencyStop;
+  stopped.OnHardwareStatus(stop);
+  EXPECT_TRUE(stopped.Idle());
+  EXPECT_FALSE(stopped.TakeDockingLeg());
+
+  // Without a report of the board nothing is known of the contact.
+  TestCore silent = Settling();
+  HardwareSnapshot lost = At(Healthy(false, true), 99.5);
+  lost.telemetry_ok = false;
+  silent.OnHardwareStatus(lost);
+  EXPECT_FALSE(silent.Docking());
+  silent.OnHardwareStatus(At(Healthy(), 99.7));
+  EXPECT_FALSE(silent.TakeDockingLeg());
+}
+
+TEST(Docking, APoseLostWhileTheContactSettlesWaitsForThePosition) {
+  TestCore core = Settling();
+  core.OnPoseTimeout();
+  core.OnHardwareStatus(At(Healthy(), 99.5));
+  EXPECT_TRUE(core.Docking());
+  EXPECT_FALSE(core.TakeDockingLeg()) << "nothing drives without a position";
+
+  // The contact confirmed meanwhile still counts.
+  TestCore docked = Settling();
+  docked.OnPoseTimeout();
+  docked.OnHardwareStatus(At(Healthy(true), 100.0));
+  docked.OnHardwareStatus(Charging(101.0));
+  docked.OnHardwareStatus(Charging(106.0));
+  EXPECT_TRUE(Find(docked.TakeEvents(), "DOCKED"));
+}
+
+// A contact that settled and brings no charge fails the try once: the leg before it is not judged after it.
+TEST(Docking, ASettledContactWithoutAChargeDrivesOutOnce) {
+  TestCore core = Settling();
+  double t = 100.0;
+  for (; t < 200.0 && !core.TakeChargeOff(); t += 1.0) core.OnHardwareStatus(At(Healthy(true), t));
+  ASSERT_LT(t, 200.0);
+  core.OnChargeOff(true, "");
+  Take(core, DockingLeg::Kind::kOut);
+  core.OnHardwareStatus(At(Healthy(), t));
+  core.OnHardwareStatus(At(Healthy(), t + 1.0));
+  EXPECT_FALSE(core.TakeDockingLeg());
+  EXPECT_TRUE(core.FollowerActive());
+}
+
+TEST(Docking, AContactBeforeTheWayOutAfterAFailedLegChecksTheCharge) {
+  TestCore core = Settling();
+  // Told as unsettled for too long: the way out waits until charging is off.
+  core.OnHardwareStatus(At(Healthy(false, true), 104.1));
   EXPECT_FALSE(core.TakeDockingLeg());
   ASSERT_TRUE(core.TakeChargeOff());
-  core.OnHardwareStatus(At(Healthy(true), 100.0));
+  core.OnHardwareStatus(At(Healthy(true), 105.0));
   EXPECT_TRUE(core.Docking());
   // Charging allowed again; the late answer to "off" changes nothing.
   EXPECT_TRUE(core.TakeChargeOn());
   core.OnChargeOff(true, "");
   EXPECT_FALSE(core.TakeDockingLeg());
-  core.OnHardwareStatus(Charging(101.0));
   core.OnHardwareStatus(Charging(106.0));
+  core.OnHardwareStatus(Charging(111.0));
   EXPECT_TRUE(core.Idle());
   const auto events = core.TakeEvents();
   EXPECT_TRUE(Find(events, "DOCKED"));

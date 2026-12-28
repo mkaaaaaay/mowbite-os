@@ -263,13 +263,14 @@ class LogicCore {
   // the event DOCKING and its reason. The node hands the leg of TakeDockingLeg to the follower,
   // once and when nothing else is on its way, and its end to OnDockingLegEnded. On the way onto the station the first
   // raw contact stops the mower (one zero command, G18); the debounced one, also at the end of a leg that failed,
-  // starts the check of the charge (ChargeCheck), and only a confirmed charge ends in DOCKED. A failed try drives out
-  // to the approach point, off the contacts with charging off first where the driver can stop it, then DOCKING_RETRY
-  // or after docking_retry_count DOCKING_FAILED; the last try without a charge current (NO_CHARGE_CURRENT) leaves the
-  // mower on the contacts, and a stable charge current there later still ends in DOCKED. A bad position waits like
-  // mowing, at most gps_timeout, then DOCKING_FAILED NO_POSITION, NO_HEADING or POSITION_ACCURACY. An emergency and
-  // docking.abort end it without DOCKING_FAILED. In IDLE on the contacts CHARGING_LOST tells when the contact or the
-  // charge current goes away (ChargeConfig); the mower stays.
+  // starts the check of the charge (ChargeCheck), and only a confirmed charge ends in DOCKED. A leg that ends between
+  // the two is judged once the contact is debounced, gone or 5 s old, the mower stands meanwhile. A failed try drives
+  // out to the approach point, off the contacts with charging off first where the driver can stop it, then
+  // DOCKING_RETRY or after docking_retry_count DOCKING_FAILED; the last try without a charge current
+  // (NO_CHARGE_CURRENT) leaves the mower on the contacts, and a stable charge current there later still ends in DOCKED.
+  // A bad position waits like mowing, at most gps_timeout, then DOCKING_FAILED NO_POSITION, NO_HEADING or
+  // POSITION_ACCURACY. An emergency and docking.abort end it without DOCKING_FAILED. In IDLE on the contacts
+  // CHARGING_LOST tells when the contact or the charge current goes away (ChargeConfig); the mower stays.
   // Where the planner gives no answer for the way to the point in front of the station (PlannerSilent as the reason
   // of the approach), the try takes the straight way (DockConfig::direct): free for the body in every heading, with
   // direct_margin and the accuracy of a good position to spare (CheckDirectRoute), it is the event DOCKING_DIRECT and

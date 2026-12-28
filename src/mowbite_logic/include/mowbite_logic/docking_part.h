@@ -69,9 +69,9 @@ class DockingPart {
   bool MapLegActive() const {
     return docking_leg_ && docking_leg_frame_ == LegFrame::kMap && !docking_hold_;
   }
-  // A leg in the map on its way or due.
+  // A leg in the map on its way, waiting for its contact to settle, or due.
   bool MapLeg() const {
-    return (docking_leg_ && docking_leg_frame_ == LegFrame::kMap) ||
+    return ((docking_leg_ || settling_) && docking_leg_frame_ == LegFrame::kMap) ||
            (docking_leg_due_ && docking_leg_due_->frame == LegFrame::kMap);
   }
   // A leg over the drivable areas to the point in front of the station (approach, direct) on its way or due.
@@ -203,6 +203,9 @@ class DockingPart {
   void DockingTryFailed(CoreAccess core, const Reason& why);
   // The contact of before still reported after the way out: no check of the charge; the try fails once it stays.
   bool StaleContact(CoreAccess core);
+  // The leg that ended while its first contact settled, judged once that one is confirmed, gone or not settling.
+  void SettleContact(CoreAccess core);
+  void JudgeLegEnd(CoreAccess core, DockingLeg::Kind kind, LegEnd end, const Reason& reason, bool realign_out = false);
   // The planner gave no answer for the approach of a try: the straight way, or the try failed.
   void DockingWithoutPlanner(CoreAccess core, const Reason& silent);
   // The follower refused the first turn of the approach (OUTSIDE): true when a leg to get free is due, else the try
@@ -246,6 +249,14 @@ class DockingPart {
   bool watch_told_ = false;
   DockingLeg::Kind docking_last_kind_ = DockingLeg::Kind::kApproach;
   bool docking_hold_ = false;
+  // A leg onto the station that ended while the driver had not confirmed its contact yet, since when.
+  struct SettlingLeg {
+    DockingLeg::Kind kind;
+    LegEnd end;
+    Reason reason;
+    double since;
+  };
+  std::optional<SettlingLeg> settling_;
   std::optional<Reason> docking_failure_;
   bool docking_gps_wait_ = false;
   // RTK float at the gate was waited for once in this try.

@@ -25,6 +25,8 @@ constexpr double kRunupCurrentTime = 0.5;
 constexpr double kOdometryMin = 0.005;
 // D5: s the tone of DOCKING plays before the mower moves.
 constexpr double kRedockTone = 2.0;
+// s a leg that ended at its first contact waits for the driver to confirm it (the Tron takes 1.2 s).
+constexpr double kSettleTime = 5.0;
 }  // namespace
 
 void DockingPart::SetTurningRadius(double radius) {
@@ -121,6 +123,7 @@ void DockingPart::BeginDocking(CoreAccess core) {
   docking_leg_.reset();
   docking_last_kind_ = DockingLeg::Kind::kApproach;
   docking_hold_ = false;
+  settling_.reset();
   watch_since_.reset();
   watch_waited_ = false;
   watch_told_ = false;
@@ -229,6 +232,10 @@ void DockingPart::OnDockingContact(CoreAccess core) {
     OnChargeResult(core, docking_charge_->OnSample(ChargeSampleNow(core)));
     return;
   }
+  if (settling_) {
+    SettleContact(core);
+    return;
+  }
   // A leg onto the station failed, and before the way out the contact is there after all: the charge decides, once
   // per try. Charging that went off for the way out is allowed again.
   const bool failed_onto = OntoStation(docking_last_kind_);
@@ -264,6 +271,19 @@ void DockingPart::OnDockingContact(CoreAccess core) {
     docking_hold_ = false;
     core.Notify("Docking: the contact went away before it was confirmed, on slowly");
   }
+}
+
+void DockingPart::SettleContact(CoreAccess core) {
+  if (core.DockContact()) {
+    BeginChargeCheck(core);
+    return;
+  }
+  const auto& hw = core.hw();
+  if (hw.dock_contact_raw && hw.time_s - settling_->since <= kSettleTime) return;
+  const SettlingLeg leg = *std::exchange(settling_, std::nullopt);
+  core.Notify(hw.dock_contact_raw ? "Docking: the contact was not confirmed in time"
+                                  : "Docking: the contact went away before it was confirmed");
+  JudgeLegEnd(core, leg.kind, leg.end, leg.reason);
 }
 
 // The contact reported after the way out is the one of before (the driver tells its end late): it starts no check of
@@ -309,6 +329,17 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
     WaitForDockingGps(core);
     return;
   }
+  // Stopped at its first contact: off the contacts again only once that one turned out to be none.
+  const auto& hw = core.hw();
+  if (OntoStation(kind) && hw.telemetry_ok && hw.dock_contact_raw && !hw.dock_contact) {
+    settling_ = SettlingLeg{kind, end, reason, hw.time_s};
+    return;
+  }
+  JudgeLegEnd(core, kind, end, reason, realign_out);
+}
+
+void DockingPart::JudgeLegEnd(CoreAccess core, DockingLeg::Kind kind, LegEnd end, const Reason& reason,
+                              bool realign_out) {
   if (end != LegEnd::kDone) {
     if (kind == DockingLeg::Kind::kApproach && (reason.code == "OUTSIDE" || !reason.ways.empty())) {
       // A turn the follower refused, or a start the planner refused with the follower's ways back into the room.
@@ -548,6 +579,7 @@ ChargeSample DockingPart::ChargeSampleNow(CoreFacts core) const {
 
 void DockingPart::BeginChargeCheck(CoreAccess core) {
   NoteContact(core);
+  settling_.reset();
   // The mower stands since the first raw contact: the leg ends, nothing drives while the charge is checked.
   CancelDockingLeg(core, Reason("STOPPED", "Contact with the docking station"));
   docking_gps_wait_ = false;
@@ -634,6 +666,7 @@ void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
 
 void DockingPart::WaitForDockingGps(CoreAccess core) {
   docking_leg_due_.reset();
+  settling_.reset();
   docking_gps_wait_ = true;
   docking_gps_since_.reset();
   docking_gps_good_since_.reset();
@@ -773,6 +806,7 @@ void DockingPart::EndDocking(CoreAccess core, const Reason& why) {
   TestRunEnded(core, Reason("STOPPED", why.message));
   CloseTry("aborted", why.code);
   CancelDockingLeg(core, why);
+  settling_.reset();
   docking_failure_.reset();
   docking_gps_wait_ = false;
   docking_obstacle_wait_ = false;
