@@ -14,6 +14,7 @@ find_package(mowbite_component REQUIRED)
 find_package(rcl_interfaces REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(mowbite_msgs REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(PahoMqttCpp REQUIRED)
@@ -30,7 +31,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data_schema.json)
 # events link it for BuildEvent.
 add_library(mowbite_bridge_core STATIC src/text.cpp src/json_rpc.cpp src/method_table.cpp src/app_json.cpp
   src/param_table.cpp src/event_builder.cpp src/warn_log.cpp src/bridge_core.cpp src/event_log.cpp src/track.cpp
-  src/pose_window.cpp src/health.cpp src/system_stats.cpp src/compat.cpp src/rpc_outcome.cpp src/inbox.cpp)
+  src/pose_window.cpp src/health.cpp src/system_stats.cpp src/compat.cpp src/rpc_outcome.cpp src/inbox.cpp
+  src/shock.cpp)
 target_include_directories(mowbite_bridge_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -45,7 +47,8 @@ target_link_libraries(mowbite_health mowbite_bridge_core PahoMqttCpp::paho-mqttp
 add_library(mowbite_bridge_component SHARED src/bridge_component.cpp)
 target_link_libraries(mowbite_bridge_component mowbite_bridge_core PahoMqttCpp::paho-mqttpp3
   mowbite_watch::mowbite_watch)
-ament_target_dependencies(mowbite_bridge_component rclcpp rclcpp_components rcl_interfaces geometry_msgs std_msgs mowbite_msgs)
+ament_target_dependencies(mowbite_bridge_component rclcpp rclcpp_components rcl_interfaces geometry_msgs std_msgs
+  sensor_msgs mowbite_msgs)
 mowbite_component_register(mowbite_bridge_component
   PLUGIN "mowbite_bridge::BridgeNode"
   EXECUTABLE mowbite_bridge_node)
@@ -64,7 +67,7 @@ if(BUILD_TESTING)
   ament_add_gtest(mowbite_bridge_test test/test_text.cpp test/test_json_rpc.cpp test/test_app_json.cpp
     test/test_param_table.cpp test/test_warn_log.cpp test/test_bridge_core.cpp test/test_bridge_fuzz.cpp
     test/test_pose_window.cpp test/test_event_log.cpp test/test_track.cpp test/test_health.cpp
-    test/test_system_stats.cpp test/test_compat.cpp test/test_inbox.cpp TIMEOUT 300)
+    test/test_system_stats.cpp test/test_compat.cpp test/test_inbox.cpp test/test_shock.cpp TIMEOUT 300)
   target_link_libraries(mowbite_bridge_test mowbite_bridge_core)
 endif()
 

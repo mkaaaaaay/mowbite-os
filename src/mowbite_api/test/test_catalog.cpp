@@ -782,7 +782,7 @@ TEST(Catalog, MethodsSensorsSettingsAndGeometry) {
         << sensor.id;
     EXPECT_EQ(FindSensor(sensor.id), &sensor);
   }
-  EXPECT_EQ(Sensors().size(), 15u);
+  EXPECT_EQ(Sensors().size(), 17u);
   EXPECT_EQ(FindSensor("no_such"), nullptr);
   std::set<std::string> settings;
   for (const auto& setting : LogicSettings()) {

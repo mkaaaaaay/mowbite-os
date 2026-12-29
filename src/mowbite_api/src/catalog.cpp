@@ -2854,6 +2854,14 @@ const std::vector<SensorEntry>& Sensors() {
       {"battery_temp", "Battery Temp", "deg.C", false, "logic", "Temperature of the battery from its BMS"},
       {"cpu_percent", "CPU Usage", "%", false, "bridge",
        "How busy all CPU cores together were over the last 5 s, as cpu_percent of system.stats"},
+      {"accel", "Acceleration", "g", false, "bridge",
+       "How hard the mower is shaken: the highest amount of the raw acceleration of the IMU over all axes since the "
+       "last value, once a second. With gravity, so 1 at rest; only on a mower whose IMU sends"},
+      {"accel_peak", "Strongest Shock", "g", false, "bridge",
+       "The highest accel of the running or else the last job. The same job goes on after a pause and after charging; "
+       "a new one starts anew. Counts only while the mower drives for the job by itself (MOWING, UNDOCKING, DOCKING), "
+       "not in PAUSED, in an emergency, by hand or carried, also not the second before it. No value before the first "
+       "drive of a job since the start of MowBite OS"},
       {"os_correction_age", "RTK Correction Age", "s", false, "gnss", "Age of the last RTK correction"},
       {"os_ntrip_state", "NTRIP", "", true, "ntrip", "State of the connection to the caster"},
       {"os_obstacle_sight", "Obstacle Sight", "", true, "obstacles",

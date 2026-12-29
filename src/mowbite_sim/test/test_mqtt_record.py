@@ -111,7 +111,7 @@ class TestMqttRecord(unittest.TestCase):
         state = json.loads(self.latest("robot_state/json") or "{}")
         return state.get("current_state") == "IDLE" and all(
             self.latest(f"sensors/{i['sensor_id']}/data") is not None for i in infos
-            if i["sensor_id"] not in ("os_correction_age", "os_ntrip_state"))
+            if i["sensor_id"] not in ("accel_peak", "os_correction_age", "os_ntrip_state"))
 
     def test_1_the_app_sees_what_it_saw_before(self):
         self.assertTrue(wait_until(self.logic_sensors_live, 120), self.latest("sensor_infos/json"))

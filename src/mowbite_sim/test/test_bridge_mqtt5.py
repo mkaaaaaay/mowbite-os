@@ -23,7 +23,9 @@ from launch_ros.actions import Node
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 
-from mowbite_msgs.msg import RpcMethods, RpcRequest, RpcResponse
+from mowbite_msgs.msg import RobotState, RpcMethods, RpcRequest, RpcResponse
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import Imu
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import HISTORY, SimProbe, mosquitto, mqtt_connect, sim_program, wait_until  # noqa: E402
@@ -121,12 +123,25 @@ class EchoNode(SimProbe):
         self.methods = self.node.create_publisher(RpcMethods, "/a/bridge/rpc/methods", HISTORY)
         self.methods.publish(RpcMethods(node_id="mqtt5_probe", methods=["test.echo"]))
         self.response = self.node.create_publisher(RpcResponse, "/a/bridge/rpc/response", 100)
+        self.imu = self.node.create_publisher(Imu, "/a/imu/data", qos_profile_sensor_data)
+        self.state = self.node.create_publisher(RobotState, "/a/bridge/robot_state", 10)
         self.node.create_subscription(RpcRequest, "/a/bridge/rpc/request", self._request, 100)
         self.start()
 
     def _request(self, m):
         with self.lock:
             self.requests.append(m)
+
+    # One second of the IMU at 50/s with one shock of g in it, between two robot_state.
+    def second(self, g, **state):
+        for i in range(50):
+            m = Imu()
+            m.linear_acceleration.z = 9.80665 * (g if i == 25 else 1.0)
+            self.imu.publish(m)
+            if i % 10 == 0:
+                self.state.publish(RobotState(**state))
+            time.sleep(0.02)
+        self.state.publish(RobotState(**state))
 
     def answer(self, request):
         self.response.publish(RpcResponse(id=request.id, result=request.params or "null"))
@@ -196,6 +211,27 @@ class TestBridgeMqtt5(unittest.TestCase):
         self.assertEqual((info["sensor_name"], info["unit"], info["value_type"]), ("CPU Usage", "%", "DOUBLE"))
         self.assertEqual((info["has_min_max"], info["min_value"], info["max_value"]), (1, 0, 100))
 
+    def test_1_shocks_of_the_imu_are_sensors(self):
+        def sent(sensor):
+            with self.listener.lock:
+                return [float(p) for t, p, _ in self.listener.got if t == f"sensors/{sensor}/data"]
+        self.assertEqual(sent("accel"), [], "accel without an IMU")
+        mowing = {"current_state": "MOWING", "job_id": "job-1"}
+        self.echo.second(1.0, **mowing)
+        self.echo.second(3.0, **mowing)
+        self.echo.second(1.0, **mowing)
+        self.assertTrue(wait_for(lambda: 3.0 in sent("accel")), sent("accel"))
+        self.assertTrue(wait_for(lambda: sent("accel_peak")[-1:] == [3.0]), sent("accel_peak"))
+        # Carried after the run: a shock, but not one of the run.
+        self.echo.second(6.0, current_state="IDLE")
+        self.echo.second(1.0, current_state="IDLE")
+        self.assertTrue(wait_for(lambda: 6.0 in sent("accel")), sent("accel"))
+        self.assertEqual(set(sent("accel_peak")) - {1.0}, {3.0})
+        with self.listener.lock:
+            infos = [p for t, p, _ in self.listener.got if t == "sensor_infos/json"]
+        info = {i["sensor_id"]: i for i in json.loads(infos[-1])}
+        self.assertEqual([info[i]["unit"] for i in ("accel", "accel_peak")], ["g", "g"])
+
     def test_2_answer_only_to_the_response_topic_with_correlation(self):
         correlation = b"\x00\x01corr\xff"
         ask(self.five, "rpc.ping", "same", "rpc/response/five", correlation)
@@ -234,6 +270,8 @@ class TestBridgeMqtt5(unittest.TestCase):
 
     def test_4_an_invalid_response_topic_is_refused_and_nothing_done(self):
         start = len(self.echo.requests)
+        with self.listener.lock:
+            heard = len(self.listener.got)
         for i, topic in enumerate(["map/json", "robot_state/json", "rpc/response/a/b", "rpc/response/+", "x"]):
             rid = f"bad{i}"
             ask(self.five, "test.echo", rid, topic, b"b", params={"n": i})
@@ -247,7 +285,7 @@ class TestBridgeMqtt5(unittest.TestCase):
         time.sleep(1.0)
         self.assertEqual(len(self.echo.requests), start, "a refused request reached the node")
         with self.listener.lock:
-            on_map = [t for t, _, _ in self.listener.got if t in ("map/json", "robot_state/json", "x")]
+            on_map = [t for t, _, _ in self.listener.got[heard:] if t in ("map/json", "robot_state/json", "x")]
         self.assertEqual(on_map, [])
 
     def check_fallback(self, name):

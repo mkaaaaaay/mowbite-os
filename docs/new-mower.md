@@ -87,8 +87,9 @@ values reach the app from `hw/status` via the logic; a driver must not publish t
 
 Rates and content: publish `hw/status` at about 10 Hz and `imu/data` without gaps; the safety filter stops all motion
 after 1.0 s without `hw/status` or 0.5 s without an IMU sample. `imu/data` uses `base_link` axes; if orientation is not
-provided, set `orientation_covariance[0]` below 0 so tilt is derived from gravity. Report `RTK_FIXED` only with fresh
-corrections from the expected source, otherwise `RTK_FLOAT`.
+provided, set `orientation_covariance[0]` below 0 so tilt is derived from gravity. Publish `linear_acceleration` raw and
+with gravity: the sensors `accel` and `accel_peak` show shocks from it, a filter would hide them. Report `RTK_FIXED`
+only with fresh corrections from the expected source, otherwise `RTK_FLOAT`.
 
 ### 1.3 Safety duties (every driver)
 

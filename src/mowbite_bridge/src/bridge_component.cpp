@@ -28,6 +28,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp/waitable.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #include "mowbite_api/catalog.h"
@@ -36,6 +37,7 @@
 #include "mowbite_bridge/event_log.h"
 #include "mowbite_bridge/inbox.h"
 #include "mowbite_bridge/pose_window.h"
+#include "mowbite_bridge/shock.h"
 #include "mowbite_bridge/system_stats.h"
 #include "mowbite_bridge/track.h"
 #include "mowbite_msgs/msg/action_list.hpp"
@@ -78,6 +80,9 @@ constexpr char kMethodsTopic[] = "bridge/rpc/methods";
 constexpr char kSensorInfoTopic[] = "bridge/sensor_info";
 constexpr char kSensorValueTopic[] = "bridge/sensor_value";
 constexpr char kCpuSensor[] = "cpu_percent";
+constexpr auto kShockPeriod = 1s;
+constexpr char kAccelSensor[] = "accel";
+constexpr char kAccelPeakSensor[] = "accel_peak";
 constexpr char kActionsTopic[] = "bridge/actions";
 constexpr int kReachableTimeoutMs = 1000;
 // The account of the bridge at the internal listener of the login (FP56); its key is in mqtt_key_file.
@@ -125,18 +130,25 @@ std::optional<double> Limit(double value) {
   return std::nullopt;
 }
 
-msg::SensorSpec CpuSensor() {
-  const mowbite_api::SensorEntry& entry = *mowbite_api::FindSensor(kCpuSensor);
+// A number of the bridge itself; NaN for a bound it has not.
+msg::SensorSpec OwnSensor(const char* id, double min, double max) {
+  const mowbite_api::SensorEntry& entry = *mowbite_api::FindSensor(id);
   msg::SensorSpec spec;
   spec.id = entry.id;
   spec.name = entry.name;
   spec.unit = entry.unit;
   spec.kind = msg::SensorSpec::KIND_NUMBER;
   spec.meaning = msg::SensorSpec::MEANING_UNKNOWN;
-  spec.min = 0;
-  spec.max = 100;
+  spec.min = min;
+  spec.max = max;
   spec.critical_low = spec.critical_high = std::numeric_limits<double>::quiet_NaN();
   return spec;
+}
+
+// The mower drives for its job by itself: not paused, not in an emergency, not by hand.
+bool DrivesItself(const msg::RobotState& m) {
+  return !m.emergency &&
+         (m.current_state == "MOWING" || m.current_state == "UNDOCKING" || m.current_state == "DOCKING");
 }
 
 SensorDescription Describe(const msg::SensorSpec& spec) {
@@ -302,6 +314,8 @@ class BridgeNode : public rclcpp::Node {
 
     Subscribe<msg::RobotState>("bridge/robot_state", rclcpp::QoS(10), [this](const msg::RobotState& m) {
       core_.OnRobotState(View(m));
+      std::lock_guard<std::mutex> shock_lock(shock_mutex_);
+      shock_.OnState(m.job_id, DrivesItself(m), std::chrono::steady_clock::now());
     });
     Subscribe<msg::ReasonChange>("bridge/reason_change", rclcpp::QoS(50), [this](const msg::ReasonChange& m) {
       core_.OnReasonChange(m.before, m.after, WallNow());
@@ -389,11 +403,18 @@ class BridgeNode : public rclcpp::Node {
       });
     });
     // Sent as the sensors of the other nodes are, so mowbite_stats keeps its history too.
-    sensor_info_pub_ = create_publisher<msg::SensorSpec>(kSensorInfoTopic, Latched(1));
+    sensor_info_pub_ = create_publisher<msg::SensorSpec>(kSensorInfoTopic, Latched(3));
     sensor_value_pub_ = create_publisher<msg::SensorValue>(kSensorValueTopic, 10);
-    sensor_info_pub_->publish(CpuSensor());
+    sensor_info_pub_->publish(OwnSensor(kCpuSensor, 0, 100));
     cpu_use_.Sample();
     cpu_timer_ = create_wall_timer(kCpuPeriod, [this] { Locked("cpu", [&] { SampleCpu(); }); });
+    // Every sample counts, so without the lock of the core and with room for a stall of the bridge.
+    imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
+        "imu/data", rclcpp::SensorDataQoS().keep_last(200), [this](const sensor_msgs::msg::Imu& m) {
+          std::lock_guard<std::mutex> lock(shock_mutex_);
+          shock_.Add(m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z);
+        });
+    shock_timer_ = create_wall_timer(kShockPeriod, [this] { SendShock(); });
     restart_timer_ = create_wall_timer(kRestartNoteDelay, [this] {
       restart_timer_->cancel();
       ReportRestart();
@@ -517,10 +538,33 @@ class BridgeNode : public rclcpp::Node {
 
   void SampleCpu() {
     cpu_use_.Sample();
-    if (!cpu_use_.percent()) return;
+    if (cpu_use_.percent()) SendSensor(kCpuSensor, *cpu_use_.percent());
+  }
+
+  // Shown only by a mower whose IMU sends.
+  void SendShock() {
+    std::optional<double> highest;
+    std::optional<double> peak;
+    {
+      std::lock_guard<std::mutex> lock(shock_mutex_);
+      highest = shock_.Take();
+      peak = shock_.peak();
+    }
+    if (!highest) return;
+    if (!shock_shown_) {
+      constexpr double kNone = std::numeric_limits<double>::quiet_NaN();
+      sensor_info_pub_->publish(OwnSensor(kAccelSensor, kNone, kNone));
+      sensor_info_pub_->publish(OwnSensor(kAccelPeakSensor, kNone, kNone));
+      shock_shown_ = true;
+    }
+    SendSensor(kAccelSensor, std::round(*highest * 100) / 100);
+    if (peak) SendSensor(kAccelPeakSensor, std::round(*peak * 100) / 100);
+  }
+
+  void SendSensor(const char* id, double number) {
     msg::SensorValue value;
-    value.sensor_id = kCpuSensor;
-    value.value = *cpu_use_.percent();
+    value.sensor_id = id;
+    value.value = number;
     sensor_value_pub_->publish(value);
   }
 
@@ -861,6 +905,11 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::Publisher<msg::SensorValue>::SharedPtr sensor_value_pub_;
   rclcpp::TimerBase::SharedPtr cpu_timer_;
   CpuUse cpu_use_;
+  std::mutex shock_mutex_;
+  ShockMeter shock_;
+  bool shock_shown_ = false;
+  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
+  rclcpp::TimerBase::SharedPtr shock_timer_;
   rclcpp::TimerBase::SharedPtr restart_timer_;
   rclcpp::TimerBase::SharedPtr retry_timer_;
   std::unique_ptr<mowbite_watch::Attached> watch_;
