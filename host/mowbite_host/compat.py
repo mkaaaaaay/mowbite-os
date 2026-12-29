@@ -11,6 +11,9 @@ import re
 # From this api on a hold of the OS is renewed at any time and only its owner lets it go. Nothing less keeps the mower
 # still for as long as a kernel or a base system is on trial.
 KERNEL_API = 117
+# From this api on the messages inside the OS hold out a clock that is set back. A base system over the app starts the
+# OS while the clock is being set: an older one could stop answering the app until its next start.
+BASE_API = 147
 # From this api on the OS looks at the firmware hold (firmware_hold.py).
 FIRMWARE_API = 133
 # The number of the oldest base system this host runs in, which its bundle names. Not that of its commit: a mower that
@@ -87,9 +90,11 @@ def app_with_os(app, os_meta):
     return api_fits(app.get("api"), os_meta.get("api"), os_meta.get("api_break"))
 
 
-def kernel_with_os(_, os_meta):
-    api = os_meta.get("api")
-    return None if whole(api) and api >= KERNEL_API else "OS_TOO_OLD"
+def _from_api(least):
+    def check(_, os_meta):
+        api = os_meta.get("api")
+        return None if whole(api) and api >= least else "OS_TOO_OLD"
+    return check
 
 
 def knows_firmware_hold(os_meta):
@@ -97,7 +102,7 @@ def knows_firmware_hold(os_meta):
     return whole(api) and api >= FIRMWARE_API
 
 
-CHECKS = {"app": app_with_os, "kernel": kernel_with_os, "base": kernel_with_os}
+CHECKS = {"app": app_with_os, "kernel": _from_api(KERNEL_API), "base": _from_api(BASE_API)}
 # English text for the log, by reason.
 EXPLAIN = {"APP_TOO_OLD": "the app is too old for the OS that is installed",
            "APP_API_BREAK": "the app was built for another break of the api than the OS that is installed",
