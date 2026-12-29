@@ -35,9 +35,10 @@ LIMITS = (0.03, 0.08, 0.15) if REAL else (0.01, 0.03, 0.05)
 WORK = tempfile.mkdtemp(prefix="mowbite_full_run_")
 STATE, FLAGS, _, DATA = sim_files(WORK)
 CONFIG = os.path.join(WORK, "full_run.yaml")
-# The lawn the teleop drives around.
+# The lawn the teleop drives around, large enough that the planner always leaves lanes inside its loops: on 1.6 m of
+# depth it took loops alone now and then, depending on how exactly the edge was driven.
 # At the end over the start, crossing the first side flatly.
-CORNERS = [(2.6, 0.0), (2.6, 1.6), (0.0, 1.6), (0.0, 0.15), (0.6, -0.05)]
+CORNERS = [(2.6, 0.0), (2.6, 2.4), (0.0, 2.4), (0.0, 0.15), (0.6, -0.05)]
 
 with open(CONFIG, "w") as f:
     f.write("tron_mcu:\n  ros__parameters:\n    safety_measurement_date: \"simulation\"\n    allow_blade: true\n"
@@ -212,7 +213,7 @@ class TestFullRun(unittest.TestCase):
         p.act("recording.save:mow")
         recorded = p.event(since, "AREA_RECORDED", 10)
         self.assertIsNotNone(recorded, [e["type"] for _, e in p.events[since:]])
-        self.assertAlmostEqual(recorded["area_m2"], 2.6 * 1.5, delta=0.5)
+        self.assertAlmostEqual(recorded["area_m2"], 2.6 * 2.3, delta=0.5)
         self.assertTrue(recorded["driven"], recorded.get("driven_reason"))
         saved = p.wait(lambda: p.map if p.map and len(p.map["areas"]) == 1 else None)
         self.assertIsNotNone(saved, f"map/json: {p.map}")
