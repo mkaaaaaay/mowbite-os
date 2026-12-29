@@ -19,7 +19,7 @@ class MethodTable {
   // accounts of the app, over rpc/app/<account>/request.
   void SetNode(const std::string& node, const std::vector<std::string>& methods,
                const std::vector<std::string>& app = {});
-  // The methods mowbite-host answers itself, replacing its earlier list; only update.* and host.* count.
+  // The methods mowbite-host answers itself, replacing its earlier list; only firmware.*, host.* and update.* count.
   void SetHost(const std::vector<std::string>& methods);
   // The methods a node offers now, app ones among them, none for a node without a list.
   const std::set<std::string>& Of(const std::string& node) const;

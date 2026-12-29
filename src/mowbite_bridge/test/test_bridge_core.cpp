@@ -1819,15 +1819,13 @@ TEST_F(Core, FromAwayNoAnswerGoesAnywhereElse) {
   }
 }
 
-// The host answers update.* and host.* itself: the bridge stays silent for each, also for the last of a full list.
+// The host answers firmware.*, host.* and update.* itself: the bridge stays silent for each and lists it.
 TEST_F(Core, KnowsEveryMethodOfTheHost) {
-  std::vector<std::string> own, listed;
+  std::vector<std::string> own;
   for (const auto& method : mowbite_api::Methods()) {
-    if (method.node != "mowbite_host") continue;
-    (method.name.rfind("firmware.", 0) == 0 ? listed : own).push_back(method.name);
+    if (method.node == "mowbite_host") own.push_back(method.name);
   }
-  listed.insert(listed.end(), own.begin(), own.end());
-  core_.OnMqtt("mowbite/host/status", Json{{"online", true}, {"methods", listed}}.dump(), true);
+  core_.OnMqtt("mowbite/host/status", Json{{"online", true}, {"methods", own}}.dump(), true);
   core_.Take();
   for (const auto& name : own) {
     const Json request = {{"jsonrpc", "2.0"}, {"method", name}, {"id", 1}};

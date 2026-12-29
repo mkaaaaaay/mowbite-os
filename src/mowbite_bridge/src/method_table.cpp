@@ -24,7 +24,9 @@ void MethodTable::SetNode(const std::string& node, const std::vector<std::string
 void MethodTable::SetHost(const std::vector<std::string>& methods) {
   host_.clear();
   for (const auto& method : methods) {
-    if (method.rfind("update.", 0) == 0 || method.rfind("host.", 0) == 0) host_.insert(method);
+    for (const char* prefix : {"firmware.", "host.", "update."}) {
+      if (method.rfind(prefix, 0) == 0) host_.insert(method);
+    }
   }
 }
 
