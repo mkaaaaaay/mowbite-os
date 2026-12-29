@@ -199,6 +199,8 @@ const char kSpeakerAsked[] =
 
 // update.* and host.* are answered by mowbite-host on the broker, also while the OS is off.
 const char kHostOffered[] = "while mowbite/host/status says online";
+const char kPowerOffOffered[] =
+    "while mowbite/host/status says online and lists it: a mower whose base cuts the power of its boards too";
 
 Field CellularStatus() {
   return Object("result", "The mobile connection", CellularFields());
@@ -2601,6 +2603,15 @@ const std::vector<Method>& Methods() {
        "the mower no longer goes on with it by itself after charging. A restart that fails gives the hold back and "
        "shows as reboot_failed {t (unix s), error} there until the next try",
        NoParams(), Object("result", "Answered before the restart", {Bool("rebooting", "Always true")}), kHostOffered},
+      {"host.power_off", "mowbite_host",
+       "Switches the whole mower off, its boards and motors too: only its button switches it on again, so say so first. "
+       "Refused as host.reboot is, and with ON_DOCK on the charging contacts and NOT_RUNNING while MowBite OS, which "
+       "alone tells the contacts, does not run. The mower goes offline about 2 s after the answer and takes some "
+       "seconds more to go off. Until it is on again it neither mows by its schedule nor charges nor tells an alarm; a "
+       "mowing job stays, but the mower does not go on with it by itself. One that fails gives the hold back and shows "
+       "as power_off_failed {t (unix s), error} in mowbite/host/status until the next try",
+       NoParams(), Object("result", "Answered before it goes off", {Bool("powering_off", "Always true")}),
+       kPowerOffOffered},
       {"host.usb_mode", "mowbite_host",
        "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back "
        "to the vendor system, or writing again). Only through the gate of a switch without the charging contacts: "

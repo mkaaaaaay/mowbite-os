@@ -13467,6 +13467,24 @@
       ],
       "type": "object"
     },
+    "host.power_off.params": {
+      "description": "The params of host.power_off: None",
+      "type": "object"
+    },
+    "host.power_off.result": {
+      "additionalProperties": false,
+      "description": "The result of host.power_off: Answered before it goes off",
+      "properties": {
+        "powering_off": {
+          "description": "Always true",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "powering_off"
+      ],
+      "type": "object"
+    },
     "host.reboot.params": {
       "description": "The params of host.reboot: None",
       "type": "object"
@@ -33296,11 +33314,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:145",
+  "$id": "urn:mowbite-os:api:146",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 145,
+  "x-api": 146,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -34393,6 +34411,14 @@
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/host.kernel_probe.params",
       "result": "#/$defs/host.kernel_probe.result"
+    },
+    "host.power_off": {
+      "description": "Switches the whole mower off, its boards and motors too: only its button switches it on again, so say so first. Refused as host.reboot is, and with ON_DOCK on the charging contacts and NOT_RUNNING while MowBite OS, which alone tells the contacts, does not run. The mower goes offline about 2 s after the answer and takes some seconds more to go off. Until it is on again it neither mows by its schedule nor charges nor tells an alarm; a mowing job stays, but the mower does not go on with it by itself. One that fails gives the hold back and shows as power_off_failed {t (unix s), error} in mowbite/host/status until the next try",
+      "home_only": false,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online and lists it: a mower whose base cuts the power of its boards too",
+      "params": "#/$defs/host.power_off.params",
+      "result": "#/$defs/host.power_off.result"
     },
     "host.reboot": {
       "description": "Restarts the whole mower, not only MowBite OS (host.restart_os). Through the gate of host.usb_mode: a running MowBite OS idles without an emergency (EMERGENCY: release it first) and grants its hold, so wheels and blade stay off until it runs again; an update that has not begun its switch ends for it (result aborted), during a switch HOLD. BUSY names in state what the mower does, or INSTALL_TRIAL, BASE_TRIAL or KERNEL_TRIAL while the next start counts for the first installation, a base system or a kernel on trial; SCHEDULED_START names in at when the plan starts; FIRMWARE_LOCKED while the firmware of a board is not finished. The mower goes offline about 2 s after the answer and is back once boot_id in mowbite/host/status is another one; reboot_times there {expected_s, guide_after_s, battery_after_s} mean what times of update.status does. A mowing job stays, but the mower no longer goes on with it by itself after charging. A restart that fails gives the hold back and shows as reboot_failed {t (unix s), error} there until the next try",

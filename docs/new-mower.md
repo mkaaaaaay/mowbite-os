@@ -793,6 +793,12 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
 - **Restart from the app:** `host.reboot` restarts the whole computer through the gate of an update, without the charging
   contacts. Nothing to do for the platform, but its boards may stay powered meanwhile: measure that the wheels and the
   blade stay still from the last command of the driver to its first one after the start.
+- **Power off from the app:** `host.power_off` is only offered where the base contains the executable
+  `/usr/lib/systemd/system-shutdown/mowbite-power-off`. systemd runs it with the argument `poweroff` after all services
+  have ended and the filesystems are safe; it must cut the power of the boards and motors, not only of the computer.
+  The host refuses the call on the charging contacts, but the mower can still be pushed onto them: the program must
+  read the contacts itself and leave the power on there, and also when it cannot read them. Measure that the wheels
+  and the blade stay still during the cut and that the button starts the mower normally again.
 - **Wi-Fi repeater:** A second Wi-Fi interface repeats the home network, configured in `/usr/lib/mowbite/hotspot.conf`
   (`unit`, `iface`, `uplink_wifi`; optional `hot_c`, 40 to 100 °C, default 70; requires a thermal zone). The host
   configures the firewall (`nftables.py`), and the platform unit enforces:

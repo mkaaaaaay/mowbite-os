@@ -65,6 +65,8 @@ class Paths:
         # The trial period of a newly written rootfs (Tron): its mark and its tool.
         self.trial = p + "/etc/mowbite/probezeit"
         self.trial_tool = p + "/usr/lib/mowbite/probezeit"
+        # Runs at the end of a power off and cuts the power of the boards too; only where the base brings it.
+        self.power_off_tool = p + "/usr/lib/systemd/system-shutdown/mowbite-power-off"
         # A random id from the pack of the installer, the key of the proof in host.confirm_start.
         self.install_id = p + "/etc/mowbite/install-id"
         # The kernel (kernel.py): what runs, the kernel the installer wrote to recovery for one trial start, and the
