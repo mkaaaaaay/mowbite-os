@@ -134,6 +134,7 @@ class FakeBase(FakeTron):
 class BaseBase(KernelBase):
     def setUp(self):
         super().setUp()
+        self.os_api(compat.BASE_API)
         self.tron = FakeBase()
         # Every mower but the first has the kernel of the vendor.
         self.tron.boot = self.tron.running = VENDOR
@@ -260,9 +261,17 @@ class OfferTest(BaseBase):
         self.assertEqual(self.updater.join()["reason"], "HOST_TOO_OLD")
         self.assertNotIn("base_stage", self.tron.calls)
         self.base_package()
-        self.os_api(compat.KERNEL_API - 1)
+        for api in (compat.KERNEL_API, compat.BASE_API - 1, None):
+            with self.subTest(api=api):
+                self.os_api(api)
+                self.updater.check(fetch=True)
+                self.assertEqual(self.base_shown()["available"]["blocked"]["reason"], "OS_TOO_OLD")
+                self.updater.start_base(confirm=True)
+                self.assertEqual(self.updater.join()["reason"], "OS_TOO_OLD")
+                self.assertNotIn("base_stage", self.tron.calls)
+        self.os_api(compat.BASE_API)
         self.updater.check(fetch=True)
-        self.assertEqual(self.base_shown()["available"]["blocked"]["reason"], "OS_TOO_OLD")
+        self.assertIsNone(self.base_shown()["available"]["blocked"])
 
     def test_only_a_newer_one_is_offered(self):
         self.base_package(serial=100)
