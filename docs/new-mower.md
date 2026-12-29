@@ -804,6 +804,14 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
   there. Measure that the contacts have parted there, that the wheels stand on the ground in front of the plate, that
   the mower does not roll back without power, and that `undock_contact_end_time` is longer than its board still reports
   the contact after so short a way.
+- **Alarm of a mower carried off (`alarm.settings`):** The logic decides alone, from what the driver reports while the
+  mower stands in `IDLE`: the charging contacts, the lift bits of `emergency_reason` (`1 << 3`, `1 << 4`) and `rpm` of
+  both drive wheels. In the garden it only counts as carried off once it was lifted or its wheels turned for 2 s at
+  5 rpm or more. Measure that the board tells all three while its motors are off, also when someone pushes the mower. A
+  mower without lift sensors is then only noticed by its wheels.
+- **Siren of the alarm:** `mowbite_sound` repeats the 1.2 s sound of the situation `SIREN` at full volume while
+  `logic/alarm` asks for it, with either `output`. Measure how loud it is a few metres away and that the speaker and its
+  amplifier stand 600 s of it.
 - **Wi-Fi repeater:** A second Wi-Fi interface repeats the home network, configured in `/usr/lib/mowbite/hotspot.conf`
   (`unit`, `iface`, `uplink_wifi`; optional `hot_c`, 40 to 100 °C, default 70; requires a thermal zone). The host
   configures the firewall (`nftables.py`), and the platform unit enforces:
