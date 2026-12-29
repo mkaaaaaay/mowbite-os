@@ -814,6 +814,100 @@ class RebootTest(CallsBase):
         self.assertEqual(self.published.last(service.HOST_STATUS)[1]["reboot_failed"]["error"], "Access denied")
 
 
+class PowerOffTest(CallsBase):
+    """host.power_off: the whole mower off, through the gate of host.reboot and never on the station."""
+
+    def setUp(self):
+        super().setUp()
+        self.install()
+        self.tool()
+        self.commands.on(list(service.POWER_OFF), (0, "", ""))
+        self.fake.session(charging=False)
+        self.fake.holds.clear()
+        self.after = service.REBOOT_AFTER
+        service.REBOOT_AFTER = 0.05
+
+    def tearDown(self):
+        service.REBOOT_AFTER = self.after
+        super().tearDown()
+
+    def tool(self, mode=0o755):
+        self.write(self.paths.power_off_tool, "")
+        os.chmod(self.paths.power_off_tool, mode)
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, self.commands)
+
+    def power_off(self):
+        return self.answer("host.power_off")
+
+    def went_off(self):
+        time.sleep(0.3)
+        return self.commands.ran(*service.POWER_OFF) != []
+
+    def refused(self, reason, **fields):
+        data = self.power_off()["error"]["data"]
+        self.assertEqual((data["reason"], {k: v for k, v in data.items() if k in ("state", "at")}), (reason, fields))
+        self.assertFalse(self.went_off())
+        self.assertFalse(self.host.rebooting)
+
+    # Without it Linux alone would go off and the boards and wheel motors stay on.
+    def test_only_where_the_base_cuts_the_power_of_the_boards(self):
+        self.assertIn("host.power_off", self.host.host_status()["methods"])
+        self.tool(mode=0o644)
+        self.assertNotIn("host.power_off", self.host.host_status()["methods"])
+        self.assertEqual(self.ask("host.power_off"), [])
+        os.remove(self.paths.power_off_tool)
+        self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published, self.commands)
+        self.assertNotIn("host.power_off", self.host.host_status()["methods"])
+        self.assertIn("host.reboot", self.host.host_status()["methods"])
+
+    def test_off_the_station_with_the_hold(self):
+        self.assertEqual(self.power_off()["result"], {"powering_off": True})
+        self.assertTrue(self.went_off())
+        self.assertTrue(os.path.exists(self.paths.hold))
+        self.assertEqual(self.answer("update.status")["error"]["data"]["reason"], "BUSY")
+
+    def test_refused_on_the_station_without_asking_for_the_hold(self):
+        self.fake.session(charging=True)
+        self.refused("ON_DOCK")
+        self.assertEqual(self.fake.holds, [])
+
+    def test_refused_while_the_os_does_not_run_and_so_tells_no_contacts(self):
+        self.fake.running = False
+        self.refused("NOT_RUNNING")
+
+    def test_refused_while_it_works_in_an_emergency_or_without_the_hold(self):
+        self.fake.session(state="MOWING", charging=False)
+        self.refused("BUSY", state="MOWING")
+        self.fake.session(emergency=True, charging=False)
+        self.refused("EMERGENCY")
+        self.fake.session(charging=False)
+        self.fake.grant = False
+        self.refused("NO_HOLD")
+
+    # The next start would count for what is on trial.
+    def test_refused_while_something_is_on_trial_or_a_board_is_not_finished(self):
+        self.write(self.paths.trial, "")
+        self.refused("BUSY", state="INSTALL_TRIAL")
+        os.remove(self.paths.trial)
+        self.updater._base_seen = {"running": {"id": "a"}, "trial": {"id": "a"}}
+        self.refused("BUSY", state="BASE_TRIAL")
+        self.updater._base_seen = None
+        self.write(self.paths.firmware_hold, "{}")
+        self.refused("FIRMWARE_LOCKED")
+        self.assertEqual(self.fake.holds, [])
+
+    def test_a_failure_gives_the_hold_back_and_is_shown(self):
+        self.assertIsNone(self.host.host_status()["power_off_failed"])
+        self.commands.on(list(service.POWER_OFF), (1, "", "Access denied"))
+        with redirect_stdout(StringIO()):
+            self.assertEqual(self.power_off()["result"], {"powering_off": True})
+            self.assertTrue(self.went_off())
+        self.assertFalse(os.path.exists(self.paths.hold))
+        self.assertFalse(self.host.rebooting)
+        self.host.look()
+        self.assertEqual(self.published.last(service.HOST_STATUS)[1]["power_off_failed"]["error"], "Access denied")
+
+
 KERNEL_RULES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "platform", "tron", "kernel")
 ITB = b"FIT image of the kernel on trial" * 100
 
@@ -2227,7 +2321,7 @@ class BrokerTest(unittest.TestCase):
             def route(message):
                 host.on_request(message)
             client = self.broker.Broker("127.0.0.1", self.port, "host", [("rpc/request", 1)], route)
-            host = service.Host(None, Answers(), None, None, client.publish)
+            host = service.Host(paths_mod.Paths(self.dir), Answers(), None, None, client.publish)
             client.start()
             deadline = time.time() + 5
             while not client.connected and time.time() < deadline:

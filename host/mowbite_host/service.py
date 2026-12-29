@@ -28,6 +28,8 @@ METHODS = ("firmware.get", "firmware.stop_test", "firmware.update", "host.confir
            "host.kernel_probe", "host.reboot", "host.restart_os", "host.ssh", "host.usb_mode", "host.wifi_scan",
            "host.wifi_set", "update.abort", "update.check", "update.news", "update.rollback", "update.set_auto",
            "update.set_channel", "update.start", "update.status")
+# Only where the base cuts the power of the boards too (power_off_tool).
+POWER_OFF_METHODS = ("host.power_off",)
 # Only on a mower with a modem (modem.HARDWARE of its platform).
 CELLULAR_METHODS = ("host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.esim_add",
                     "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename")
@@ -57,10 +59,11 @@ WIFI_WAIT_RETRY = 60.0
 LOOK_EVERY = 2.0
 # How often the trial period is held while the first installation runs; the tool lets it go after 30 min.
 HOLD_EVERY = 60.0
-# host.reboot, host.usb_mode and host.kernel_probe answer first and reboot this much later.
+# host.reboot, host.power_off, host.usb_mode and host.kernel_probe answer first and go down this much later.
 REBOOT_AFTER = 2.0
 # What the app waits by: a restart takes as long as the one into a new kernel, also when it comes back by itself.
 REBOOT_TIMES = ("expected_s", "guide_after_s", "battery_after_s")
+POWER_OFF = ("systemctl", "--no-block", "poweroff")
 LOADER_REBOOT = ("systemctl", "--no-block", "--reboot-argument=loader", "reboot")
 # One start of the kernel on recovery: U-Boot sets the mode back to normal before the kernel starts, so any later
 # start (a panic, the watchdog, power off and on) comes from boot, the vendor's kernel, again.
@@ -144,12 +147,13 @@ class Host:
         self.hotspot = hotspot
         self.remote = remote
         self._remote_text = self._firmware_text = None
-        self.methods = METHODS + (CELLULAR_METHODS if cellular else ()) + (REMOTE_METHODS if remote else ())
+        self.methods = (METHODS + (POWER_OFF_METHODS if os.access(paths.power_off_tool, os.X_OK) else ()) +
+                        (CELLULAR_METHODS if cellular else ()) + (REMOTE_METHODS if remote else ()))
         self._setup_until = None
         self.requests = queue.Queue(maxsize=MAX_WAITING)
         self.rebooting = False
         # The last try of each that failed: {t, error}, None after a new one.
-        self.reboot_failed = {"usb_mode": None, "kernel_probe": None, "reboot": None}
+        self.reboot_failed = {"usb_mode": None, "kernel_probe": None, "reboot": None, "power_off": None}
         self._os = None
         self._shown = None
         self._update_text = None
@@ -175,6 +179,7 @@ class Host:
             "host.wifi_scan": lambda p: self.wifi.scan(),
             "host.wifi_set": lambda p: self.wifi.set(p.get("ssid"), p.get("password"), p.get("hidden", False)),
             "host.reboot": self._reboot_mower,
+            "host.power_off": self._power_off,
             "host.usb_mode": self._usb_mode,
             "host.kernel_probe": self._kernel_probe,
             "host.ssh": self._ssh,
@@ -603,6 +608,12 @@ class Host:
         self._reboot_soon("reboot", REBOOT)
         return {"rebooting": True}
 
+    # The whole mower off, its boards too: only its button switches it on again. Never on the station.
+    def _power_off(self, params):
+        self.updater.refuse_restart()
+        self._reboot_soon("power_off", POWER_OFF, off=True)
+        return {"powering_off": True}
+
     # Tron only: through the gate (hold_for_reboot), then a reboot into the loader mode of U-Boot, where the PC program
     # reaches the mower over USB. The answer goes out before the reboot.
     def _usb_mode(self, params):
@@ -621,9 +632,9 @@ class Host:
         self._reboot_soon("kernel_probe", RECOVERY_REBOOT)
         return {"rebooting": True}
 
-    def _reboot_soon(self, name, reboot):
+    def _reboot_soon(self, name, reboot, off=False):
         self.updater.give_way()
-        self.updater.hold_for_reboot()
+        self.updater.hold_for_reboot(off)
         self.reboot_failed[name] = None
         self.rebooting = True
         timer = threading.Timer(REBOOT_AFTER, self._reboot, (name, reboot))
@@ -636,7 +647,7 @@ class Host:
         except OSError as error:
             code, err = 1, str(error)
         if code != 0:
-            print(f"{name}: the reboot failed: {err or code}", flush=True)
+            print(f"{name}: failed: {err or code}", flush=True)
             self.updater.release_hold()
             # The next look of the main loop sends it in mowbite/host/status.
             self.reboot_failed[name] = {"t": int(time.time()), "error": str(err or f"exit code {code}")}

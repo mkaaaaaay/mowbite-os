@@ -721,7 +721,7 @@ TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
       "emergency.image", "emergency.reset", "events.history", "events.history.delete", "events.history.list",
       "host.cellular_get", "host.cellular_restart", "host.cellular_set", "host.confirm_start", "host.esim_add",
       "host.esim_delete", "host.esim_disable", "host.esim_enable", "host.esim_list", "host.esim_rename",
-      "host.hardware", "host.hotspot_get", "host.kernel_probe", "host.reboot",
+      "host.hardware", "host.hotspot_get", "host.kernel_probe", "host.power_off", "host.reboot",
       "host.remote_forget", "host.remote_get", "host.remote_login", "host.remote_set", "host.restart_os",
       "host.usb_mode", "host.wifi_scan",
       "incidents.delete", "incidents.download", "incidents.get", "incidents.list", "incidents.mark", "journal.status",

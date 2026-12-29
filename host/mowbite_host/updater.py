@@ -745,8 +745,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
 
     # The gate of host.usb_mode, judged once without waiting: an OS that runs idles without an emergency, on its
     # contacts or not, and grants the hold, so nothing starts the wheels or the blade until the reboot. The hold stays;
-    # release_hold() gives it back when the reboot fails.
-    def hold_for_reboot(self):
+    # release_hold() gives it back when the reboot fails. off: the mower stays off after it (host.power_off).
+    def hold_for_reboot(self, off=False):
         if self.busy():
             raise Refused("HOLD", "an update runs")
         state, _, started = self.carrier.show()
@@ -754,11 +754,23 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             raise Refused("BUSY", "MowBite OS is starting or stopping")
         active = state == "active"
         still = state == "failed" or (active and gate.off(self.paths, started) is not None)
+        running = active and not still
         why = self._closed(False, active, still, contacts=False)
-        if why is None and active and not still:
+        if why is None and off:
+            why = self._stays_on(running)
+        if why is None and running:
             why = self._ask_hold(False, contacts=False)
         if why is not None:
             raise Refused(why[0], why[1], **self._told_with(why))
+
+    # Why the mower may not go off where it stands, None when it may: the station starts boards without their battery
+    # over and over, and only an OS that runs tells the contacts.
+    def _stays_on(self, running):
+        if not running:
+            return "NOT_RUNNING", "MowBite OS does not run: only it tells whether the mower is on the station"
+        if (gate.session_of_this_boot(self.paths) or {}).get("charging") is not False:
+            return "ON_DOCK", "the mower is on its charging contacts"
+        return None
 
     # The fields of the catalog for a closed gate: when the plan starts, what MowBite OS does.
     def _told_with(self, why):
