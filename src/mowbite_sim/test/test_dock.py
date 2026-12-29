@@ -588,9 +588,10 @@ class TestDock(Base):
         self.assertEqual((got["state"], got["reason"]), ("taken", "FAR_FROM_DOCK"), got)
         self.assertGreater(got["distance"], got["limit"])
         self.assertTrue(got["siren"], got)
-        time.sleep(10.5)
-        self.assertEqual({key: p.rpc("alarm.get")["result"][key] for key in ("state", "siren")},
-                         {"state": "taken", "siren": False})
+        # At rest the logic looks once a second: the siren of 10 s ends up to a second later.
+        self.assertTrue(wait_until(lambda: not p.rpc("alarm.get")["result"]["siren"], 15))
+        self.assertGreater(time.monotonic() - carried, 10.0)
+        self.assertEqual(p.rpc("alarm.get")["result"]["state"], "taken")
         self.assertTrue(-90 <= got["position"]["lat"] <= 90 and -180 <= got["position"]["lon"] <= 180, got)
         self.assertLessEqual(got["position"]["accuracy"], 5.0)
         self.assertTrue(p.wait(lambda: json.load(open(path))["state"] == "taken", 5))
