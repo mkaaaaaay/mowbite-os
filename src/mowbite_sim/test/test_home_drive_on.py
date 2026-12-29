@@ -209,9 +209,10 @@ class TestHomeDriveOn(unittest.TestCase):
             self.assertNotIn(absent, types, p.events[since:])
         with p.lock:
             track = list(p.track[index:])
-        # Past the bed along the loop.
-        past = [t for t in track if stood["x"] <= t["x"] <= BED_SOUTH[1][0] and t["y"] < BED_SOUTH[0][1]]
-        self.assertTrue(past and max(t["x"] for t in past) > BED_SOUTH[1][0] - 0.1, stood)
+        # Past the bed along the loop, judged by any pose beyond it: at full speed the track has one about every 0.11 m.
+        along = [t for t in track if t["x"] >= stood["x"] and t["y"] < BED_SOUTH[0][1]]
+        self.assertTrue(along and max(t["x"] for t in along) > BED_SOUTH[1][0], (stood, along))
+        past = [t for t in along if t["x"] <= BED_SOUTH[1][0]]
         self.assertLess(max(abs(wrap(t["yaw"])) for t in past), 0.35, past)
         self.way_home(track)
 
