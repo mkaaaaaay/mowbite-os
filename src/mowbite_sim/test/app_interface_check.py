@@ -783,7 +783,8 @@ def refused_with(r, event, reason, sent=None, since=0):
 
 
 if args.target == "mowbite-os" and COMMANDS:
-    missing = [m for m in COMMANDS if m != "docking.start" and (methods is None or m not in methods)]
+    missing = [m for m in COMMANDS if m not in ("docking.start", "undocking.start")
+               and (methods is None or m not in methods)]
     check("rpc.methods names every command of system.api", not missing and len(COMMANDS) >= 19,
           f"{len(COMMANDS)} commands, missing {missing}", point="AS2 commands")
     # The same refusal as the action, with the id of its event, and a number id back as a number.
@@ -927,7 +928,7 @@ if ntrip_write:
 
 
 HOLD_ANSWER = {"state", "is_charging", "hold_until", "sub_state", "idle", "emergency_reason", "next_start",
-               "scheduled_start", "owner", "waiting"}
+               "scheduled_start", "owner", "waiting", "leave"}
 
 
 def hold_refused(r):

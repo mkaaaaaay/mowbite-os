@@ -35,6 +35,11 @@ struct UndockConfig {
   bool by_wheels = false;
 };
 
+// m of the way out for undocking.start: off the contacts and off the plate of the station, where the wheels need not
+// hold it (the Tron stands on the edge of the plate at 0.10 and on the ground from 0.18), near enough to be pushed back
+// by hand. Without a heading, as after it was switched on, the mower does not drive back by itself.
+constexpr double kLeaveWay = 0.20;
+
 // The frame of a leg: the map (localization/pose) or the station frame (localization/dock_pose, SOURCE_DOCK).
 enum class LegFrame : uint8_t { kMap = 0, kDock = 1 };
 

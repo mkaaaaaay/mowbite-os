@@ -683,7 +683,17 @@ struct CutAnswer {
   std::vector<JobPiece> pieces;
 };
 // What the reference check on the station is for.
-enum class DockCheck { kNone, kMowing, kDrive };
+enum class DockCheck { kNone, kMowing, kDrive, kLeave };
+
+// undocking.start, asked for by the host before it switches the mower off: who holds it in front of the station and
+// for how long, and how far it is. going: from the answer until it stands there (left) or it ended otherwise (why).
+struct LeaveData {
+  std::string owner;
+  int64_t hold_s = 0;
+  bool going = false;
+  bool left = false;
+  Reason why;
+};
 
 // What the node has not taken yet, oldest first; flags (StopRequest, ChargeOff, ...) at most once.
 class EffectQueue {

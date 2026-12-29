@@ -35,6 +35,18 @@ class UndockingPart {
   // Stops the follower on its way out; undocking ends once it stopped, with UNDOCKING_FAILED if failure is set.
   void StopUndocking(CoreAccess core, const std::optional<Reason>& failure, const Reason& why);
   void AbortUndocking(CoreAccess core, const Reason& why);
+  // undocking.start: the check and the way out as for a drive, then the mower stands there, held from the same moment.
+  // From away it is announced first; any stop until it left drops it for good.
+  Reason RequestLeave(CoreAccess core, const json& params, const Reason& node_problem, CommandOutcome* out);
+  // undocking.abort, also during the check of undocking.start.
+  Reason RequestAbort(CoreAccess core);
+  // Ends the check of undocking.start; false without one.
+  bool StopLeaveCheck(CoreAccess core, const Reason& why);
+  // It ended before the mower stood in front of the station.
+  void EndLeave(const Reason& why);
+  const std::optional<LeaveData>& leave() const {
+    return leave_;
+  }
   void OnUndockEnded(CoreAccess core, LegEnd end, const Reason& reason);
   // At the end of the way out: undocked once the contact ended, and mowing once the position is good.
   void OnHardwareStatus(CoreAccess core);
@@ -99,13 +111,15 @@ class UndockingPart {
   void Returned(CoreAccess core);
   // The path for the follower once charging is off, or first the pose from the contacts.
   void Leave(CoreAccess core);
+  // What speaks against undocking.start besides the position.
+  Reason LeaveProblem(CoreAccess core) const;
   // What keeps the mower off the station from mowing or its drive, and the wait there until the position is good.
   Reason OnwardsProblem(CoreAccess core) const;
   void TickPosition(CoreAccess core);
   // Mowing, the drive or its refusal once the mower is off the station.
   void GoOn(CoreAccess core, const Reason& why);
   // MOWING_REFUSED and the end of a run, or DRIVE_REFUSED.
-  static void RefuseFor(CoreAccess core, DockCheck purpose, const Reason& why);
+  void RefuseFor(CoreAccess core, DockCheck purpose, const Reason& why);
   // The reference check on its way and what for.
   DockCheck dock_check_ = DockCheck::kNone;
   // The goal of a drive from the station, for after undocking.
@@ -128,6 +142,8 @@ class UndockingPart {
     kReturnEnd
   };
   DockCheck undock_for_ = DockCheck::kNone;
+  // The last undocking.start since the start of the logic.
+  std::optional<LeaveData> leave_;
   UndockStep undock_step_ = UndockStep::kChargeOff;
   double undock_x_ = 0;
   double undock_y_ = 0;

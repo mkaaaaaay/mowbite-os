@@ -148,14 +148,15 @@ void LogicNode::RequestMarker() {
 
 // Whether rpc.methods lists a command: docking.start only with charging contacts, docking.test also with a marker.
 bool LogicNode::Offered(const std::string& command) const {
-  if (command == "docking.start") return core_.View().CanDock();
+  if (command == "docking.start" || command == "undocking.start") return core_.View().CanDock();
   if (command == "docking.test") return core_.View().CanDock() && core_.View().MarkerSource();
   if (command.rfind("manual_mowing.", 0) == 0) return core_.View().ManualOffered();
   return true;
 }
 
-// docking.test needs the follower, not the planner. Called with the mutex held.
-Reason LogicNode::DockTestProblemLocked() const {
+// What drives a line without the planner needs, as docking.test: the follower, free of the last way. Called with the
+// mutex held.
+Reason LogicNode::FollowProblemLocked() const {
   if (!follow_client_->action_server_is_ready()) return Reason("FOLLOWER_MISSING", "The follower is not running");
   if (drive_.active || job_plan_.active || job_cut_.active) {
     return Reason("STILL_STOPPING", "The last drive is still stopping, try again in a moment");

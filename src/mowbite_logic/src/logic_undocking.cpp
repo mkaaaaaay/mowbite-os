@@ -1,4 +1,5 @@
 // The reference check on the docking station and undocking.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -78,6 +79,54 @@ void UndockingPart::RefuseFor(CoreAccess core, DockCheck purpose, const Reason& 
   } else {
     core.RefuseDrive(why);
   }
+  if (purpose == DockCheck::kLeave) EndLeave(why);
+}
+
+Reason UndockingPart::RequestLeave(CoreAccess core, const json& params, const Reason& node_problem,
+                                   CommandOutcome* out) {
+  Reason why = core.Busy();
+  if (why.empty() && !core.DockContact()) {
+    why = Reason("NO_DOCK_CONTACT", "The mower is not on the contacts of a docking station");
+  }
+  if (why.empty()) why = LeaveProblem(core);
+  if (why.empty()) why = node_problem;
+  if (!why.empty()) {
+    core.RefuseDrive(why);
+    // Refused while the mower leaves, that one goes on.
+    if (dock_check_ != DockCheck::kLeave && undock_for_ != DockCheck::kLeave) EndLeave(why);
+    return why;
+  }
+  leave_ = LeaveData{params.value("owner", ""), params.value("hold_s", int64_t{0}), true, false, Reason()};
+  if (!core.AnnounceRemote(out)) BeginDockCheck(core, DockCheck::kLeave);
+  return {};
+}
+
+Reason UndockingPart::LeaveProblem(CoreAccess core) const {
+  Reason why = core.HoldProblem();
+  if (why.empty()) why = core.Unsafe();
+  return why.empty() ? core.DockProblem() : why;
+}
+
+Reason UndockingPart::RequestAbort(CoreAccess core) {
+  const Reason why("STOPPED", "Aborted by the app");
+  if (StopLeaveCheck(core, why)) return {};
+  if (core.state() != State::kUndocking) return core.WrongState();
+  AbortUndocking(core, why);
+  return {};
+}
+
+bool UndockingPart::StopLeaveCheck(CoreAccess core, const Reason& why) {
+  if (dock_check_ != DockCheck::kLeave) return false;
+  TakeDockCheck(core);
+  core.Notify("Undocking stopped: " + why.message);
+  EndLeave(why);
+  return true;
+}
+
+void UndockingPart::EndLeave(const Reason& why) {
+  if (!leave_ || !leave_->going) return;
+  leave_->going = false;
+  leave_->why = why;
 }
 
 Reason UndockingPart::RefuseDockCheck(CoreAccess core, const Reason& why) {
@@ -100,14 +149,15 @@ Reason UndockingPart::OnDockCheck(CoreAccess core, bool ok, double x, double y, 
   if (why.empty() && !core.DockContact()) {
     why = Reason("NO_DOCK_CONTACT", "The contact with the docking station ended during the reference check");
   }
-  if (why.empty() && purpose == DockCheck::kMowing) why = core.Busy();
-  if (why.empty() && purpose == DockCheck::kMowing) why = core.HoldProblem();
+  if (why.empty() && purpose != DockCheck::kDrive) why = core.Busy();
+  if (why.empty() && purpose != DockCheck::kDrive) why = core.HoldProblem();
   // Undocking does not wait for obstacles: what holds the mower now refuses the start, of mowing or of a drive.
   if (why.empty()) why = core.obstacle_part().StartProblem(core.LeavesForwards());
   if (why.empty()) why = core.local_obstacles().StartProblem(core.LeavesForwards());
-  if (why.empty()) {
-    why = purpose == DockCheck::kMowing ? core.RequestMowProblem(core.start_request()) : core.DriveProblem();
-  }
+  if (why.empty() && purpose == DockCheck::kMowing) why = core.RequestMowProblem(core.start_request());
+  if (why.empty() && purpose == DockCheck::kDrive) why = core.DriveProblem();
+  // It drives no further than off the station: the check itself and the way out by the wheels say where it stands.
+  if (why.empty() && purpose == DockCheck::kLeave) why = LeaveProblem(core);
   if (why.empty() && !(ok && accuracy <= core.DockAccuracyLimit()) && WheelsProblem(core).empty()) {
     StartByWheels(core, purpose);
     return why;
@@ -154,6 +204,7 @@ void UndockingPart::StartUndocking(CoreAccess core, DockCheck purpose, double x,
   undock_heading_ = core.DockedHeading();
   undock_distance_ = (by_wheels ? core.UndockDistance(x, y, kWheelsWay) : core.UndockDistance(x, y))
                          .value_or(core.config().undock.distance);
+  if (purpose == DockCheck::kLeave) undock_distance_ = std::min(undock_distance_, kLeaveWay);
   undock_fix_start_.reset();
   course_stopped_ = false;
   course_retried_ = false;
@@ -367,6 +418,7 @@ void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& f
   UndockOutcome outcome;
   outcome.for_drive = undock_for_ == DockCheck::kDrive;
   outcome.why = failure.value_or(why);
+  EndLeave(outcome.why);
   core.effects().Replace(outcome);
   // The mower may still stand on the contacts.
   core.effects().SetDue<ChargeOn>(core.charge_stop());
@@ -383,6 +435,17 @@ void UndockingPart::EndUndocking(CoreAccess core, const std::optional<Reason>& f
 void UndockingPart::Undocked(CoreAccess core) {
   core.AddEvent("UNDOCKED", json::object());
   core.Notify("Undocked");
+  if (undock_for_ == DockCheck::kLeave) {
+    // It drives no further: neither a position nor the check outside is asked for. Held before it idles, nothing
+    // starts in between; the node writes the hold into its file.
+    undock_for_ = DockCheck::kNone;
+    by_wheels_ = false;
+    leave_->going = false;
+    leave_->left = true;
+    core.SetHold(std::max<int64_t>(1, std::llround(core.hw().time_s + core.clock_offset()) + leave_->hold_s));
+    core.SetState(State::kIdle);
+    return;
+  }
   if (by_wheels_) return WaitOutside(core);
   // On like a start away from the station; what changed meanwhile comes first.
   const Reason why = OnwardsProblem(core);

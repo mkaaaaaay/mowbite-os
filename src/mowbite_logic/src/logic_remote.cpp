@@ -60,6 +60,11 @@ void RemotePart::Cancel(CoreAccess core, const std::string& source) {
   if (!announced_) return;
   const std::string command = announced_->command.command;
   announced_.reset();
+  if (command == "undocking.start") {
+    Reason why = core.Unsafe();
+    if (why.empty()) why = core.HoldProblem();
+    core.EndLeave(why.empty() ? Reason("STOPPED", "Stopped before the mower drove") : why);
+  }
   core.AddEvent("REMOTE_CANCELED",
                 {{"command", command}, {"source", source}, {"severity", "info"}, {"resume", "user"}});
   core.Notify("The mower does not drive for " + command + " from away (" + source + ")");

@@ -254,6 +254,9 @@ class LogicCore {
   // ChargeOn the same way before it drives off the contacts.
   bool Undocking() const;
   bool UndockingForDrive() const;
+  // The last undocking.start since the start of the logic. Once left, the core holds the mower for hold_s by itself;
+  // the node writes that hold into its file.
+  const std::optional<LeaveData>& Leave() const;
   void OnChargeOff(bool ok, const std::string& message);
   void OnUndockEnded(LegEnd end, const Reason& reason);
   // Stops undocking without UNDOCKING_FAILED, like undocking.abort (also logic/stop_drive for a drive).
@@ -382,6 +385,8 @@ class LogicCore {
   // (REMOTE_START, announced_s in the result; AlignDone after it), and emergency.reset is refused with HOME_ONLY once
   // STOP or a lift was in the emergency (RemotePart, G101 and G102).
   CommandOutcome RemoteCommand(const std::string& name, const json& params, const Reason& node_problem);
+  // undocking.start with away: the host asks on the spot for someone who is not there.
+  static bool FromAway(const std::string& name, const json& params);
   // Whether the emergency at the end before was one to release only at home; told before the first report.
   void RestoreHomeOnly(bool home_only);
   // The mower goes home by itself now: the node calls UnattendedHome with node_problem as for docking.start, which
@@ -700,6 +705,8 @@ class LogicCore {
   // "straight ahead" or "straight back": the way off the station, for the messages.
   const char* LeaveWords() const;
   void BeginDockCheck(DockCheck purpose);
+  // Why the numbers of a command are out of their range, empty when they are not; field is the one at fault.
+  static std::string RangeProblem(const std::string& name, const json& params, std::string* field);
   void BeginDrive(double x, double y);
   void StopUndocking(const std::optional<Reason>& failure, const Reason& why);
   void EndUndocking(const std::optional<Reason>& failure, const Reason& why);

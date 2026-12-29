@@ -214,7 +214,7 @@ class TestRemote(unittest.TestCase):
     def test_05_what_needs_someone_at_the_mower(self):
         p = self.probe
         since = len(p.events)
-        for method in ("calibration.start", "docking.test", "manual_mowing.start"):
+        for method in ("calibration.start", "docking.test", "manual_mowing.start", "undocking.start"):
             self.assertEqual(self.away(method)["error"]["data"]["reason"], "HOME_ONLY", method)
         self.assertIsNone(p.event(since, "STATE", 2), p.events[since:])
         self.assertEqual(self.away("system.info")["result"]["version"],

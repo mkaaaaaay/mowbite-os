@@ -487,6 +487,40 @@ TEST(UndockByWheels, AWayOutThatFailsLeadsBack) {
   EXPECT_NE(failed->details.dump().find("does not move"), std::string::npos);
 }
 
+// undocking.start asks for no position: in front of the station it stands, without RTK fixed and without a way back.
+TEST(UndockByWheels, LeavingToStandThereNeedsNoPositionOutside) {
+  for (const bool fails : {false, true}) {
+    Roofed m;
+    ASSERT_TRUE(m.core.Command("undocking.start", {{"owner", "host"}, {"hold_s", 600}}).accepted);
+    ASSERT_TRUE(m.core.TakeDockCheck());
+    EXPECT_TRUE(m.core.OnDockCheck(false, 0, 0, 999.0f, "no recent RTK fixed position").empty());
+    m.core.OnChargeOff(true, "");
+    m.core.OnDockPoseStarted(true, "");
+    m.At(0);
+    EXPECT_NEAR(std::abs(m.Path().poses.back().x), 0.20, 1e-6);
+    m.Contact(false);
+    m.At(fails ? -0.05 : -0.20);
+    // So near the station the way back asks for more than the 0.05 m of At.
+    m.at.position_accuracy = 0.03f;
+    m.core.OnDockPose(m.at);
+    m.core.OnUndockEnded(fails ? LegEnd::kFailed : LegEnd::kDone, Reason("STUCK", "The mower does not move"));
+    if (fails) {
+      // Back onto the contacts as for mowing: it did not leave.
+      EXPECT_TRUE(m.Path().reverse);
+      m.Contact(true);
+    }
+    m.Run(1);
+    EXPECT_EQ(m.core.RobotState().state, "IDLE");
+    EXPECT_FALSE(m.core.TakeDockCheck());
+    EXPECT_FALSE(m.core.TakeUndockPath());
+    ASSERT_TRUE(m.core.Leave());
+    EXPECT_FALSE(m.core.Leave()->going);
+    EXPECT_EQ(m.core.Leave()->left, !fails);
+    EXPECT_EQ(m.core.Leave()->why.code, fails ? "path_failed" : "");
+    EXPECT_EQ(m.core.HoldUntil() > 0, !fails);
+  }
+}
+
 TEST(UndockByWheels, AStopOnTheWayOutStaysThere) {
   Roofed m;
   m.WayOut();

@@ -1871,7 +1871,7 @@ TEST_F(Core, FromAwayWhatNeedsSomeoneAtTheMowerIsRefused) {
       }
     }
   }
-  EXPECT_EQ(refused, 2 * 18);
+  EXPECT_EQ(refused, 2 * 19);
   EXPECT_TRUE(mowbite_api::Schema()["x-reasons"]["REQUEST_REFUSED"].contains("HOME_ONLY"));
 }
 

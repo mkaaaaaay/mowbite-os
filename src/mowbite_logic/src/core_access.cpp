@@ -148,6 +148,14 @@ Reason CoreFacts::UndockEndProblem(double x, double y, double at_most) const {
   return read_->UndockEndProblem(x, y, at_most);
 }
 
+Reason CoreFacts::DockProblem() const {
+  return read_->DockProblem();
+}
+
+Reason CoreFacts::WrongState() const {
+  return read_->WrongState();
+}
+
 std::optional<double> CoreFacts::UndockDistance(double x, double y, double at_most) const {
   return read_->UndockDistance(x, y, at_most);
 }
@@ -291,6 +299,14 @@ void CoreAccess::FinishRun() {
 
 void CoreAccess::SetRunPhase(RunPhase phase) {
   core_->SetRunPhase(phase);
+}
+
+void CoreAccess::SetHold(int64_t until) {
+  core_->SetHold(until);
+}
+
+void CoreAccess::EndLeave(const Reason& why) {
+  core_->undocking_.EndLeave(why);
 }
 
 void CoreAccess::BeginDrive(double x, double y) {

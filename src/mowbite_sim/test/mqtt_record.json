@@ -226,6 +226,7 @@
   "system.info",
   "system.stats",
   "undocking.abort",
+  "undocking.start",
   "vision.obstacles.clear",
   "vision.obstacles.image",
   "vision.obstacles.list"

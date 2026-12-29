@@ -220,6 +220,67 @@ class TestUndock(unittest.TestCase):
         self.assertNotIn("UNDOCKED", types)
         self.assertFalse([e for e in p.events[since:] if e["type"] == "STATE" and e["state"] == "MOWING"])
 
+    def test_05b_leaves_to_stand_there(self):
+        """undocking.start for host.power_off: in front of the station the mower stands, held for the host; an abort
+        before that leaves neither a hold nor a way on."""
+        p = self.probe
+        hold = os.path.join(DATA, "hold.json")
+        ask = {"client": "test", "owner": "host", "hold_s": 60}
+        p.put_on_the_station()
+        self.assertEqual(p.rpc("undocking.start", ask), {"result": {"state": "IDLE", "sub_state": ""}})
+        self.assertTrue(p.wait(lambda: p.robot.current_state == "UNDOCKING", 30), p.events)
+        self.assertEqual(p.rpc("undocking.abort", {"client": "test"})["result"]["state"], "UNDOCKING")
+        self.assertTrue(p.wait(lambda: p.rpc("system.hold", {})["result"]["leave"]["step"] == "failed", 5))
+        answer = p.rpc("system.hold", {})["result"]
+        self.assertEqual((answer["leave"]["reason"], answer["hold_until"]), ("STOPPED", 0), answer)
+        self.assertFalse(os.path.exists(hold))
+
+        # Asked for from away it waits out its announcement on the station, then drives like the one from home.
+        p.put_on_the_station()
+        since, before = len(p.events), p.truth()
+        answer = p.rpc("undocking.start", {**ask, "away": True})
+        self.assertEqual(answer["result"].get("announced_s"), 10, answer)
+        self.assertIsNotNone(p.event(since, "REMOTE_START", 2, command="undocking.start"), p.events[since:])
+        self.assertIsNone(p.event(since, "STATE", 6, state="UNDOCKING"), p.events[since:])
+        self.assert_still(before)
+        self.assertIsNotNone(p.event(since, "STATE", 20, state="UNDOCKING"), p.events[since:])
+        p.rpc("undocking.abort", {"client": "test"})
+        self.assertTrue(p.wait(lambda: p.rpc("system.hold", {})["result"]["leave"]["step"] == "failed", 5))
+        # Another one is dropped while it is still announced.
+        p.put_on_the_station()
+        since, before = len(p.events), p.truth()
+        self.assertIn("result", p.rpc("undocking.start", {**ask, "away": True}))
+        p.rpc("undocking.abort", {"client": "test"})
+        self.assertIsNone(p.event(since, "STATE", 13, state="UNDOCKING"), p.events[since:])
+        self.assert_still(before)
+        self.assertEqual(p.rpc("system.hold", {})["result"]["leave"]["step"], "failed")
+
+        p.put_on_the_station()
+        since = len(p.events)
+        self.assertIn("result", p.rpc("undocking.start", ask))
+        self.assertEqual(p.rpc("system.hold", {})["result"]["leave"]["step"], "leaving")
+        self.assertIsNotNone(p.event(since, "UNDOCKED", 40), p.events[since:])
+        self.assertTrue(p.wait(lambda: os.path.exists(hold), 3))
+        answer = p.rpc("system.hold", {})["result"]
+        self.assertEqual((answer["leave"]["step"], answer["owner"], answer["state"], answer["is_charging"]),
+                         ("left", "host", "IDLE", False), answer)
+        with open(hold) as f:
+            written = json.load(f)
+        self.assertEqual((written["owner"], written["until"], written["until"] - written["set_at"]),
+                         ("host", answer["hold_until"], 60), written)
+        stands = p.truth()
+        self.assertFalse(stands["dock_ok"], stands)
+        # 0.2 m off the contacts, on the ground in front of the plate.
+        self.assertGreater(stands["x"], -0.83, stands)
+        self.assertLess(stands["x"], -0.75, stands)
+        for method in (START, "docking.start"):
+            self.assertEqual(p.rpc(method, {"client": "test"})["error"]["data"]["reason"], "HOLD", method)
+        time.sleep(2.0)
+        self.assert_still(stands)
+        self.assertFalse([e for e in p.events[since:] if e["type"] == "STATE" and e["state"] == "MOWING"])
+        self.assertEqual(p.rpc("system.hold", {"seconds": 0, "owner": "host"})["result"]["hold_until"], 0)
+        self.assertFalse(os.path.exists(hold))
+
     def test_06_stuck_in_the_hollows(self):
         p = self.probe
         p.put_on_the_station(dock_hollow_speed=9.0)

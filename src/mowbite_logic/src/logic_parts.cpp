@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_hold/hold.h"
 #include "mowbite_logic/logic_core.h"
 
 namespace mowbite_logic {
@@ -314,6 +315,9 @@ Reason LogicCore::StartRun(const ScheduleRun& run, const Reason& node_problem, d
 
 void LogicCore::WatchAnnouncement() {
   remote_.Watch(CoreAccess(*this));
+  if (emergency_ || Held()) {
+    undocking_.StopLeaveCheck(CoreAccess(*this), emergency_ ? Unsafe() : Reason("HOLD", "The mower is held"));
+  }
   const auto& run = schedule_.run();
   if (run && run->continued) continue_.WatchAnnouncement(CoreAccess(*this));
   else schedule_.WatchAnnouncement(CoreAccess(*this));
@@ -453,6 +457,10 @@ void LogicCore::AgeObstacles(double now_s) {
 
 bool LogicCore::MowingDockCheck() const {
   return undocking_.dock_check() == DockCheck::kMowing;
+}
+
+const std::optional<LeaveData>& LogicCore::Leave() const {
+  return undocking_.leave();
 }
 
 bool LogicCore::UndockingForDrive() const {
@@ -939,6 +947,7 @@ void LogicCore::OnAppAction() {
 void LogicCore::OnRestStop() {
   OnAppAction();
   remote_.Cancel(CoreAccess(*this), "rpc");
+  undocking_.StopLeaveCheck(CoreAccess(*this), Reason("STOPPED", "STOP was pressed"));
   continue_.Stop(CoreAccess(*this), "rpc");
 }
 
@@ -973,6 +982,34 @@ bool LogicCore::ContinueDue(double now_s) const {
 
 void LogicCore::ContinueRun(const Reason& node_problem, double now_s) {
   continue_.Start(CoreAccess(*this), node_problem, now_s);
+}
+
+bool LogicCore::FromAway(const std::string& name, const json& params) {
+  return name == "undocking.start" && params.contains("away") && params["away"] == true;
+}
+
+std::string LogicCore::RangeProblem(const std::string& name, const json& params, std::string* field) {
+  struct Range {
+    const char* command;
+    const char* param;
+    int64_t least;
+    int64_t most;
+  };
+  static constexpr Range kRanges[] = {{"docking.test", "runs", 1, 10},
+                                      {"undocking.start", "hold_s", 60, mowbite_hold::kMaxHoldSeconds}};
+  for (const Range& range : kRanges) {
+    if (name != range.command || !params.contains(range.param)) continue;
+    const int64_t value = params[range.param].is_number_integer() ? params[range.param].get<int64_t>() : -1;
+    if (value >= range.least && value <= range.most) continue;
+    *field = range.param;
+    return std::string(range.param) + " must be a whole number from " + std::to_string(range.least) + " to " +
+           std::to_string(range.most);
+  }
+  if (name != "undocking.start") return "";
+  const std::string owner = params.value("owner", "");
+  if (!owner.empty() && owner.size() <= mowbite_hold::kMaxHoldOwner) return "";
+  *field = "owner";
+  return "owner must be a name of 1 to " + std::to_string(mowbite_hold::kMaxHoldOwner) + " bytes";
 }
 
 CommandOutcome LogicCore::RemoteCommand(const std::string& name, const json& params, const Reason& node_problem) {

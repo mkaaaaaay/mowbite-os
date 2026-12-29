@@ -230,7 +230,7 @@ class LogicNode : public rclcpp::Node {
   void SetUpStationFrame();
   void RequestMarker();
   bool Offered(const std::string& command) const;
-  Reason DockTestProblemLocked() const;
+  Reason FollowProblemLocked() const;
   void FollowJobPath(const JobPath& path, size_t start_index);
   void BackOut(const JobPath& path, Purpose purpose);
   void AskStuckWays(const JobStep& step);
@@ -260,6 +260,7 @@ class LogicNode : public rclcpp::Node {
   void OnParamsSet(const mowbite_msgs::msg::RpcRequest& request);
   void OnSystemHold(const mowbite_msgs::msg::RpcRequest& request);
   json HoldAnswerLocked() const;
+  void HoldAfterLeave();
   int64_t HoldUntilLocked() const;
   void PublishHoldRefusal(const std::string& id, const std::string& what);
   void RestoreHold();

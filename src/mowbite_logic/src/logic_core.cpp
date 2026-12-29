@@ -280,13 +280,7 @@ CommandOutcome LogicCore::Command(const std::string& name, const json& params, c
   if (out.invalid.empty() && name == "mowing.start") {
     out.invalid = mowing_.ReadStartRequest(CoreFacts(*this), params, &start, &out.invalid_field);
   }
-  if (out.invalid.empty() && name == "docking.test" && params.contains("runs")) {
-    const json& runs = params["runs"];
-    if (!runs.is_number_integer() || runs.get<int64_t>() < 1 || runs.get<int64_t>() > 10) {
-      out.invalid = "runs must be a whole number from 1 to 10";
-      out.invalid_field = "runs";
-    }
-  }
+  if (out.invalid.empty()) out.invalid = RangeProblem(name, params, &out.invalid_field);
   if (!out.invalid.empty()) {
     // Not carried out it ends no wait, but like any command it stops the announcement.
     if (EndsWait(name)) CommandCancels();
@@ -300,7 +294,7 @@ CommandOutcome LogicCore::Command(const std::string& name, const json& params, c
   client_.clear();
   // It stopped the announced command from away, and that was all there was to stop.
   if (announced && why.code == "WRONG_STATE" &&
-      (name == "mowing.pause" || name == "mowing.abort" || name == "docking.abort")) {
+      (name == "mowing.pause" || name == "mowing.abort" || name == "docking.abort" || name == "undocking.abort")) {
     why = {};
   }
   if (why.empty()) {
@@ -416,11 +410,8 @@ Reason LogicCore::RunCommand(const mowbite_api::Command& command, const json& pa
     }
     return {};
   }
-  if (name == "undocking.abort") {
-    if (state_ != State::kUndocking) return WrongState();
-    AbortUndocking(Reason("STOPPED", "Aborted by the app"));
-    return {};
-  }
+  if (name == "undocking.start") return undocking_.RequestLeave(CoreAccess(*this), params, node_problem, out);
+  if (name == "undocking.abort") return undocking_.RequestAbort(CoreAccess(*this));
   if (name == "docking.abort") {
     if (state_ != State::kDocking) return WrongState();
     continue_.Stop(CoreAccess(*this), "rpc");
@@ -687,7 +678,7 @@ std::vector<Action> LogicCore::Actions() const {
       {"mowing.abort", "End mowing", mowing || continue_.waiting()},
       {"mowing.skip_area", "Next area", mowing},
       {"mowing.skip_path", "Next path", mowing},
-      {"undocking.abort", "Cancel undocking", state_ == State::kUndocking},
+      {"undocking.abort", "Cancel undocking", state_ == State::kUndocking || (Leave() && Leave()->going)},
       {"docking.abort", "Cancel docking", state_ == State::kDocking}};
   // The recorder decides while recording; outside of it all are off.
   const std::vector<bool> enabled = recording_.recorder().Enabled();

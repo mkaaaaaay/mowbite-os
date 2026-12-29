@@ -45,7 +45,8 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
 target_include_directories(mowbite_logic_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(mowbite_logic_core mowbite_api::mowbite_api_core mowbite_time::mowbite_time_core
+target_link_libraries(mowbite_logic_core mowbite_api::mowbite_api_core mowbite_hold::mowbite_hold_core
+  mowbite_time::mowbite_time_core
   nlohmann_json::nlohmann_json)
 set_target_properties(mowbite_logic_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
@@ -80,10 +81,10 @@ if(BUILD_TESTING)
     test/test_docking_history.cpp test/test_alarm.cpp test/test_dock_learner.cpp test/test_inactive_area.cpp
     test/test_new_defaults.cpp test/test_logic_continue.cpp
     test/test_logic_unattended.cpp
-    test/test_logic_remote.cpp test/test_blade_load.cpp TIMEOUT 300)
+    test/test_logic_remote.cpp test/test_logic_leave.cpp test/test_blade_load.cpp TIMEOUT 300)
   target_link_libraries(mowbite_logic_test mowbite_logic_core)
 endif()
 
 ament_export_targets(export_mowbite_logic HAS_LIBRARY_TARGET)
-ament_export_dependencies(mowbite_api mowbite_time)
+ament_export_dependencies(mowbite_api mowbite_hold mowbite_time)
 ament_package()

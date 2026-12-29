@@ -3341,14 +3341,14 @@ const std::vector<EventEntry>& Events() {
       Event("REMOTE_START", "logic",
             "A command over rpc/remote sets the standing mower going: it announces that for seconds like a plan of the "
             "schedule, then checks again and drives, or tells why not as at home",
-            {Text("command", "The command", true, {"mowing.start", "mowing.continue", "mowing.abort", "docking.start"}),
+            {Text("command", "The command", true, AnnouncedCommands()),
              Integer("seconds", "s", "How long the announcement lasts", true),
              Integer("until", "unix s", "When it ends", true), Text("severity", "Always info", true, {"info"}),
              Text("resume", "Always auto", true, {"auto"})}),
       Event("REMOTE_CANCELED", "logic",
             "The announced command from away does not run; after mowing.abort the mowing stays ended, the mower stands "
             "in PAUSED",
-            {Text("command", "The command", true, {"mowing.start", "mowing.continue", "mowing.abort", "docking.start"}),
+            {Text("command", "The command", true, AnnouncedCommands()),
              Text("source",
                   "What stopped it: rpc (a command, a key or a stop), an emergency (a lift as well), a hold (an "
                   "update), undocked (off the contacts) or state (the mower does something else meanwhile)",

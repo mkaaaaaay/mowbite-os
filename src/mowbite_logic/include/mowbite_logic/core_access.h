@@ -60,6 +60,8 @@ class CoreFacts {
   Reason MoveProblem() const;
   double DockAccuracyLimit() const;
   Reason UndockEndProblem(double x, double y, double at_most = kAnyWay) const;
+  Reason DockProblem() const;
+  Reason WrongState() const;
   std::optional<double> UndockDistance(double x, double y, double at_most = kAnyWay) const;
   bool CanDock() const;
   bool PoseGood() const;
@@ -125,6 +127,8 @@ class CoreAccess : public CoreFacts {
   void RunEnds(const std::string& code, const std::string& detail = "");
   void FinishRun();
   void SetRunPhase(RunPhase phase);
+  void SetHold(int64_t until);
+  void EndLeave(const Reason& why);
   void BeginDrive(double x, double y);
   void StartMowing();
   void CancelDrive(const Reason& reason);

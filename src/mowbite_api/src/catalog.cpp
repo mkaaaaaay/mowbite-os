@@ -949,8 +949,7 @@ const std::vector<Field>& RobotState() {
                       {Text("by", "Why: a plan, the open job goes on, home from a stand on the lawn or a command from "
                                   "away",
                             true, {"schedule", "continue", "home", "remote"}),
-                       Text("command", "What it does then", true,
-                            {"mowing.start", "mowing.continue", "mowing.abort", "docking.start"}),
+                       Text("command", "What it does then", true, AnnouncedCommands()),
                        Integer("seconds_left", "Seconds until it drives")})),
       Switch("emergency", "1 while an emergency stops motion and blade"),
       Integer("emergency_reason", "The bits of the emergency (x-emergency-bits), 0 without one"),
@@ -1226,6 +1225,15 @@ const std::vector<Command>& Commands() {
             {Integer("path", "current_path of robot_state the client saw; another one now gives CHANGED", false)},
             Answer({Integer("path", "The path skipped, current_path before")}), "COMMAND_REFUSED",
             {{kMow + "skip_path"}}),
+      Logic("undocking.start",
+            "For host.power_off alone: drives about 20 cm off the charging contacts from IDLE and stays there, without "
+            "the blade, after the checks of a drive from the station. There it is held at once in the name of owner, "
+            "as by system.hold, whose leave tells how far it is. undocking.abort, STOP and an emergency drop it for "
+            "good, also during the check, and any command while it is announced",
+            {Text("owner", "Who holds the mower afterwards, 1 to 32 bytes as at system.hold"),
+             Integer("hold_s", "How long it is held afterwards, 60 to 1800"),
+             Bool("away", "Asked for from away: announced first", false)},
+            Answer({Announced()}, {"IDLE"}), "DRIVE_REFUSED", {}, "only where the OS docks by itself"),
       Logic("undocking.abort", "Stops leaving the docking station", {}, Answer(), "COMMAND_REFUSED",
             {{"mower_logic:undocking/abort_undocking"}}),
       Logic("docking.abort", "Stops docking", {}, Answer(), "COMMAND_REFUSED",
@@ -1479,7 +1487,12 @@ const std::vector<Method>& Methods() {
                                {Text("for", "What it waits for now", true, {"charge", "rain", "heat"}),
                                 UnixTime("since", "Since when it waits"),
                                 Time("from", "The earliest start as far as it is known, null while that is open"),
-                                UnixTime("until", "No start after it")}))}),
+                                UnixTime("until", "No start after it")})),
+               Nullable(Object("leave", "The last undocking.start, null without one since the start of the logic",
+                               {Text("owner", "Its owner"),
+                                Text("step", "left: in front of the station, held", true, {"leaving", "left", "failed"}),
+                                Nullable(Text("reason", "Why it failed, else null")),
+                                Nullable(Text("message", "The same in words"))}))}),
        ""},
       {"alarm.get", "mowbite_logic",
        "The alarm of a mower moved or carried off while it stood idle, as the event ALARM tells it", NoParams(),
@@ -2606,11 +2619,21 @@ const std::vector<Method>& Methods() {
       {"host.power_off", "mowbite_host",
        "Switches the whole mower off, its boards and motors too: only its button switches it on again, so say so first. "
        "Refused as host.reboot is, and with ON_DOCK on the charging contacts and NOT_RUNNING while MowBite OS, which "
-       "alone tells the contacts, does not run. The mower goes offline about 2 s after the answer and takes some "
-       "seconds more to go off. Until it is on again it neither mows by its schedule nor charges nor tells an alarm; a "
-       "mowing job stays, but the mower does not go on with it by itself. One that fails gives the hold back and shows "
-       "as power_off_failed {t (unix s), error} in mowbite/host/status until the next try",
-       NoParams(), Object("result", "Answered before it goes off", {Bool("powering_off", "Always true")}),
+       "alone tells the contacts, does not run. With leave_station it drives about 20 cm off them first and goes off "
+       "there (leaving), refused as a drive is; from away that is announced. Switched on again there it has no heading "
+       "and does not drive back by itself: once it runs, push it onto the contacts. The mower goes offline about 2 s "
+       "after the answer, or after it left, and takes some seconds more to go off. Until it is on again it neither "
+       "mows by its schedule nor charges nor tells an alarm; a mowing job stays, but the mower does not go on with it "
+       "by itself. mowbite/host/status shows it as power_off {step (leaving, off), since (unix s)}, null without one. "
+       "undocking.abort, STOP, an emergency or a restart of the host or the OS while it leaves drops it for good. One "
+       "that fails gives the hold back and shows as power_off_failed {t (unix s), error, reason} there until the next "
+       "try, the reason that of the drive, TIMEOUT or NOT_RUNNING, null where the switching off itself failed",
+       Open(Object("params", "Optional; other keys are ignored",
+                   {Bool("leave_station",
+                         "On the contacts it drives off them first instead of ON_DOCK; false without it", false)})),
+       Object("result", "Answered before it drives or goes off",
+              {Bool("powering_off", "Always true"), Bool("leaving", "It drives off the station first"),
+               Integer("announced_s", "s until it drives, only from away", false)}),
        kPowerOffOffered},
       {"host.usb_mode", "mowbite_host",
        "Tron only: restarts the mower into the USB mode of its loader, where the installer on a PC takes over (back "
@@ -2791,13 +2814,19 @@ const std::vector<SoundSituation>& SoundSituations() {
   return situations;
 }
 
+const std::vector<std::string>& AnnouncedCommands() {
+  static const std::vector<std::string> commands = {"mowing.start", "mowing.continue", "mowing.abort", "docking.start",
+                                                    "undocking.start"};
+  return commands;
+}
+
 bool HomeOnly(const std::string& method) {
   static const std::set<std::string> methods = {
       "calibration.start", "docking.test",        "firmware.get",          "firmware.stop_test",
       "firmware.update",   "host.hotspot_set",    "host.ssh",
       "host.wifi_set",     "manual_mowing.alive", "manual_mowing.blade_on", "manual_mowing.start",
       "setup.answer",      "setup.keep",          "setup.platform.set",     "setup.ports.listen",
-      "setup.reset",       "setup.skip",          "setup.start"};
+      "setup.reset",       "setup.skip",          "setup.start",            "undocking.start"};
   return methods.count(method) != 0;
 }
 

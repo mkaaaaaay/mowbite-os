@@ -9941,7 +9941,8 @@
             "mowing.start",
             "mowing.continue",
             "mowing.abort",
-            "docking.start"
+            "docking.start",
+            "undocking.start"
           ],
           "type": "string"
         },
@@ -10031,7 +10032,8 @@
             "mowing.start",
             "mowing.continue",
             "mowing.abort",
-            "docking.start"
+            "docking.start",
+            "undocking.start"
           ],
           "type": "string"
         },
@@ -13468,20 +13470,36 @@
       "type": "object"
     },
     "host.power_off.params": {
-      "description": "The params of host.power_off: None",
+      "description": "The params of host.power_off: Optional; other keys are ignored",
+      "properties": {
+        "leave_station": {
+          "description": "On the contacts it drives off them first instead of ON_DOCK; false without it",
+          "type": "boolean"
+        }
+      },
+      "required": [],
       "type": "object"
     },
     "host.power_off.result": {
       "additionalProperties": false,
-      "description": "The result of host.power_off: Answered before it goes off",
+      "description": "The result of host.power_off: Answered before it drives or goes off",
       "properties": {
+        "announced_s": {
+          "description": "s until it drives, only from away",
+          "type": "integer"
+        },
+        "leaving": {
+          "description": "It drives off the station first",
+          "type": "boolean"
+        },
         "powering_off": {
           "description": "Always true",
           "type": "boolean"
         }
       },
       "required": [
-        "powering_off"
+        "powering_off",
+        "leaving"
       ],
       "type": "object"
     },
@@ -18455,7 +18473,8 @@
                 "mowing.start",
                 "mowing.continue",
                 "mowing.abort",
-                "docking.start"
+                "docking.start",
+                "undocking.start"
               ],
               "type": "string"
             },
@@ -23221,6 +23240,49 @@
           "description": "On the charging contacts",
           "type": "boolean"
         },
+        "leave": {
+          "additionalProperties": false,
+          "description": "The last undocking.start, null without one since the start of the logic",
+          "properties": {
+            "message": {
+              "description": "The same in words",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "owner": {
+              "description": "Its owner",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why it failed, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "step": {
+              "description": "left: in front of the station, held",
+              "enum": [
+                "leaving",
+                "left",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "owner",
+            "step",
+            "reason",
+            "message"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "next_start": {
           "description": "The next start of the schedule, null without one",
           "type": [
@@ -23302,7 +23364,8 @@
         "emergency_reason",
         "next_start",
         "scheduled_start",
-        "waiting"
+        "waiting",
+        "leave"
       ],
       "type": "object"
     },
@@ -23895,6 +23958,61 @@
       "properties": {
         "state": {
           "description": "current_state of robot_state right after the command",
+          "type": "string"
+        },
+        "sub_state": {
+          "description": "current_sub_state of robot_state right after the command",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "sub_state"
+      ],
+      "type": "object"
+    },
+    "undocking.start.params": {
+      "additionalProperties": false,
+      "description": "The params of undocking.start",
+      "properties": {
+        "away": {
+          "description": "Asked for from away: announced first",
+          "type": "boolean"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "hold_s": {
+          "description": "How long it is held afterwards, 60 to 1800",
+          "type": "integer"
+        },
+        "owner": {
+          "description": "Who holds the mower afterwards, 1 to 32 bytes as at system.hold",
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "hold_s"
+      ],
+      "type": "object"
+    },
+    "undocking.start.result": {
+      "additionalProperties": false,
+      "description": "The result of undocking.start",
+      "properties": {
+        "announced_s": {
+          "description": "Only over rpc/remote: how long the mower announces it (REMOTE_START) before it checks again and drives",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "state": {
+          "description": "current_state of robot_state right after the command",
+          "enum": [
+            "IDLE"
+          ],
           "type": "string"
         },
         "sub_state": {
@@ -33314,11 +33432,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:147",
+  "$id": "urn:mowbite-os:api:148",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 147,
+  "x-api": 148,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -33690,6 +33808,14 @@
       "params": "#/$defs/undocking.abort.params",
       "refused": "COMMAND_REFUSED",
       "result": "#/$defs/undocking.abort.result"
+    },
+    "undocking.start": {
+      "action": null,
+      "actions": [],
+      "description": "For host.power_off alone: drives about 20 cm off the charging contacts from IDLE and stays there, without the blade, after the checks of a drive from the station. There it is held at once in the name of owner, as by system.hold, whose leave tells how far it is. undocking.abort, STOP and an emergency drop it for good, also during the check, and any command while it is announced",
+      "params": "#/$defs/undocking.start.params",
+      "refused": "DRIVE_REFUSED",
+      "result": "#/$defs/undocking.start.result"
     }
   },
   "x-emergency-bits": [
@@ -34413,7 +34539,7 @@
       "result": "#/$defs/host.kernel_probe.result"
     },
     "host.power_off": {
-      "description": "Switches the whole mower off, its boards and motors too: only its button switches it on again, so say so first. Refused as host.reboot is, and with ON_DOCK on the charging contacts and NOT_RUNNING while MowBite OS, which alone tells the contacts, does not run. The mower goes offline about 2 s after the answer and takes some seconds more to go off. Until it is on again it neither mows by its schedule nor charges nor tells an alarm; a mowing job stays, but the mower does not go on with it by itself. One that fails gives the hold back and shows as power_off_failed {t (unix s), error} in mowbite/host/status until the next try",
+      "description": "Switches the whole mower off, its boards and motors too: only its button switches it on again, so say so first. Refused as host.reboot is, and with ON_DOCK on the charging contacts and NOT_RUNNING while MowBite OS, which alone tells the contacts, does not run. With leave_station it drives about 20 cm off them first and goes off there (leaving), refused as a drive is; from away that is announced. Switched on again there it has no heading and does not drive back by itself: once it runs, push it onto the contacts. The mower goes offline about 2 s after the answer, or after it left, and takes some seconds more to go off. Until it is on again it neither mows by its schedule nor charges nor tells an alarm; a mowing job stays, but the mower does not go on with it by itself. mowbite/host/status shows it as power_off {step (leaving, off), since (unix s)}, null without one. undocking.abort, STOP, an emergency or a restart of the host or the OS while it leaves drops it for good. One that fails gives the hold back and shows as power_off_failed {t (unix s), error, reason} there until the next try, the reason that of the drive, TIMEOUT or NOT_RUNNING, null where the switching off itself failed",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower whose base cuts the power of its boards too",
@@ -35379,6 +35505,14 @@
       "offered": "",
       "params": "#/$defs/undocking.abort.params",
       "result": "#/$defs/undocking.abort.result"
+    },
+    "undocking.start": {
+      "description": "For host.power_off alone: drives about 20 cm off the charging contacts from IDLE and stays there, without the blade, after the checks of a drive from the station. There it is held at once in the name of owner, as by system.hold, whose leave tells how far it is. undocking.abort, STOP and an emergency drop it for good, also during the check, and any command while it is announced",
+      "home_only": true,
+      "node": "mowbite_logic",
+      "offered": "only where the OS docks by itself",
+      "params": "#/$defs/undocking.start.params",
+      "result": "#/$defs/undocking.start.result"
     },
     "update.abort": {
       "description": "Stops the update before its switch; after it the health check decides",

@@ -60,10 +60,10 @@ void LogicCore::AbandonStart(const std::string& file) {
       SetState(State::kIdle);
       return;
     case State::kUndocking:
-      if (undocking_.undock_for() == DockCheck::kDrive) {
-        RefuseDrive(why);
-      } else {
+      if (undocking_.undock_for() == DockCheck::kMowing) {
         RefuseStart(why);
+      } else {
+        RefuseDrive(why);
       }
       EndUndocking(std::nullopt, why);
       return;

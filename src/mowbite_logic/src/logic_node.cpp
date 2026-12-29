@@ -474,13 +474,10 @@ Reason LogicNode::NodeProblemLocked(const std::string& command) const {
       why = Reason("STILL_STOPPING", "The last job is still stopping, try again in a moment");
     }
   }
-  if (command == "docking.test") why = DockTestProblemLocked();
+  if (command == "docking.test" || command == "undocking.start") why = FollowProblemLocked();
   if (command == "docking.start") {
     if (!transit_client_->service_is_ready()) why = PlannerMissing();
-    if (why.empty() && !follow_client_->action_server_is_ready()) why = FollowerMissing();
-    if (why.empty() && (drive_.active || job_plan_.active || job_cut_.active)) {
-      why = Reason("STILL_STOPPING", "The last drive is still stopping, try again in a moment");
-    }
+    if (why.empty()) why = FollowProblemLocked();
   }
   return why;
 }
@@ -525,14 +522,15 @@ void LogicNode::OnCommandRpc(const mowbite_msgs::msg::RpcRequest& request, const
     PublishRpcError(request.id, RpcError::ERROR_INVALID_PARAMS, "The parameters are not valid JSON");
     return;
   }
+  const bool away = request.remote || LogicCore::FromAway(command.name, params);
   CommandOutcome outcome;
   // From away STOP pressed meanwhile wins: the driver refuses the release.
   uint32_t latch_count = 0;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const Reason problem = NodeProblemLocked(command.name);
-    outcome = request.remote ? core_.Call<&LogicCore::RemoteCommand>(command.name, params, problem)
-                             : core_.Call<&LogicCore::Command>(command.name, params, problem);
+    outcome = away ? core_.Call<&LogicCore::RemoteCommand>(command.name, params, problem)
+                   : core_.Call<&LogicCore::Command>(command.name, params, problem);
     if (request.remote) latch_count = latch_count_;
     AddManualLimits(command.name, &outcome);
   }
@@ -2082,6 +2080,7 @@ void LogicNode::Record(const std::vector<Effect>& effects) {
   PublishObstacleNotes(effects);
   if (actions_changed) PublishActions();
   PublishIdleIfChanged();
+  HoldAfterLeave();
   PublishHoldIfChanged();
   PublishDataRollbackIfChanged();
   SaveDriveOnLockIfChanged();

@@ -21,6 +21,16 @@ json WaitingJson(const std::optional<WaitingData>& waiting) {
           {"until", waiting->until}};
 }
 
+// leave of system.hold: how far undocking.start is, null without one since the start.
+json LeaveJson(const std::optional<LeaveData>& leave) {
+  if (!leave) return nullptr;
+  const bool failed = !leave->going && !leave->left;
+  return {{"owner", leave->owner},
+          {"step", leave->going ? "leaving" : failed ? "failed" : "left"},
+          {"reason", failed ? json(leave->why.code) : json()},
+          {"message", failed ? json(leave->why.message) : json()}};
+}
+
 }  // namespace
 
 // system.hold {"seconds": 0..1800, "owner"} of the updater: granted only in IDLE with nothing on its way; 0 lets go and
@@ -133,7 +143,29 @@ json LogicNode::HoldAnswerLocked() const {
               {"emergency_reason", state.emergency_reason},
               {"next_start", next_start_ > 0 ? json(next_start_) : json()},
               {"scheduled_start", scheduled},
-              {"waiting", WaitingJson(state.waiting)}};
+              {"waiting", WaitingJson(state.waiting)},
+              {"leave", LeaveJson(core_.View().Leave())}};
+}
+
+// In front of the station for undocking.start the core holds by itself: that hold goes into its file, for the driver
+// and the host. Without the file it ends, and the host does not go on.
+void LogicNode::HoldAfterLeave() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  const std::optional<LeaveData>& leave = core_.View().Leave();
+  if (!leave || !leave->left || HoldUntilLocked() == 0 || hold_.record()) return;
+  const int64_t wall = WallSeconds();
+  const mowbite_hold::HoldRecord record{wall + leave->hold_s, wall, leave->owner};
+  std::string error;
+  hold_mirror_due_ = true;
+  if (!hold_path_.empty() && !mowbite_hold::WriteHoldFile(hold_path_, record, &error)) {
+    RCLCPP_ERROR(get_logger(), "The hold after leaving the docking station: %s", error.c_str());
+    core_.Call<&LogicCore::SetHold>(0);
+    return;
+  }
+  hold_.Start(record, MonotonicSeconds(), wall);
+  core_.Call<&LogicCore::SetHold>(record.until);
+  RCLCPP_INFO(get_logger(), "In front of the docking station, held for %lld s until %lld (unix s)",
+              static_cast<long long>(leave->hold_s), static_cast<long long>(record.until));
 }
 
 // unix s while the logic holds, else 0. Called with the mutex held.
