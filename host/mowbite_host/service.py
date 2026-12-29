@@ -761,7 +761,7 @@ class Host:
                 self._step("first", self.updater.first_install)
                 self._step("trial", self._hold_trial)
                 self._step("wifi", self.wifi.look)
-                if self.updater.part_due():
+                if self.updater.search_due():
                     self._step("check", lambda: self.updater.check(fetch=True))
                 if now >= next_wifi_wait and self._download_waits():
                     next_wifi_wait = now + WIFI_WAIT_RETRY

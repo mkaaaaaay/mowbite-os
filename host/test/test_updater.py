@@ -525,31 +525,32 @@ class NetTest(Base):
         os.remove(os.path.join(self.served, "index", origin.INDEX))
         self.refresh()
         self.assertEqual(len(self.parts()), 1)
-        self.assertIsNotNone(self.updater._part_again)
+        self.assertIsNotNone(self.updater._again)
         old = time.time() - (net.PART_DAYS + 1) * 86400
         os.utime(os.path.join(self.paths.net, second["file"] + net.PART), (old, old))
         self.refresh()
         self.assertEqual(self.parts(), {})
 
-    def test_the_rest_is_asked_for_soon_and_then_ever_later(self):
+    # ended(result, **parts): a refresh ends that way; s until the net is asked again, None when not within 2 h.
+    def ended(self):
         clock = [1000.0]
         real, updater.time.monotonic = updater.time.monotonic, lambda: clock[0]
         self.addCleanup(setattr, updater.time, "monotonic", real)
 
-        def wait():
-            for seconds in range(0, 1200, 30):
-                clock[0] += 30
-                if self.updater.part_due():
-                    self.assertFalse(self.updater.part_due())
-                    return seconds + 30
-            return None
-        net_done = self.net.done
-
         def ended(result, **parts):
             self.net.result = {"result": result, "message": "x", "parts": parts, "checked_at": 1}
-            net_done.set()
+            self.net.done.set()
             self.updater.poll()
-            return wait()
+            for seconds in range(15, 7200, 15):
+                clock[0] += 15
+                if self.updater.search_due():
+                    self.assertFalse(self.updater.search_due())
+                    return seconds
+            return None
+        return ended
+
+    def test_the_rest_is_asked_for_soon_and_then_ever_later(self):
+        ended = self.ended()
         self.assertEqual(ended("unreachable", a=10), 60)
         self.assertEqual(ended("unreachable", a=20), 60)
         self.assertEqual(ended("unreachable", a=20), 300)
@@ -559,8 +560,17 @@ class NetTest(Base):
         self.assertEqual(ended("unreachable", a=30), 60)
         self.assertEqual(ended("unreachable", a=30, b=1), 60)
         self.assertIsNone(ended("wifi_wait", a=40))
-        self.assertIsNone(ended("unreachable"))
         self.assertIsNone(ended("ok"))
+
+    # The WLAN comes later than the host: not only with the next look, hours later.
+    def test_releases_out_of_reach_are_asked_for_ever_later(self):
+        ended = self.ended()
+        self.assertEqual([ended("unreachable") for _ in range(7)], [15, 60, 300, 900, 3600, 3600, 3600])
+        self.assertIsNone(ended("ok"))
+        self.assertEqual(ended("unreachable"), 15)
+        for other in ("bad_index", "wifi_wait", "no_space", "too_large", "bad_bundle", "failed"):
+            self.assertIsNone(ended(other))
+        self.assertEqual(ended("unreachable"), 15)
 
     def test_what_the_releases_since_the_one_that_runs_bring(self):
         def notes(text):

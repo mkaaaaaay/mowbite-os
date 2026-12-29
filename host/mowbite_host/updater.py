@@ -73,6 +73,9 @@ IDLE = {"phase": "idle", "component": None, "revision": None, **FRESH}
 PROGRESS_EVERY = 1.0
 # s after a download that broke off until the next one.
 PART_AGAIN = (60.0, 300.0, 900.0)
+# s after a search that did not reach the releases until the next one, the last again and again: at the start of a
+# mower the WLAN comes later than the host.
+SEARCH_AGAIN = (15.0, 60.0, 300.0, 900.0, 3600.0)
 # Releases in one answer of update.news.
 MAX_NEWS = 10
 HHMM = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
@@ -144,9 +147,9 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         # When check_progress told last (time.monotonic).
         self._progress_at = -PROGRESS_EVERY
         self._candidates = []
-        # Bundles that came only in part: the attempts in a row that brought nothing more, the most bytes of each so
-        # far and when they are asked for again (time.monotonic), None for the next look of every few hours.
-        self._part_fails, self._part_most, self._part_again = 0, {}, None
+        # The attempts in a row that brought nothing more, the most bytes so far of each bundle that came only in part
+        # and when the net is asked again (time.monotonic), None for the next look of every few hours.
+        self._fails, self._part_most, self._again = 0, {}, None
         if net is not None:
             net.on_progress = self._changed
         # Whether a hold of this updater may stand: asked for at the gate or written by the switch.
@@ -495,7 +498,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         self.net.done.clear()
         result = dict(self.net.result)
         # A wait for WLAN has its own look (service.py).
-        self._plan_part({} if result["result"] == "wifi_wait" else result.pop("parts", {}))
+        self._plan_again(result["result"], {} if result["result"] == "wifi_wait" else result.pop("parts", {}))
         result.pop("parts", None)
         with self._lock:
             origin = self.state["origin"]
@@ -507,23 +510,28 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             print(f"net: {result['result']}: {result.get('message')}", flush=True)
         self.check()
 
-    # Soon again as long as more of the bundle comes, then ever later (PART_AGAIN), then with the next look.
-    def _plan_part(self, parts):
+    # A bundle that broke off soon again as long as more of it comes, then ever later (PART_AGAIN), then with the next
+    # look; releases out of reach ever later (SEARCH_AGAIN).
+    def _plan_again(self, result, parts):
         most = self._part_most
         self._part_most = {name: max(size, most.get(name, 0)) for name, size in parts.items()}
-        if not parts:
-            self._part_fails, self._part_again = 0, None
-            return
-        more = any(size > most.get(name, 0) for name, size in parts.items())
-        self._part_fails = 0 if more else self._part_fails + 1
-        waits = PART_AGAIN[self._part_fails] if self._part_fails < len(PART_AGAIN) else None
-        self._part_again = None if waits is None else time.monotonic() + waits
+        waits = None
+        if parts:
+            more = any(size > most.get(name, 0) for name, size in parts.items())
+            self._fails = 0 if more else self._fails + 1
+            waits = PART_AGAIN[self._fails] if self._fails < len(PART_AGAIN) else None
+        elif result == "unreachable":
+            waits = SEARCH_AGAIN[min(self._fails, len(SEARCH_AGAIN) - 1)]
+            self._fails += 1
+        else:
+            self._fails = 0
+        self._again = None if waits is None else time.monotonic() + waits
 
-    # Whether the rest of a bundle is to be asked for now; once per plan.
-    def part_due(self):
-        if self._part_again is None or time.monotonic() < self._part_again:
+    # Whether the net is to be asked again now; once per plan.
+    def search_due(self):
+        if self._again is None or time.monotonic() < self._again:
             return False
-        self._part_again = None
+        self._again = None
         return True
 
     def set_channel(self, channel):
