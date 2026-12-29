@@ -459,9 +459,10 @@ class TestDock(Base):
             # Without a fix at most the contact stretch, 0.25 m to the station and dock_overshoot past it.
             self.assertLess(math.hypot(truth["x"] - start["x"], truth["y"] - start["y"]), 0.25 + 0.05 + 0.03, truth)
             self.assertGreater(truth["x"], -1.0 - 0.05 - 0.02, truth)
-            # At contact_speed (0.06 m/s), the blade off.
+            # Onto the contacts at contact_speed (0.06 m/s), the blade off. A contact told late counts as running up
+            # against something: then out again at 0.15 m/s until the accuracy stops it.
             rx = [e for e in received(sim_since) if moving(e)]
-            self.assertTrue(all(abs(e["speed"][0]) <= 0.06 + 1e-3 for e in rx), rx)
+            self.assertTrue(all(-0.06 - 1e-3 <= e["speed"][0] <= 0.15 + 1e-3 for e in rx), rx)
             self.assertFalse(any(f["cutter"] > 0 for f in p.cutter_frames()[cutters:]))
         finally:
             p.flags()
