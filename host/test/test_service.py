@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "boot"))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from mowbite_host import Refused, auth, cellular, files, gesture, installer, kernel, main, os_state, probe  # noqa: E402
-from mowbite_host import service, updater, wifi  # noqa: E402
+from mowbite_host import leaving, service, updater, wifi  # noqa: E402
 from mowbite_host import paths as paths_mod  # noqa: E402
 from mowbite_host.command import nmcli_fields  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
@@ -861,8 +861,10 @@ class PowerOffTest(CallsBase):
         self.assertIn("host.reboot", self.host.host_status()["methods"])
 
     def test_off_the_station_with_the_hold(self):
-        self.assertEqual(self.power_off()["result"], {"powering_off": True})
+        self.host.look()
+        self.assertEqual(self.power_off()["result"], {"powering_off": True, "leaving": False})
         self.assertTrue(self.went_off())
+        self.assertEqual(self.published.last(service.HOST_STATUS)[1]["power_off"]["step"], "off")
         self.assertTrue(os.path.exists(self.paths.hold))
         self.assertEqual(self.answer("update.status")["error"]["data"]["reason"], "BUSY")
 
@@ -900,12 +902,292 @@ class PowerOffTest(CallsBase):
         self.assertIsNone(self.host.host_status()["power_off_failed"])
         self.commands.on(list(service.POWER_OFF), (1, "", "Access denied"))
         with redirect_stdout(StringIO()):
-            self.assertEqual(self.power_off()["result"], {"powering_off": True})
+            self.assertEqual(self.power_off()["result"], {"powering_off": True, "leaving": False})
             self.assertTrue(self.went_off())
         self.assertFalse(os.path.exists(self.paths.hold))
         self.assertFalse(self.host.rebooting)
         self.host.look()
         self.assertEqual(self.published.last(service.HOST_STATUS)[1]["power_off_failed"]["error"], "Access denied")
+
+
+class LeavingOs:
+    """The OS over the broker while the mower leaves its station: what undocking.start answers, and leave of
+    system.hold; None answers nothing."""
+
+    def __init__(self, fake):
+        self.fake = fake
+        self.reply = {"result": {"state": "IDLE", "sub_state": ""}}
+        self.silent = False
+        self.leave = None
+        self.asked = []
+        self.request_hold = fake.request_hold
+
+    def answer(self, method, params=None, wait=0):
+        self.asked.append((method, params))
+        if self.silent:
+            return None
+        if method == "undocking.start":
+            if "result" in self.reply:
+                self.step("leaving")
+            return self.reply
+        if method == "undocking.abort" and self.leave and self.leave["step"] == "leaving":
+            self.step("failed", "STOPPED")
+        return {"result": {}}
+
+    def call(self, method, params=None, wait=0):
+        if method != "system.hold":
+            return self.answer(method, params).get("result")
+        if self.silent:
+            return None
+        hold = files.read_json(self.fake.paths.hold) or {}
+        return {**self.fake.hold(0, "nobody"), "leave": self.leave, "owner": hold.get("owner")}
+
+    def release_hold(self):
+        self.fake.release_hold()
+
+    def step(self, step, reason=None):
+        self.leave = {"owner": "host", "step": step, "reason": reason, "message": reason and "why"}
+
+    # In front of the station with the hold of the OS.
+    def left(self, charging=False, hold=True, **session):
+        self.fake.session(charging=charging, **session)
+        if hold:
+            self.fake.hold(900, "host")
+        self.step("left")
+
+    def called(self, method):
+        return [params for name, params in self.asked if name == method]
+
+
+class LeaveAndOffTest(PowerOffTest):
+    """host.power_off with leave_station: off only once the mower stands in front of its station, held."""
+
+    TIMES = {"LOOK_EVERY": 0.02, "SILENT": 0.2, "LEAVE_WAIT": 5.0, "DROP_WAIT": 2.0}
+
+    def setUp(self):
+        super().setUp()
+        self.times = {name: getattr(leaving, name) for name in self.TIMES}
+        for name, value in self.TIMES.items():
+            setattr(leaving, name, value)
+        self.fake.session(charging=True)
+        self.os = LeavingOs(self.fake)
+        self.updater.os_rpc = self.os
+        self.host.look()
+
+    def tearDown(self):
+        self.host.leaving._thread and self.host.leaving._thread.join(5)
+        for name, value in self.times.items():
+            setattr(leaving, name, value)
+        super().tearDown()
+
+    def power_off(self):
+        return self.answer("host.power_off", {"leave_station": True})
+
+    def begin(self):
+        self.assertEqual(self.power_off()["result"], {"powering_off": True, "leaving": True})
+        self.assertEqual(self.status()["power_off"]["step"], "leaving")
+        self.assertIsNone(self.status()["power_off_failed"])
+        self.assertTrue(os.path.exists(self.paths.leaving))
+
+    def status(self):
+        return self.published.last(service.HOST_STATUS)[1]
+
+    def ended(self):
+        self.host.leaving._thread.join(10)
+        self.assertFalse(self.host.leaving.busy())
+
+    # It never goes off, holds nothing and is told once.
+    def dropped(self, reason):
+        with redirect_stdout(StringIO()):
+            self.ended()
+        self.assertFalse(self.went_off())
+        self.assertIsNone(self.status()["power_off"])
+        self.assertEqual(self.status()["power_off_failed"]["reason"], reason)
+        self.assertFalse(os.path.exists(self.paths.leaving))
+        self.assertFalse(os.path.exists(self.paths.hold))
+        self.assertFalse(self.host.rebooting)
+
+    # Those of the base class that differ with leave_station.
+    def test_off_the_station_with_the_hold(self):
+        self.fake.session(charging=False)
+        self.assertEqual(self.power_off()["result"], {"powering_off": True, "leaving": False})
+        self.assertTrue(self.went_off())
+        self.assertEqual(self.os.called("undocking.start"), [])
+
+    def test_refused_on_the_station_without_asking_for_the_hold(self):
+        self.assertEqual(self.answer("host.power_off")["error"]["data"]["reason"], "ON_DOCK")
+        self.assertEqual(self.answer("host.power_off", {"leave_station": 1})["error"]["data"]["reason"], "INVALID")
+        self.assertEqual(self.os.asked, [])
+
+    def test_refused_while_it_works_in_an_emergency_or_without_the_hold(self):
+        self.fake.session(state="MOWING", charging=True)
+        self.refused("BUSY", state="MOWING")
+        self.fake.session(emergency=True, charging=True)
+        self.refused("EMERGENCY")
+        self.fake.session(charging=True)
+        self.fake.next_start = int(time.time()) + 600
+        self.refused("SCHEDULED_START", at=self.fake.next_start)
+        self.assertEqual(self.os.called("undocking.start"), [])
+
+    def test_a_failure_gives_the_hold_back_and_is_shown(self):
+        self.commands.on(list(service.POWER_OFF), (1, "", "Access denied"))
+        self.begin()
+        self.os.left()
+        with redirect_stdout(StringIO()):
+            self.ended()
+        self.assertFalse(os.path.exists(self.paths.hold))
+        self.assertFalse(self.host.rebooting)
+        self.host.look()
+        self.assertIsNone(self.status()["power_off"])
+        failed = self.status()["power_off_failed"]
+        self.assertEqual((failed["error"], failed["reason"]), ("Access denied", None))
+
+    def test_goes_off_in_front_of_the_station_only(self):
+        self.begin()
+        self.assertFalse(self.went_off())
+        self.os.left()
+        self.ended()
+        self.assertTrue(self.went_off())
+        self.assertEqual(self.status()["power_off"]["step"], "off")
+        self.assertTrue(os.path.exists(self.paths.hold))
+        self.assertFalse(os.path.exists(self.paths.leaving))
+        self.assertEqual(self.os.called("undocking.start"),
+                         [{"client": "host", "owner": "host", "hold_s": 900, "away": False}])
+        self.assertEqual(self.os.called("undocking.abort"), [])
+
+    def test_from_away_it_is_announced(self):
+        self.os.reply = {"result": {"state": "IDLE", "sub_state": "", "announced_s": 10}}
+        self.published.sent.clear()
+        payload = json.dumps({"request": {"jsonrpc": "2.0", "id": "1", "method": "host.power_off",
+                                          "params": {"leave_station": True}},
+                              "response_topic": "rpc/remote/phone/response"}).encode()
+        self.host.on_message(Message(service.REMOTE_CALL, payload, False, None, None))
+        self.host.handle(*self.host.requests.get())
+        self.assertEqual(self.published.last("rpc/remote/phone/response")[1]["result"],
+                         {"powering_off": True, "leaving": True, "announced_s": 10})
+        self.assertIs(self.os.called("undocking.start")[0]["away"], True)
+        self.os.step("failed", "STOPPED")
+        self.dropped("STOPPED")
+
+    def test_what_the_os_refuses_is_told_and_nothing_begins(self):
+        self.os.reply = {"error": {"code": -32600, "message": "The mower is busy",
+                                   "data": {"event": "DRIVE_REFUSED", "reason": "BUSY", "state": "UNDOCKING"}}}
+        self.refused("BUSY", state="UNDOCKING")
+        # An OS that does not know it.
+        self.os.reply = {"error": {"code": -32601, "message": "Method not found"}}
+        self.refused("UNSUPPORTED")
+        self.assertFalse(os.path.exists(self.paths.leaving))
+        self.assertFalse(self.host.leaving.busy())
+
+    # It may have come through: the way out is stopped once the OS answers again.
+    def test_without_an_answer_it_is_dropped(self):
+        self.os.silent = True
+        self.updater.may_leave = lambda: None
+        self.refused("NOT_RUNNING")
+        self.os.step("leaving")
+        self.os.silent = False
+        self.ended()
+        self.assertEqual(len(self.os.called("undocking.abort")), 1)
+        self.assertFalse(self.went_off())
+        self.assertFalse(os.path.exists(self.paths.leaving))
+
+    def test_a_stop_a_way_out_that_fails_and_a_restart_of_the_os_drop_it(self):
+        for reason in ("STOPPED", "EMERGENCY", "path_failed", "NO_POSITION", "NOT_RUNNING"):
+            with self.subTest(reason):
+                self.begin()
+                if reason == "NOT_RUNNING":
+                    self.os.leave = None
+                else:
+                    self.os.step("failed", reason)
+                self.dropped(reason)
+
+    # Another client asked for it meanwhile: not the one the host waits for.
+    def test_the_way_out_of_another_client_is_not_its_own(self):
+        self.begin()
+        self.os.left()
+        self.os.leave["owner"] = "other"
+        self.fake.hold(0, "host")
+        self.dropped("NOT_RUNNING")
+
+    def test_an_os_that_falls_silent_is_stopped_when_it_comes_back(self):
+        self.begin()
+        self.os.silent = True
+        with redirect_stdout(StringIO()):
+            until = time.monotonic() + 3
+            while self.status()["power_off"] and time.monotonic() < until:
+                time.sleep(0.02)
+        self.assertEqual(self.status()["power_off_failed"]["reason"], "NOT_RUNNING")
+        self.os.silent = False
+        self.dropped("NOT_RUNNING")
+        self.assertEqual(len(self.os.called("undocking.abort")), 1)
+
+    def test_it_does_not_wait_for_ever(self):
+        leaving.LEAVE_WAIT = 0.2
+        self.begin()
+        self.dropped("TIMEOUT")
+        self.assertEqual(len(self.os.called("undocking.abort")), 1)
+
+    def test_in_front_of_the_station_the_gate_judges_once_more(self):
+        for reason, how in (("NO_HOLD", {"hold": False}), ("ON_DOCK", {"charging": True}),
+                            ("EMERGENCY", {"emergency": True}), ("BUSY", {"state": "MOWING"})):
+            with self.subTest(reason):
+                self.fake.session(charging=True)
+                self.begin()
+                self.os.left(**how)
+                self.dropped(reason)
+
+    # An emergency that is over again a moment later ends it as well.
+    def test_an_emergency_in_front_of_the_station_is_not_waited_out(self):
+        updater.HOLD_WAIT = 5
+        self.begin()
+        self.os.left(emergency=True)
+        with redirect_stdout(StringIO()):
+            until = time.monotonic() + 3
+            while self.status()["power_off"] and time.monotonic() < until:
+                time.sleep(0.01)
+        self.fake.session(charging=False)
+        self.dropped("EMERGENCY")
+
+    # The files may lag behind the answer of the OS.
+    def test_the_session_may_come_a_moment_later(self):
+        updater.HOLD_WAIT = 5
+        self.begin()
+        self.os.left(charging=True)
+        time.sleep(0.3)
+        self.assertFalse(self.went_off())
+        self.fake.session(charging=False)
+        self.ended()
+        self.assertTrue(self.went_off())
+
+    def test_nothing_else_starts_meanwhile(self):
+        self.begin()
+        for method in service.NOT_WHILE_LEAVING:
+            self.assertEqual(self.answer(method)["error"]["data"]["reason"], "BUSY", method)
+        self.assertIn("result", self.answer("update.status"))
+        self.os.step("failed", "STOPPED")
+        self.dropped("STOPPED")
+
+    def test_a_host_that_starts_again_drops_it(self):
+        for step in ("leaving", "left"):
+            with self.subTest(step):
+                self.write(self.paths.leaving, "")
+                self.os.asked.clear()
+                self.os.step(step)
+                if step == "left":
+                    self.os.left()
+                self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published,
+                                         self.commands)
+                self.host.look()
+                self.assertIsNone(self.status()["power_off"])
+                with redirect_stdout(StringIO()):
+                    self.host.leaving.restore()
+                self.dropped("NOT_RUNNING")
+                self.assertEqual(len(self.os.called("undocking.abort")), int(step == "leaving"))
+
+    def test_a_start_without_one_drops_nothing(self):
+        self.host.leaving.restore()
+        self.assertFalse(self.host.leaving.busy())
+        self.assertIsNone(self.host.host_status()["power_off_failed"])
 
 
 KERNEL_RULES = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "platform", "tron", "kernel")

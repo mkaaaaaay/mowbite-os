@@ -747,13 +747,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     # contacts or not, and grants the hold, so nothing starts the wheels or the blade until the reboot. The hold stays;
     # release_hold() gives it back when the reboot fails. off: the mower stays off after it (host.power_off).
     def hold_for_reboot(self, off=False):
-        if self.busy():
-            raise Refused("HOLD", "an update runs")
-        state, _, started = self.carrier.show()
-        if state not in SETTLED:
-            raise Refused("BUSY", "MowBite OS is starting or stopping")
-        active = state == "active"
-        still = state == "failed" or (active and gate.off(self.paths, started) is not None)
+        active, still = self._settled()
         running = active and not still
         why = self._closed(False, active, still, contacts=False)
         if why is None and off:
@@ -762,6 +756,51 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             why = self._ask_hold(False, contacts=False)
         if why is not None:
             raise Refused(why[0], why[1], **self._told_with(why))
+
+    # Whether the OS is active and whether it is halted or down there; no update runs and nothing starts or stops it.
+    def _settled(self):
+        if self.busy():
+            raise Refused("HOLD", "an update runs")
+        state, _, started = self.carrier.show()
+        if state not in SETTLED:
+            raise Refused("BUSY", "MowBite OS is starting or stopping")
+        active = state == "active"
+        return active, state == "failed" or (active and gate.off(self.paths, started) is not None)
+
+    def on_station(self):
+        return (gate.session_of_this_boot(self.paths) or {}).get("charging") is True
+
+    # The gate of host.power_off before the mower leaves its station for it: that of host.reboot, with an OS that runs
+    # and no start of the schedule ahead. The OS takes the hold itself once the mower stands in front of the station.
+    def may_leave(self):
+        active, still = self._settled()
+        if not active or still:
+            raise Refused("NOT_RUNNING", "MowBite OS does not run: only it drives the mower off the station")
+        why = self._closed(False, active, still, contacts=False)
+        if why is None:
+            soon = _why_no_hold(self.os_rpc.call("system.hold", {}))
+            why = soon if soon[0] == "SCHEDULED_START" else None
+        if why is not None:
+            raise Refused(why[0], why[1], **self._told_with(why))
+
+    # After it left: None once hold.json has the hold of the OS for it and the files say that it idles off the contacts.
+    # An emergency meanwhile ends it at once.
+    def held_in_front(self, since):
+        self._holding = True
+        until = time.monotonic() + HOLD_WAIT
+        while True:
+            try:
+                active, still = self._settled()
+                why = self._closed(False, active, still, contacts=False) or self._stays_on(active and not still)
+            except Refused as refused:
+                why = refused.reason, str(refused)
+            if why is None and not gate.hold_granted(self.paths, since, time.time(), HOLD_SECONDS - 60):
+                why = "NO_HOLD", "MowBite OS does not hold the mower in front of its station"
+            if why is None:
+                return None
+            if why[0] == "EMERGENCY" or time.monotonic() >= until:
+                return why
+            time.sleep(0.2)
 
     # Why the mower may not go off where it stands, None when it may: the station starts boards without their battery
     # over and over, and only an OS that runs tells the contacts.

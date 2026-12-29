@@ -86,6 +86,8 @@ class Paths:
         self.kernel_trial_mark = p + "/run/mowbite/kernel-trial"
         # The same while the kernel of the installer runs in its trial start.
         self.kernel_probe_mark = p + "/run/mowbite/kernel-probe"
+        # There while the mower leaves its station to go off (leaving.py).
+        self.leaving = p + "/run/mowbite/leaving"
         self.kernel_update = os.path.join(PACKAGE, "kernel", "update.json")
         self.kernel_pending = p + mowbite_boot.VAR + "/kernel.json"
         self.kernel_unhealthy = p + mowbite_boot.VAR + "/kernel-unhealthy.json"

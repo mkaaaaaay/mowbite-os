@@ -7,6 +7,7 @@ Requests from away (rpc/remote) come from the bridge, which knows what goes only
 mowbite/host/remote/request.
 Refusals are -32600 with data {reason, message}, wrong params -32602 with reason INVALID.
 """
+import functools
 import json
 import os
 import queue
@@ -14,8 +15,8 @@ import re
 import threading
 import time
 
-from mowbite_host import (Refused, alerts, cellular, command, files, gate, gesture, kernel, login_default, ssh, trial,
-                          wifi)
+from mowbite_host import (Refused, alerts, cellular, command, files, gate, gesture, kernel, leaving, login_default,
+                          ssh, trial, wifi)
 from mowbite_host.auth import APP_BOX_HOST
 from mowbite_host.kernel_update import REBOOT
 from mowbite_host.login import AWAY
@@ -61,6 +62,9 @@ LOOK_EVERY = 2.0
 HOLD_EVERY = 60.0
 # host.reboot, host.power_off, host.usb_mode and host.kernel_probe answer first and go down this much later.
 REBOOT_AFTER = 2.0
+# What starts something of its own: not while the mower leaves its station to go off.
+NOT_WHILE_LEAVING = ("firmware.stop_test", "firmware.update", "host.hardware", "host.kernel_probe", "host.power_off",
+                     "host.reboot", "host.restart_os", "host.usb_mode", "update.rollback", "update.start")
 # What the app waits by: a restart takes as long as the one into a new kernel, also when it comes back by itself.
 REBOOT_TIMES = ("expected_s", "guide_after_s", "battery_after_s")
 POWER_OFF = ("systemctl", "--no-block", "poweroff")
@@ -154,6 +158,9 @@ class Host:
         self.rebooting = False
         # The last try of each that failed: {t, error}, None after a new one.
         self.reboot_failed = {"usb_mode": None, "kernel_probe": None, "reboot": None, "power_off": None}
+        # {step, since} of host.power_off: leaving its station, then off; None without one.
+        self.power_off = None
+        self.leaving = leaving.Leaving(paths, updater, self._left, self._leave_failed)
         self._os = None
         self._shown = None
         self._update_text = None
@@ -179,7 +186,6 @@ class Host:
             "host.wifi_scan": lambda p: self.wifi.scan(),
             "host.wifi_set": lambda p: self.wifi.set(p.get("ssid"), p.get("password"), p.get("hidden", False)),
             "host.reboot": self._reboot_mower,
-            "host.power_off": self._power_off,
             "host.usb_mode": self._usb_mode,
             "host.kernel_probe": self._kernel_probe,
             "host.ssh": self._ssh,
@@ -214,6 +220,7 @@ class Host:
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
                 "hardware": self._drivers_on(), "repeater": self.hotspot.status() if self.hotspot else None,
+                "power_off": self.power_off,
                 **{f"{name}_failed": failed for name, failed in self.reboot_failed.items()}, **self._kernel_shown()}
 
     # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron. The rules of the
@@ -248,8 +255,14 @@ class Host:
             print("login: prepared now, the host starts again", flush=True)
             self.restart_self()
         self._setup_until = self.gesture.until()
+        self._show()
+
+    # Before the first look there is nothing to show.
+    def _show(self):
+        if self._os is None:
+            return
         shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until,
-                 tuple(self.reboot_failed.values()), self.ssh.status(), self._drivers_on(),
+                 tuple(self.reboot_failed.values()), self.power_off, self.ssh.status(), self._drivers_on(),
                  self._kernel_shown(), self.hotspot.status() if self.hotspot else None)
         if shown != self._shown:
             self._shown = shown
@@ -320,7 +333,8 @@ class Host:
                 if routed[2] != AWAY:
                     self.wifi.reached()
                 try:
-                    self.requests.put_nowait(lambda: self.auth.handle(*routed, self.host_call))
+                    call = functools.partial(self.host_call, away=routed[2] == AWAY)
+                    self.requests.put_nowait(lambda: self.auth.handle(*routed, call))
                 except queue.Full:
                     pass
                 return
@@ -369,7 +383,7 @@ class Host:
         if call_id is None and to.endswith("/response"):
             to = None
         try:
-            self.requests.put_nowait((request, to, message.correlation, call_id))
+            self.requests.put_nowait((request, to, message.correlation, call_id, True))
         except queue.Full:
             pass
 
@@ -398,7 +412,7 @@ class Host:
             if outcome != "queued":
                 print(f"SMS of kind {data.get('kind')} not sent: {outcome}", flush=True)
 
-    def handle(self, request, to, correlation, call_id):
+    def handle(self, request, to, correlation, call_id, away=False):
         method = request["method"]
         params = request.get("params")
         # As the bridge: an empty list is JSON-RPC by position without arguments.
@@ -409,7 +423,7 @@ class Host:
             if refusal is not None:
                 reply = {"jsonrpc": "2.0", "id": call_id, "error": refusal}
             else:
-                reply = {"jsonrpc": "2.0", "id": call_id, "result": self._call(method, params)}
+                reply = {"jsonrpc": "2.0", "id": call_id, "result": self._call(method, params, away)}
         except (Invalid, wifi.Invalid, cellular.Invalid) as why:
             reply = self._error(call_id, INVALID_PARAMS, str(why), "INVALID")
         except Refused as why:
@@ -420,23 +434,26 @@ class Host:
         if to is not None:
             self.publish(to, json.dumps(reply), False, correlation)
 
-    def _call(self, method, params):
+    # away: over the remote access.
+    def _call(self, method, params, away=False):
         if not isinstance(params, dict):
             raise Invalid("params has to be an object")
         if self.rebooting:
             raise Refused("BUSY", "the mower restarts")
+        if method in NOT_WHILE_LEAVING and self.leaving.busy():
+            raise Refused("BUSY", "the mower leaves its station to go off")
         if method.startswith("update.") and isinstance(params.get("app_version"), str):
             self.updater.remember_app(params["app_version"])
-        result = self._methods[method](params)
+        result = self._power_off(params, away) if method == "host.power_off" else self._methods[method](params)
         return self.updater.status() if result is None else result
 
     # A method of the host for the login: host.confirm_start in the anteroom, host.* in the box (inside: also those
     # that exist only there); a refusal as Refused.
-    def host_call(self, method, params, inside=False):
+    def host_call(self, method, params, inside=False, away=False):
         if method not in self.methods and not (inside and method in APP_BOX_HOST):
             raise Refused("INVALID", f'method "{method}" not found')
         try:
-            return self._call(method, params)
+            return self._call(method, params, away)
         except (Invalid, wifi.Invalid, cellular.Invalid) as why:
             raise Refused("INVALID", str(why)) from None
 
@@ -608,11 +625,40 @@ class Host:
         self._reboot_soon("reboot", REBOOT)
         return {"rebooting": True}
 
-    # The whole mower off, its boards too: only its button switches it on again. Never on the station.
-    def _power_off(self, params):
+    # The whole mower off, its boards too: only its button switches it on again. Never on the station; with
+    # leave_station it drives off that first (leaving.py).
+    def _power_off(self, params, away):
+        leave = _flag(params, "leave_station")
         self.updater.refuse_restart()
-        self._reboot_soon("power_off", POWER_OFF, off=True)
-        return {"powering_off": True}
+        if not leave or not self.updater.on_station():
+            self._reboot_soon("power_off", POWER_OFF, off=True)
+            self._power_off_at("off")
+            return {"powering_off": True, "leaving": False}
+        self.updater.give_way()
+        self.updater.may_leave()
+        answer = self.leaving.begin(away)
+        self.reboot_failed["power_off"] = None
+        self._power_off_at("leaving")
+        self.leaving.follow()
+        return {"powering_off": True, "leaving": True,
+                **{key: answer[key] for key in ("announced_s",) if key in answer}}
+
+    def _power_off_at(self, step):
+        self.power_off = {"step": step, "since": int(time.time())}
+        self._show()
+
+    # From the thread of leaving.py: the mower stands in front of its station, held.
+    def _left(self):
+        self.rebooting = True
+        self._power_off_at("off")
+        time.sleep(REBOOT_AFTER)
+        self._reboot("power_off", POWER_OFF)
+
+    def _leave_failed(self, reason, text):
+        print(f"power_off: {reason}: {text}", flush=True)
+        self.reboot_failed["power_off"] = {"t": int(time.time()), "error": text, "reason": reason}
+        self.power_off = None
+        self._show()
 
     # Tron only: through the gate (hold_for_reboot), then a reboot into the loader mode of U-Boot, where the PC program
     # reaches the mower over USB. The answer goes out before the reboot.
@@ -651,6 +697,9 @@ class Host:
             self.updater.release_hold()
             # The next look of the main loop sends it in mowbite/host/status.
             self.reboot_failed[name] = {"t": int(time.time()), "error": str(err or f"exit code {code}")}
+            if name == "power_off":
+                self.reboot_failed[name]["reason"] = None
+                self.power_off = None
             self.rebooting = False
 
     # A step of the main loop that fails (a full or read-only disk) is logged once per text; the host goes on.
@@ -683,6 +732,7 @@ class Host:
         self.updater.on_change = self.update_changed
         self.updater.on_firmware = self.firmware_changed
         self.gesture.start()
+        self.leaving.restore()
         next_tick = time.monotonic() + TICK_EVERY
         next_check = time.monotonic()
         next_look = 0.0
@@ -692,6 +742,8 @@ class Host:
             now = time.monotonic()
             if self.rebooting:
                 next_check = next_tick = next_look = now + LOOK_EVERY
+            if self.leaving.busy():
+                next_check = next_tick = now + LOOK_EVERY
             if now >= next_check:
                 next_check = now + CHECK_EVERY
                 self._step("check", lambda: self.updater.check(fetch=True))

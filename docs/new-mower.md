@@ -799,7 +799,11 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
   have ended and the filesystems are safe; it must cut the power of the boards and motors, not only of the computer.
   The host refuses the call on the charging contacts, but the mower can still be pushed onto them: the program must
   read the contacts itself and leave the power on there, and also when it cannot read them. Measure that the wheels
-  and the blade stay still during the cut and that the button starts the mower normally again.
+  and the blade stay still during the cut and that the button starts the mower normally again. With `leave_station` the
+  mower first drives 20 cm off the contacts (`undocking.start`, after the checks of a start on the station) and is held
+  there. Measure that the contacts have parted there, that the wheels stand on the ground in front of the plate, that
+  the mower does not roll back without power, and that `undock_contact_end_time` is longer than its board still reports
+  the contact after so short a way.
 - **Wi-Fi repeater:** A second Wi-Fi interface repeats the home network, configured in `/usr/lib/mowbite/hotspot.conf`
   (`unit`, `iface`, `uplink_wifi`; optional `hot_c`, 40 to 100 °C, default 70; requires a thermal zone). The host
   configures the firewall (`nftables.py`), and the platform unit enforces:
