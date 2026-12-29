@@ -569,19 +569,6 @@ void LogicNode::PublishOutcome(const std::string& id, const std::string& name, c
                   outcome.data.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
-// The params of a method of the catalog, checked against it; false after the -32602 with the field at fault.
-bool LogicNode::ReadMethodParams(const mowbite_msgs::msg::RpcRequest& request, json* params) {
-  *params = request.params.empty() ? json::object() : json::parse(request.params, nullptr, false);
-  std::string field;
-  const std::string invalid =
-      params->is_discarded() ? "The parameters are not valid JSON"
-                             : mowbite_api::CheckParams(*mowbite_api::FindMethod(request.method), *params, &field);
-  if (invalid.empty()) return true;
-  PublishRpcError(request.id, mowbite_msgs::msg::RpcError::ERROR_INVALID_PARAMS, invalid,
-                  json{{"field", field}}.dump());
-  return false;
-}
-
 // Answers every emergency.reset waiting for the safety node: released, or the refusal and the id of its event.
 // Called with the mutex held.
 void LogicNode::AnswerReleaseLocked(bool released, const Reason& why, const std::string& event_id) {
@@ -1330,7 +1317,7 @@ bool LogicNode::WriteSession(bool clean) {
   return session_holds_;
 }
 
-// The writer of os-session.json, checkpoint.json, drive-on-lock.json, docking_history.jsonl, alarm.json and
+// The writer of os-session.json, checkpoint.json, drive-on-lock.json, docking_history.jsonl, both alarm.json and
 // new_defaults.json, after the start has written its session.
 void LogicNode::StartWriter() {
   if (data_dir_.empty()) return;
@@ -1351,6 +1338,7 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   if (done.path == docking_history_path_) docking_history_failed_ = !done.ok;
   if (done.path == dock_learner_path_) dock_learner_failed_ = !done.ok;
   if (done.path == alarm_path_) alarm_failed_ = !done.ok;
+  if (done.path == alarm_settings_path_) alarm_settings_failed_ = !done.ok;
   if (done.path == new_defaults_path_) new_defaults_failed_ = !done.ok;
   if (!done.ok && (done.path == session_path_ || done.path == restart_hold_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Restart hold: %s", done.error.c_str());
@@ -1360,7 +1348,7 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "History of docking: %s", done.error.c_str());
   } else if (!done.ok && done.path == dock_learner_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Learned values of docking: %s", done.error.c_str());
-  } else if (!done.ok && done.path == alarm_path_) {
+  } else if (!done.ok && (done.path == alarm_path_ || done.path == alarm_settings_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Alarm: %s", done.error.c_str());
   } else if (!done.ok && done.path == new_defaults_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "New defaults: %s", done.error.c_str());
@@ -1532,6 +1520,8 @@ void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
       {"alarm.get", {&LogicNode::OnAlarmGet, false}},
       {"alarm.clear", {&LogicNode::OnAlarmClear, true}},
       {"alarm.pause", {&LogicNode::OnAlarmPause, true}},
+      {"alarm.settings.get", {&LogicNode::OnAlarmSettingsGet, false}},
+      {"alarm.settings.set", {&LogicNode::OnAlarmSettingsSet, true}},
       {"calibration.check", {&LogicNode::OnCalibrationCheck, false}},
       {"calibration.start", {&LogicNode::OnCalibrationStart, true}},
       {"calibration.abort", {&LogicNode::OnCalibrationAbort, true}},

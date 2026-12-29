@@ -126,6 +126,19 @@ TEST(RunProgram, KillsWhatTakesTooLongAndNamesAMissingProgram) {
   EXPECT_EQ(code, -1);
 }
 
+// Its end at its start, or it clicks each time it starts again.
+TEST(Wav, TheSirenIsLoudAndGoesOnWithoutAClick) {
+  const auto siren = OsSound("SIREN");
+  ASSERT_TRUE(siren);
+  EXPECT_NEAR(siren->Seconds(), 1.2, 0.001);
+  int peak = 0;
+  for (const int16_t sample : siren->samples) peak = std::max(peak, std::abs(static_cast<int>(sample)));
+  EXPECT_GT(peak, 29000);
+  // The sample before the first of the next time is as far below zero as the one after it is above.
+  EXPECT_EQ(siren->samples.front(), 0);
+  EXPECT_NEAR(siren->samples.back(), -siren->samples[1], 50);
+}
+
 TEST(Wav, TheSoundOfTheOsIsShortAndSoft) {
   EXPECT_FALSE(OsSound("MOWING_START"));
   const auto tone = OsSound("BACKWARDS_START");

@@ -40,7 +40,7 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/logic_undocking.cpp src/logic_undock_wheels.cpp src/logic_docking.cpp src/logic_mowing.cpp
   src/logic_ahead.cpp
   src/logic_obstacle.cpp src/logic_sensors.cpp
-  src/station_keep_out.cpp src/logic_manual.cpp src/docking_history.cpp src/logic_alarm.cpp
+  src/station_keep_out.cpp src/logic_manual.cpp src/docking_history.cpp src/logic_alarm.cpp src/alarm_settings.cpp
   src/dock_learner.cpp src/inactive_area.cpp src/new_defaults.cpp)
 target_include_directories(mowbite_logic_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

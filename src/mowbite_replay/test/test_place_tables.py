@@ -20,6 +20,8 @@ TYPED = {"area_name", "client", "map_json", "note"}
 JSON_WITHOUT_PLACE = {
     # schedule.leftovers: enabled and min_m2 only.
     ("schedule", "SetLeftovers"),
+    # params/alarm.json: switches, times and distances only.
+    ("logic", "RestoreAlarmSettings"),
 }
 
 

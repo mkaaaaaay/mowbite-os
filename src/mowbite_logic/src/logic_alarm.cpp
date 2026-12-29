@@ -34,21 +34,27 @@ const char* AlarmWatchName(AlarmWatch watch) {
 }
 
 void AlarmPart::Watch(CoreAccess core, double now_s) {
-  if (Paused(core, now_s)) {
+  if (siren_until_ && now_s >= *siren_until_) {
+    siren_until_.reset();
+    ++version_;
+  }
+  // What began within the hours goes on after them.
+  const bool begun = state_ != AlarmState::kNone || moved_unsaid_;
+  if (Paused(core, now_s) || !settings_.enabled || (!within_hours_ && !begun)) {
     ResetWatch();
     return;
   }
   const State state = core.state();
   const bool idle = state == State::kIdle && core.Busy().empty();
   const bool paused = state == State::kMowing && core.MowingPause() != 0;
-  if (idle || paused) {
+  if ((idle || paused) && settings_.garden) {
     WatchGarden(core, now_s, idle);
   } else {
     ResetGarden();
     drove_ = state == State::kMowing || state == State::kDriving || state == State::kUndocking ||
              state == State::kDocking;
   }
-  if (idle) {
+  if (idle && settings_.dock) {
     WatchDock(core, now_s);
   } else {
     ResetDock();
@@ -70,7 +76,7 @@ void AlarmPart::WatchGarden(CoreAccess core, double now_s, bool idle) {
   if (!rests_since_) rests_since_ = now_s;
   if (!parked_) {
     if (!outside || *outside > kParkedOutside) return;
-    if (!drove_ && now_s - *rests_since_ < kParkedS) return;
+    if (!drove_ && now_s - *rests_since_ < settings_.garden_minutes * 60) return;
     parked_ = true;
   }
   const bool turns = idle && ((hw.left.ok && std::abs(hw.left.rpm) >= kRollRpm) ||
@@ -84,7 +90,7 @@ void AlarmPart::WatchGarden(CoreAccess core, double now_s, bool idle) {
   if (lifted || rolled) handled_ = true;
   // Without a good position what was seen last stands.
   if (!outside) return;
-  const double limit = kTakenOutside + 2 * pose->position_accuracy;
+  const double limit = settings_.distance + 2 * pose->position_accuracy;
   if (*outside <= limit) {
     out_since_.reset();
     if (lifted || turns || !handled_) {
@@ -108,7 +114,7 @@ void AlarmPart::WatchGarden(CoreAccess core, double now_s, bool idle) {
 
 void AlarmPart::WatchDock(CoreAccess core, double now_s) {
   Reason why;
-  if (state_ == AlarmState::kMoved && Taken(core, &why)) {
+  if ((state_ == AlarmState::kMoved || moved_unsaid_) && Taken(core, &why)) {
     Raise(core, AlarmState::kTaken, why, now_s);
     return;
   }
@@ -123,7 +129,10 @@ void AlarmPart::WatchDock(CoreAccess core, double now_s) {
   const bool good = pose && pose->position_accuracy <= kTakenAccuracy;
   if (contact && !lifted) {
     if (!docked_since_) docked_since_ = now_s;
-    if (now_s - *docked_since_ >= kDockedS) docked_ = true;
+    if (now_s - *docked_since_ >= kDockedS) {
+      docked_ = true;
+      moved_unsaid_ = false;
+    }
     if (good) docked_at_ = Point2{pose->x, pose->y};
   } else {
     docked_since_.reset();
@@ -133,18 +142,26 @@ void AlarmPart::WatchDock(CoreAccess core, double now_s) {
   } else if (!away_since_) {
     away_since_ = now_s;
   }
-  if (!docked_ || state_ != AlarmState::kNone) return;
+  if (!docked_ || moved_unsaid_ || state_ != AlarmState::kNone) return;
   if (lifted) {
-    Raise(core, AlarmState::kMoved, Reason("LIFTED", "The mower was lifted on the docking station"), now_s);
+    Moved(core, Reason("LIFTED", "The mower was lifted on the docking station"), now_s);
   } else if (away_since_ && now_s - *away_since_ >= kContactAwayS && good && docked_at_) {
     const double distance = std::hypot(pose->x - docked_at_->x, pose->y - docked_at_->y);
     if (distance >= kLeftDockM) {
-      Raise(core, AlarmState::kMoved,
+      Moved(core,
             Reason("LEFT_DOCK", "The mower left the docking station without a command")
                 .With("distance", distance)
                 .With("limit", kLeftDockM),
             now_s);
     }
+  }
+}
+
+void AlarmPart::Moved(CoreAccess core, const Reason& why, double now_s) {
+  if (settings_.dock_lift) {
+    Raise(core, AlarmState::kMoved, why, now_s);
+  } else {
+    moved_unsaid_ = true;
   }
 }
 
@@ -161,10 +178,13 @@ bool AlarmPart::Taken(CoreFacts core, Reason* why) const {
     }
   }
   const std::optional<double> outside = OutsideBy(core.drivable(), pose->x, pose->y);
-  if (outside && *outside > kTakenOutside) {
+  // A station outside of the areas is no way carried yet.
+  double limit = settings_.distance + 2 * pose->position_accuracy;
+  if (const auto& dock = core.dock()) limit += OutsideBy(core.drivable(), dock->x, dock->y).value_or(0.0);
+  if (outside && *outside > limit) {
     *why = Reason("OUTSIDE_AREAS", "The mower is outside of the drivable areas")
                .With("distance", *outside)
-               .With("limit", kTakenOutside);
+               .With("limit", limit);
     return true;
   }
   return false;
@@ -178,6 +198,10 @@ void AlarmPart::Raise(CoreAccess core, AlarmState state, const Reason& why, doub
     since_.reset();
     if (core.clock_safe()) since_ = static_cast<int64_t>(std::floor(core.clock_offset() + now_s));
   }
+  if (state == AlarmState::kTaken) {
+    moved_unsaid_ = false;
+    if (settings_.siren) siren_until_ = now_s + settings_.siren_seconds;
+  }
   Announce(core, why, "");
 }
 
@@ -185,13 +209,38 @@ bool AlarmPart::Clear(CoreAccess core, const std::string& client) {
   if (state_ == AlarmState::kNone) return false;
   state_ = AlarmState::kNone;
   since_.reset();
+  siren_until_.reset();
   Announce(core, Reason("CLEARED", "The alarm was cleared"), client);
   return true;
+}
+
+void AlarmPart::SetSettings(CoreAccess core, const AlarmSettings& settings, const std::string& client) {
+  json changed = json::array();
+  const json before = settings_.ToJson();
+  const json now = settings.ToJson();
+  for (const auto& [key, value] : now.items()) {
+    if (value != before[key]) changed.push_back(key);
+  }
+  const bool switched = settings.enabled != settings_.enabled;
+  settings_ = settings;
+  if (!settings_.enabled) Clear(core, client);
+  if (!settings_.siren) siren_until_.reset();
+  ++version_;
+  if (changed.empty()) return;
+  Tell(core, {{"what", !switched ? "changed" : settings_.enabled ? "on" : "off"}, {"changed", changed}}, client);
+}
+
+void AlarmPart::Tell(CoreAccess core, json details, const std::string& client) {
+  details["severity"] = "info";
+  details["resume"] = "auto";
+  if (!client.empty()) details["client"] = client;
+  core.AddEvent("ALARM_SETTINGS", std::move(details));
 }
 
 void AlarmPart::Pause(CoreAccess core, double seconds, double now_s, const std::string& client) {
   Clear(core, client);
   ResetWatch();
+  const bool paused = paused_until_ || paused_wall_;
   paused_until_.reset();
   paused_wall_.reset();
   if (seconds > 0) {
@@ -199,6 +248,9 @@ void AlarmPart::Pause(CoreAccess core, double seconds, double now_s, const std::
     if (core.clock_safe()) {
       paused_wall_ = static_cast<int64_t>(std::floor(core.clock_offset() + *paused_until_));
     }
+    Tell(core, {{"what", "paused"}, {"seconds", static_cast<int64_t>(seconds)}}, client);
+  } else if (paused) {
+    Tell(core, {{"what", "resumed"}}, client);
   }
   ++version_;
 }
@@ -209,7 +261,7 @@ bool AlarmPart::Paused(CoreFacts core, double now_s) {
     // From before a restart: only the clock tells how much is left, never more than a pause may take.
     if (!core.clock_safe()) return false;
     const double left = static_cast<double>(*paused_wall_) - (core.clock_offset() + now_s);
-    paused_until_ = now_s + (left <= kPauseS ? left : 0.0);
+    paused_until_ = now_s + (left <= kPauseMaxS ? left : 0.0);
   }
   if (now_s < *paused_until_) return true;
   paused_until_.reset();
@@ -232,6 +284,7 @@ void AlarmPart::ResetDock() {
   away_since_.reset();
   docked_ = false;
   docked_at_.reset();
+  moved_unsaid_ = false;
 }
 
 void AlarmPart::ResetGarden() {

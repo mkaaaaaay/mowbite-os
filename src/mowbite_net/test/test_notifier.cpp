@@ -313,10 +313,35 @@ TEST(Notifier, OnlyPickedEvents) {
   n.OnState(At(20, "IDLE", true));
   EXPECT_TRUE(n.Take().empty());
   EXPECT_EQ(n.open_problem(), "");
-  // These two always go.
+  // These always go.
   n.OnScheduleChanged();
   n.OnNotifyChanged();
-  EXPECT_EQ(n.Take().size(), 2u);
+  n.OnEvent({{"type", "ALARM_SETTINGS"}, {"what", "off"}, {"changed", {"enabled"}}}, 21);
+  EXPECT_EQ(n.Take().size(), 3u);
+}
+
+TEST(Notifier, NobodyTurnsTheAlarmOffUnnoticed) {
+  Notifier n = Make();
+  const std::vector<std::pair<json, std::string>> told = {
+      {{{"what", "off"}, {"changed", {"enabled"}}}, "alarm_off"},
+      {{{"what", "on"}, {"changed", {"enabled"}}}, "alarm_changed"},
+      {{{"what", "changed"}, {"changed", {"garden", "distance"}}}, "alarm_changed"},
+      {{{"what", "paused"}, {"seconds", 5400}}, "alarm_paused"},
+      {{{"what", "resumed"}}, ""}};
+  for (const auto& [details, kind] : told) {
+    json event = details;
+    event["type"] = "ALARM_SETTINGS";
+    n.OnEvent(event, 1);
+    const std::vector<Push> out = n.Take();
+    ASSERT_EQ(out.size(), kind.empty() ? 0u : 1u) << event;
+    if (kind.empty()) continue;
+    EXPECT_EQ(out[0].kind, kind);
+    EXPECT_FALSE(out[0].problem);
+    EXPECT_EQ(out[0].message.find('{'), std::string::npos) << out[0].message;
+    if (kind == "alarm_paused") {
+      EXPECT_NE(out[0].message.find(" 90 "), std::string::npos) << out[0].message;
+    }
+  }
 }
 
 TEST(Notifier, MaintenanceOnceUntilSeenToOrChanged) {

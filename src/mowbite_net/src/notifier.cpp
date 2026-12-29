@@ -95,6 +95,14 @@ void Notifier::OnEvent(const json& event, double mono) {
       Emit("alarm", "clear", kPrioClear, "white_check_mark", Say(lang, "alarm.clear.title"),
            Say(lang, "alarm.clear", N()));
     }
+  } else if (type == "ALARM_SETTINGS") {
+    // Goes whatever is picked: nobody turns the alarm off unnoticed.
+    const std::string what = Text(event, "what");
+    if (what == "resumed") return;
+    const std::string kind = what == "off" || what == "paused" ? "alarm_" + what : "alarm_changed";
+    const int64_t seconds = what == "paused" ? event.value("seconds", int64_t{0}) : 0;
+    Emit(kind, "", kPrioInfo, "bell", Say(lang, kind + ".title"),
+         Say(lang, kind, {{"n", Name()}, {"minutes", std::to_string((seconds + 59) / 60)}}));
   } else if (type == "CELLULAR_LIMIT") {
     const auto whole = [&](const char* key) -> int64_t {
       return event.contains(key) && event[key].is_number() ? event[key].get<int64_t>() : 0;

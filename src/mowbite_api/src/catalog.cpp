@@ -863,6 +863,31 @@ Field Quiet(std::vector<Field> own, bool answer) {
   return Object("quiet", "The quiet time", std::move(fields));
 }
 
+// The settings of the alarm; in an answer every field is there, in params only what changes.
+std::vector<Field> AlarmSettingsFields(bool answer) {
+  std::vector<Field> fields = {
+      Bool("enabled", "Whether there is an alarm at all; false ends one that stands. true without"),
+      Bool("dock", "On the docking station. true without"),
+      Bool("dock_lift",
+           "Lifted or moved on the station raises moved; false: nothing before taken, once it is carried off. true "
+           "without"),
+      Bool("garden", "Where it stands in the garden. true without"),
+      Whole("garden_minutes", "min", 0, 60,
+            "How long it stands in the garden until it is watched; where its own drive ended at once. 5 without"),
+      Ranged("distance", "m", 1, 30, "How far outside of the drivable areas it is taken. 2 without"),
+      Whole("pause_minutes", "min", 10, 720, "How long alarm.pause takes without seconds. 60 without"),
+      Bool("siren", "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at "
+                    "the highest volume, whatever the volume and the quiet time of the sounds. false without"),
+      Whole("siren_seconds", "s", 10, 600, "How long the siren sounds unless the alarm ends before. 60 without"),
+      Object("hours", "When it watches; without a safe clock or, with dark, a datum always",
+             {Text("mode", "always; time: from from to to; dark: from sunset to sunrise at the datum of the map", true,
+                   {"always", "time", "dark"}),
+              Text("from", "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without", answer),
+              Text("to", "HH:MM, not the same as from; before from: over midnight; else 07:00 without", answer)})};
+  for (Field& field : fields) field.required = answer;
+  return fields;
+}
+
 Field LightQuiet(bool answer) {
   return Quiet({Text("effect", "off: the states dark; dim: at brightness % of their effect. dim without", true,
                      {"off", "dim"}),
@@ -1524,6 +1549,7 @@ const std::vector<Method>& Methods() {
                     "from where it stands), none (it works, is driven, stands outside or not long enough, or is paused)",
                     true, {"none", "dock", "garden"}),
                Time("paused_until", "The end of alarm.pause, null without one or without a safe clock then"),
+               Bool("siren", "Whether the siren is to sound now"),
                Nullable(Object("position",
                                "Where the localization saw the mower last, in WGS84; null without an alarm, a datum "
                                "or a pose",
@@ -1539,12 +1565,27 @@ const std::vector<Method>& Methods() {
        "For someone who carries the mower off themselves: nothing raises the alarm for so long, then it watches again "
        "by itself. An alarm that stands ends as by alarm.clear",
        Open(Object("params", "Optional, or who sends it; other keys are ignored",
-                   {Integer("seconds", "s, at most 3600, which it is without it too; 0 watches again at once", false),
+                   {Integer("seconds",
+                            "s, at most 43200; pause_minutes of alarm.settings without it; 0 watches again at once",
+                            false),
                     Client()},
                    false)),
        Object("result", "What holds now",
               {Integer("seconds", "s it takes"), Time("paused_until", "The end, null with 0 or without a safe clock")}),
        ""},
+      {"alarm.settings.get", "mowbite_logic", "What the user chose for the alarm", NoParams(),
+       Object("result", "The settings", AlarmSettingsFields(true)), ""},
+      {"alarm.settings.set", "mowbite_logic",
+       "Changes settings of the alarm, all or nothing, in every state of the mower: -32602 with data {field, reason}, "
+       "-32004 while an update holds the mower. Whether a message about the alarm comes to the phone is up to "
+       "notify.set",
+       Object("params", "What changes; a field left out stays",
+              [] {
+                std::vector<Field> fields = AlarmSettingsFields(false);
+                fields.push_back(Client());
+                return fields;
+              }()),
+       Object("result", "The settings now", AlarmSettingsFields(true)), ""},
       {"docking.history", "mowbite_logic",
        "The last tries of docking, oldest first, kept over a restart (at most 50 and 256 KB): t (unix s, null without "
        "a safe clock), job_id or null, try (from 1), guide (position or marker), result (docked, retry, failed, "
@@ -2841,6 +2882,7 @@ const std::vector<SoundSituation>& SoundSituations() {
       {"SCHEDULE_START", "SCHEDULE_START, CONTINUE_START, REMOTE_START, DRIVE_ON_START or HOME_START "
                          "(then every 10 s): the mower drives in seconds"},
       {"BACKWARDS_START", "BACKWARDS_START: a path backwards of a strip begins in seconds"},
+      {"SIREN", "ALARM taken with siren of alarm.settings: again and again for siren_seconds"},
   };
   return situations;
 }

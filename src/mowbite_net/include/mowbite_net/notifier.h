@@ -27,7 +27,8 @@ constexpr double kSpinupBefore = 15.0;
 
 // One push, before it has a target.
 struct Push {
-  std::string kind;   // an event key of NotifyEvents, maintenance_<part>, schedule_changed, notify_changed or test
+  std::string kind;   // an event key of NotifyEvents, maintenance_<part>, schedule_changed, notify_changed,
+                      // alarm_changed, alarm_off, alarm_paused or test
   std::string phase;  // new, again or clear for a problem; empty for one that comes once
   bool problem = false;
   int prio = 3;       // ntfy 1 to 5

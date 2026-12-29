@@ -63,10 +63,27 @@ Wav BackwardsTone() {
   return wav;
 }
 
+// Up and down between two pitches, its end at its start: played again and again one sound.
+Wav SirenTone() {
+  constexpr uint32_t kRate = 16000;
+  constexpr double kSeconds = 1.2, kLow = 1200.0, kHigh = 2800.0, kLevel = 30000.0;
+  const auto length = static_cast<uint32_t>(kSeconds * kRate);
+  Wav wav;
+  wav.rate = kRate;
+  double phase = 0;
+  for (uint32_t i = 0; i < length; ++i) {
+    wav.samples.push_back(static_cast<int16_t>(kLevel * std::sin(phase)));
+    const double share = 0.5 - 0.5 * std::cos(2.0 * M_PI * i / length);
+    phase += 2.0 * M_PI * (kLow + (kHigh - kLow) * share) / kRate;
+  }
+  return wav;
+}
+
 }  // namespace
 
 std::optional<Wav> OsSound(const std::string& situation) {
   if (situation == "BACKWARDS_START") return BackwardsTone();
+  if (situation == "SIREN") return SirenTone();
   return std::nullopt;
 }
 

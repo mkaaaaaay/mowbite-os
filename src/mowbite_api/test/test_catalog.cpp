@@ -715,7 +715,8 @@ TEST(Catalog, ParamsOfACommand) {
 // someone at the mower or changes the way into it.
 TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
   const std::set<std::string> open = {
-      "alarm.clear", "alarm.get", "alarm.pause", "calibration.abort", "calibration.apply", "calibration.check", "calibration.result",
+      "alarm.clear", "alarm.get", "alarm.pause", "alarm.settings.get", "alarm.settings.set",
+      "calibration.abort", "calibration.apply", "calibration.check", "calibration.result",
       "camera.list", "camera.stream", "camera.unlock", "count.get", "count.set", "data.rollback.confirm",
       "docking.abort", "docking.history", "docking.learned", "docking.learned_reset", "docking.start",
       "emergency.image", "emergency.reset", "events.history", "events.history.delete", "events.history.list",

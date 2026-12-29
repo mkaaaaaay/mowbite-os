@@ -211,6 +211,9 @@ class SoundService {
   void OnDriverEmergency(bool emergency, uint32_t bits, double now);
   void OnRobotState(const std::string& state, bool emergency, uint32_t bits, bool charging, double battery,
                     double now, const std::string& sub_state = "");
+  // logic/alarm: while its siren is true the sound of SIREN again and again, over everything but the start of an
+  // emergency, at volume 100 whatever the volume and the quiet time, at most kSirenMaxS.
+  void OnAlarm(const Json& alarm, double now);
   // The hold of an update in unix s, 0 for none.
   void SetHold(int64_t until) { hold_until_ = until; }
   // What the quiet time needs and the wall clock (unix s); the node sets it once a second.
@@ -235,6 +238,9 @@ class SoundService {
     bool Checked() const { return next == parts; }
   };
 
+  // s of siren_seconds of alarm.settings at most.
+  static constexpr double kSirenMaxS = 600;
+  void SoundSiren(double now);
   void UpdateEmergency(Emergency* source, bool emergency, uint32_t bits, double now);
   bool InEmergency() const { return driver_.on || robot_.on; }
   uint32_t EmergencyBits() const { return driver_.bits | robot_.bits; }
@@ -306,6 +312,9 @@ class SoundService {
   std::optional<bool> charging_;
   double battery_ = 0;
   std::map<std::string, double> last_played_;
+  // When the siren sounds next and when it ends without a word of the logic; nothing while it is off.
+  std::optional<double> siren_at_;
+  double siren_end_ = 0;
 };
 
 // The folders of the vendor's announcements in the order to look in: a * matches as in the shell, matches of one

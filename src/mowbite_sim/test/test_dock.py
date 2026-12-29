@@ -37,7 +37,7 @@ from std_msgs.msg import Bool, String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import (LATCHED, REAL_FAULTS, SimProbe, host_packets, last_time, moving, sim_description,  # noqa: E402
-                        sim_files)
+                        sim_files, wait_until)
 
 RATE = int(os.environ.get("MOWBITE_DOCK_RATE") or 0)
 FAULTS = REAL_FAULTS if RATE else {}
@@ -55,7 +55,7 @@ YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
 PATCH = [(1.0, -0.5), (2.6, -0.5), (2.6, 0.5), (1.0, 0.5)]
 DOCKED = [-1.0, 0.0, 0.0]
 NO_ALARM = {"state": "none", "since": None, "position": None, "reason": None, "distance": None, "limit": None,
-            "watch": "none", "paused_until": None}
+            "watch": "none", "paused_until": None, "siren": False}
 
 
 def history():
@@ -524,6 +524,30 @@ class TestDock(Base):
         self.assertIsNotNone(docking[-1]["contact"]["charge_s"], docking)
 
 
+    def alarm_settings(self):
+        """Outside its hours it watches nothing; back to always with a siren of 10 s, armed after a minute."""
+        p = self.probe
+        before = p.rpc("alarm.settings.get")["result"]
+        self.assertEqual((before["enabled"], before["distance"], before["hours"]["mode"]), (True, 2, "always"))
+        refused = p.rpc("alarm.settings.set", {"garden": False, "distance": 31})["error"]
+        self.assertEqual((refused["code"], refused["data"]["field"]), (-32602, "distance"))
+        self.assertEqual(p.rpc("alarm.settings.get")["result"], before)
+        # Hours away from now, in UTC as in the time zone of the garden.
+        hour = time.gmtime().tm_hour
+        hours = {"mode": "time", "from": f"{(hour + 6) % 24:02d}:00", "to": f"{(hour + 7) % 24:02d}:00"}
+        since = len(p.events)
+        answer = p.rpc("alarm.settings.set", {"hours": hours, "client": "sim"})["result"]
+        self.assertEqual(answer, {**before, "hours": hours})
+        told = p.event(since, "ALARM_SETTINGS", 5, what="changed")
+        self.assertIsNotNone(told, p.events[since:])
+        self.assertEqual((told["changed"], told["client"]), (["hours"], "sim"))
+        self.assertTrue(wait_until(lambda: p.rpc("alarm.get")["result"]["watch"] == "none", 5))
+        change = {"hours": {"mode": "always"}, "siren": True, "siren_seconds": 10}
+        answer = p.rpc("alarm.settings.set", change)["result"]
+        self.assertEqual((answer["siren"], answer["hours"]["mode"]), (True, "always"))
+        self.assertTrue(p.wait(lambda: json.load(open(os.path.join(DATA, "params", "alarm.json"))) == answer, 5))
+        self.assertTrue(wait_until(lambda: p.rpc("alarm.get")["result"]["watch"] == "dock", 65, poll=1))
+
     def test_12_an_alarm_when_the_mower_is_carried_off(self):
         p = self.probe
         # On the contacts and IDLE, docked before or not: no new DOCKED needed.
@@ -546,6 +570,7 @@ class TestDock(Base):
         self.assertEqual(p.rpc("alarm.pause", {"seconds": 0}), {"result": {"seconds": 0, "paused_until": None}})
         time.sleep(62.0)
         self.assertEqual(p.rpc("alarm.get")["result"], {**NO_ALARM, "watch": "dock"})
+        self.alarm_settings()
         # Lifted there it is moved.
         since = len(p.events)
         p.flags(lift=1)
@@ -562,6 +587,10 @@ class TestDock(Base):
         got = p.rpc("alarm.get")["result"]
         self.assertEqual((got["state"], got["reason"]), ("taken", "FAR_FROM_DOCK"), got)
         self.assertGreater(got["distance"], got["limit"])
+        self.assertTrue(got["siren"], got)
+        time.sleep(10.5)
+        self.assertEqual({key: p.rpc("alarm.get")["result"][key] for key in ("state", "siren")},
+                         {"state": "taken", "siren": False})
         self.assertTrue(-90 <= got["position"]["lat"] <= 90 and -180 <= got["position"]["lon"] <= 180, got)
         self.assertLessEqual(got["position"]["accuracy"], 5.0)
         self.assertTrue(p.wait(lambda: json.load(open(path))["state"] == "taken", 5))

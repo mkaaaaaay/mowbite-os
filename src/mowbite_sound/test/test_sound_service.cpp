@@ -469,6 +469,57 @@ TEST(SoundService, TheQuietTimeMakesTheAnnouncementsQuieterOrMutesThem) {
   EXPECT_EQ(f.sink.cues.size(), before + 2);
 }
 
+TEST(SoundService, TheSirenSoundsAgainAndAgainAtFullVolume) {
+  Fixture f(0);
+  Json mute = kNightQuieter;
+  mute["effect"] = "mute";
+  mute["warnings"] = "quiet";
+  ASSERT_TRUE(f.service->Call("sound.set_quiet", Json{{"quiet", mute}}, 0)->ok);
+  f.service->SetQuietFacts(SafeClock(), kNight);
+  // Lifted, as whoever carries it off does.
+  f.service->OnDriverEmergency(true, kLiftBits, 1);
+  f.sink.calls.clear();
+  f.service->OnAlarm({{"state", "taken"}, {"siren", false}}, 2);
+  EXPECT_TRUE(f.sink.calls.empty());
+  f.service->OnAlarm({{"state", "taken"}, {"siren", true}}, 3);
+  f.service->OnAlarm({{"state", "taken"}, {"siren", true}}, 3.1);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>{"play SIREN"}));
+  EXPECT_DOUBLE_EQ(f.sink.cues.back().gain, 0.8);
+  EXPECT_TRUE(f.sink.cues.back().alarm);
+  // Again once the file of 1.5 s is through, from either source.
+  f.service->OnDriverEmergency(true, kLiftBits, 4.4);
+  EXPECT_EQ(f.sink.calls.size(), 1u);
+  f.service->OnDriverEmergency(true, kLiftBits, 4.5);
+  f.service->OnRobotState("IDLE", true, kLiftBits, false, 0.5, 6);
+  EXPECT_EQ(f.sink.calls, (std::vector<std::string>(3, "play SIREN")));
+  f.service->OnAlarm({{"state", "taken"}, {"siren", false}}, 7);
+  f.service->OnDriverEmergency(true, kLiftBits, 8);
+  EXPECT_EQ(f.sink.calls.size(), 4u);
+  EXPECT_EQ(f.sink.calls.back(), "stop");
+  // Without a word of the logic it ends by itself.
+  f.service->OnAlarm({{"siren", true}}, 10);
+  f.sink.calls.clear();
+  f.service->OnDriverEmergency(true, kLiftBits, 609);
+  EXPECT_EQ(f.sink.calls.size(), 1u);
+  f.service->OnDriverEmergency(true, kLiftBits, 611);
+  EXPECT_EQ(f.sink.calls.size(), 1u);
+}
+
+TEST(SoundService, TheSirenHasATonePlaysOnlyOnAConfirmedSpeakerAndSurvivesNoJson) {
+  Fixture f;
+  f.service->SetFiles({});
+  f.service->OnAlarm({{"siren", true}}, 1);
+  ASSERT_EQ(f.sink.cues.size(), 1u);
+  EXPECT_EQ(f.sink.cues[0].path, "");
+  EXPECT_TRUE(f.sink.cues[0].alarm);
+  f.service->OnAlarm(Json(), 2);
+  EXPECT_EQ(f.sink.calls.back(), "stop");
+  Fixture asked(60, true);
+  asked.service->OnAlarm({{"siren", true}}, 1);
+  asked.service->OnDriverEmergency(false, 0, 5);
+  EXPECT_TRUE(asked.sink.cues.empty());
+}
+
 TEST(SoundService, ListShowsEverySituationAndPlayAndStopReachTheSink) {
   Fixture f;
   f.service->SetFiles({{"MOWING_START", Vendor("900001")}});

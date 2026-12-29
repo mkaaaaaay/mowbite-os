@@ -403,6 +403,18 @@ void LogicCore::PauseAlarm(double seconds, double now_s, const std::string& clie
   alarm_.Pause(CoreAccess(*this), seconds, now_s, client);
 }
 
+void LogicCore::RestoreAlarmSettings(const json& settings) {
+  if (const auto read = AlarmSettings::Read(settings)) alarm_.RestoreSettings(*read);
+}
+
+void LogicCore::SetAlarmSettings(const json& settings, const std::string& client) {
+  if (const auto read = AlarmSettings::Read(settings)) alarm_.SetSettings(CoreAccess(*this), *read, client);
+}
+
+void LogicCore::SetAlarmHours(bool within) {
+  alarm_.SetWithinHours(within);
+}
+
 void LogicCore::BeginDockCheck(DockCheck purpose) {
   undocking_.BeginDockCheck(CoreAccess(*this), purpose);
 }

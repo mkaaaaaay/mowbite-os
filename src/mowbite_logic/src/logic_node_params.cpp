@@ -1,5 +1,5 @@
-// The settings of the logic at the node: the parameter files, what params.set saved, mower_logic.json and
-// params/json, and what robot.geometry.set saved.
+// The params of the methods and the settings of the logic at the node: the parameter files, what params.set saved,
+// mower_logic.json and params/json, and what robot.geometry.set saved.
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -273,6 +273,19 @@ void LogicNode::LoadGeometryEntries() {
   } else {
     RCLCPP_ERROR(get_logger(), "%s is not valid (%s), the dimensions of the platform hold", path.c_str(), why.c_str());
   }
+}
+
+// The params of a method of the catalog, checked against it; false after the -32602 with the field at fault.
+bool LogicNode::ReadMethodParams(const mowbite_msgs::msg::RpcRequest& request, json* params) {
+  *params = request.params.empty() ? json::object() : json::parse(request.params, nullptr, false);
+  std::string field;
+  const std::string invalid =
+      params->is_discarded() ? "The parameters are not valid JSON"
+                             : mowbite_api::CheckParams(*mowbite_api::FindMethod(request.method), *params, &field);
+  if (invalid.empty()) return true;
+  PublishRpcError(request.id, mowbite_msgs::msg::RpcError::ERROR_INVALID_PARAMS, invalid,
+                  json{{"field", field}}.dump());
+  return false;
 }
 
 }  // namespace mowbite_logic

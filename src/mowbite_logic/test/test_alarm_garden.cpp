@@ -1,4 +1,4 @@
-// The alarm in the garden: carried or rolled out of the areas from where it stands, and alarm.pause.
+// The alarm in the garden: carried or rolled out of the areas from where it stands, alarm.pause and the settings.
 #include <gtest/gtest.h>
 
 #include <functional>
@@ -9,6 +9,9 @@
 using namespace mowbite_logic;
 
 namespace {
+
+const double kParkedS = AlarmSettings().garden_minutes * 60;
+constexpr double kPauseS = 3600;
 
 // The mower switched on in the garden off the station, no drive of its own yet.
 struct Garden : Mower {
@@ -34,7 +37,7 @@ struct Garden : Mower {
     hw.right.rpm = static_cast<int16_t>(right);
   }
   void Stand() {
-    Run(AlarmPart::kParkedS + 1);
+    Run(kParkedS + 1);
     ASSERT_EQ(core.Alarm().watch(), AlarmWatch::kGarden);
   }
   bool Alarmed() const {
@@ -95,7 +98,7 @@ TEST(AlarmGarden, AJumpOfThePositionAloneIsNothing) {
 
 TEST(AlarmGarden, StandingLessThanFiveMinutesIsNothing) {
   Garden m;
-  m.Run(AlarmPart::kParkedS - 10);
+  m.Run(kParkedS - 10);
   EXPECT_EQ(m.core.Alarm().watch(), AlarmWatch::kNone);
   m.Lift(true);
   m.At(Outside(5));
@@ -275,7 +278,7 @@ TEST(AlarmGarden, WhileTheAlarmStandsNoSecondOne) {
   ASSERT_TRUE(m.Alarmed());
   m.Lift(false);
   m.At(1.0);
-  m.Run(AlarmPart::kParkedS + 5);
+  m.Run(kParkedS + 5);
   EXPECT_EQ(m.core.Alarm().watch(), AlarmWatch::kNone);
   m.Lift(true);
   m.At(Outside(5));
@@ -286,13 +289,13 @@ TEST(AlarmGarden, WhileTheAlarmStandsNoSecondOne) {
 TEST(AlarmPause, NothingForSoLongThenItWatchesAgain) {
   Garden m;
   m.Stand();
-  m.core.PauseAlarm(AlarmPart::kPauseS, m.t, "app");
+  m.core.PauseAlarm(kPauseS, m.t, "app");
   EXPECT_EQ(m.core.Alarm().watch(), AlarmWatch::kNone);
-  EXPECT_EQ(m.core.Alarm().PausedUntil(), m.Wall(m.t) + AlarmPart::kPauseS);
+  EXPECT_EQ(m.core.Alarm().PausedUntil(), m.Wall(m.t) + kPauseS);
   EXPECT_EQ(m.Count("ALARM"), 0);
   m.Lift(true);
   m.At(Outside(5));
-  m.Run(AlarmPart::kPauseS - 700);
+  m.Run(kPauseS - 700);
   m.Lift(false);
   m.At(1.0);
   m.Run(690);
@@ -346,10 +349,271 @@ TEST(AlarmPause, OverARestart) {
     return m.core.Alarm().watch() == AlarmWatch::kGarden;
   };
   EXPECT_FALSE(watched(1000, true, 990));
-  EXPECT_TRUE(watched(1000, true, 1000 + AlarmPart::kParkedS + 3));
-  EXPECT_TRUE(watched(-5, true, AlarmPart::kParkedS + 3));
-  EXPECT_TRUE(watched(AlarmPart::kPauseS + 100, true, AlarmPart::kParkedS + 3));
-  EXPECT_TRUE(watched(1000, false, AlarmPart::kParkedS + 3));
+  EXPECT_TRUE(watched(1000, true, 1000 + kParkedS + 3));
+  EXPECT_TRUE(watched(-5, true, kParkedS + 3));
+  EXPECT_TRUE(watched(AlarmPart::kPauseMaxS + 100, true, kParkedS + 3));
+  EXPECT_TRUE(watched(1000, false, kParkedS + 3));
+}
+
+// The settings with these changed.
+json With(const json& change) {
+  json settings = AlarmSettings().ToJson();
+  settings.update(change);
+  return settings;
+}
+
+TEST(AlarmSettings, OffThereIsNoAlarmAndOneThatStandsEnds) {
+  Garden m;
+  m.Stand();
+  m.Lift(true);
+  m.At(Outside(5));
+  m.Run(12);
+  ASSERT_TRUE(m.Alarmed());
+  m.core.SetAlarmSettings(With({{"enabled", false}}), "phone");
+  EXPECT_FALSE(m.Alarmed());
+  EXPECT_EQ(m.Of("ALARM", "client"), "phone");
+  m.Lift(false);
+  m.At(1.0);
+  m.Run(kParkedS + 5);
+  EXPECT_EQ(m.core.Alarm().watch(), AlarmWatch::kNone);
+  m.core.SetAlarmSettings(With(json::object()));
+  m.Stand();
+}
+
+TEST(AlarmSettings, TheGardenAloneOff) {
+  Garden m;
+  m.core.SetAlarmSettings(With({{"garden", false}}));
+  m.Run(kParkedS + 5);
+  EXPECT_EQ(m.core.Alarm().watch(), AlarmWatch::kNone);
+  Mower docked;
+  docked.core.SetAlarmSettings(With({{"garden", false}}));
+  docked.Run(AlarmPart::kDockedS + 2);
+  EXPECT_EQ(docked.core.Alarm().watch(), AlarmWatch::kDock);
+}
+
+TEST(AlarmSettings, TheStationAloneOff) {
+  Mower docked;
+  docked.core.SetAlarmSettings(With({{"dock", false}}));
+  docked.Run(AlarmPart::kDockedS + 2);
+  docked.hw.emergency_reason = kEmergencyLift;
+  docked.Run(5);
+  EXPECT_EQ(docked.core.Alarm().state(), AlarmState::kNone);
+  Garden m;
+  m.core.SetAlarmSettings(With({{"dock", false}}));
+  m.Stand();
+}
+
+TEST(AlarmSettings, HowLongItStandsAndHowFarItIsOutside) {
+  Garden m;
+  m.core.SetAlarmSettings(With({{"garden_minutes", 0}, {"distance", 10}}));
+  m.Run(2);
+  EXPECT_EQ(m.core.Alarm().watch(), AlarmWatch::kGarden);
+  m.Lift(true);
+  m.At(Outside(9.9));
+  m.Run(60);
+  EXPECT_FALSE(m.Alarmed());
+  m.At(Outside(10.1));
+  m.Run(12);
+  EXPECT_TRUE(m.Alarmed());
+}
+
+// On the station without dock_lift: nothing at the lift, taken once it is carried off, and nothing once it is back.
+TEST(AlarmSettings, OnTheStationOnlyOnceItIsCarriedOff) {
+  for (const bool back_first : {false, true}) {
+    Mower m;
+    m.core.SetAlarmSettings(With({{"dock_lift", false}}));
+    m.Run(AlarmPart::kDockedS + 2);
+    m.hw.emergency_reason = kEmergencyLift;
+    m.Run(30);
+    EXPECT_EQ(m.core.Alarm().state(), AlarmState::kNone);
+    if (back_first) {
+      m.hw.emergency_reason = 0;
+      m.Run(AlarmPart::kDockedS + 2);
+    }
+    m.core.OnPose(Mower::PoseAt(kDock.x - 40));
+    m.Run(3);
+    EXPECT_EQ(m.core.Alarm().state(), back_first ? AlarmState::kNone : AlarmState::kTaken);
+    EXPECT_EQ(m.Count("ALARM"), back_first ? 0 : 1);
+  }
+}
+
+TEST(AlarmSettings, OutsideItsHoursItWatchesNothing) {
+  Garden m;
+  m.Stand();
+  m.core.SetAlarmHours(false);
+  m.Run(2);
+  EXPECT_EQ(m.core.Alarm().watch(), AlarmWatch::kNone);
+  m.Lift(true);
+  m.At(Outside(5));
+  m.Run(60);
+  EXPECT_FALSE(m.Alarmed());
+  m.Lift(false);
+  m.At(1.0);
+  m.core.SetAlarmHours(true);
+  m.Stand();
+}
+
+TEST(AlarmSettings, WhatBeganWithinTheHoursGoesOnAfterThem) {
+  for (const bool lift : {true, false}) {
+    Mower m;
+    m.core.SetAlarmSettings(With({{"dock_lift", lift}}));
+    m.Run(AlarmPart::kDockedS + 2);
+    m.hw.emergency_reason = kEmergencyLift;
+    m.Run(3);
+    m.core.SetAlarmHours(false);
+    m.Run(3);
+    m.core.OnPose(Mower::PoseAt(kDock.x - 40));
+    m.Run(3);
+    EXPECT_EQ(m.core.Alarm().state(), AlarmState::kTaken) << lift;
+  }
+}
+
+TEST(AlarmSettings, TheSirenSoundsFromTakenForItsTime) {
+  Garden m;
+  m.core.SetAlarmSettings(With({{"siren", true}, {"siren_seconds", 30}}));
+  m.Stand();
+  m.Lift(true);
+  m.Run(5);
+  EXPECT_FALSE(m.core.Alarm().siren());
+  m.At(Outside(5));
+  for (int i = 0; i < 20 && !m.Alarmed(); ++i) m.Run(1);
+  ASSERT_TRUE(m.core.Alarm().siren());
+  m.Run(29);
+  EXPECT_TRUE(m.core.Alarm().siren());
+  const uint64_t before = m.core.Alarm().version();
+  m.Run(1);
+  EXPECT_FALSE(m.core.Alarm().siren());
+  EXPECT_GT(m.core.Alarm().version(), before);
+  EXPECT_TRUE(m.Alarmed());
+}
+
+TEST(AlarmSettings, TheSirenEndsWithTheAlarmOrItsSetting) {
+  const std::vector<std::function<void(Garden&)>> ends = {
+      [](Garden& m) { m.core.ClearAlarm(); }, [](Garden& m) { m.core.PauseAlarm(600, m.t); },
+      [](Garden& m) { m.core.SetAlarmSettings(With({{"siren", false}})); },
+      [](Garden& m) { m.core.SetAlarmSettings(With({{"siren", true}, {"enabled", false}})); }};
+  for (const auto& end : ends) {
+    Garden m;
+    m.core.SetAlarmSettings(With({{"siren", true}}));
+    m.Stand();
+    m.Lift(true);
+    m.At(Outside(5));
+    m.Run(12);
+    ASSERT_TRUE(m.core.Alarm().siren());
+    end(m);
+    EXPECT_FALSE(m.core.Alarm().siren());
+  }
+  // Without the setting it stays silent, and moved on the station has none.
+  Garden quiet;
+  quiet.Stand();
+  quiet.Lift(true);
+  quiet.At(Outside(5));
+  quiet.Run(12);
+  EXPECT_TRUE(quiet.Alarmed());
+  EXPECT_FALSE(quiet.core.Alarm().siren());
+  Mower docked;
+  docked.core.SetAlarmSettings(With({{"siren", true}}));
+  docked.Run(AlarmPart::kDockedS + 2);
+  docked.hw.emergency_reason = kEmergencyLift;
+  docked.Run(3);
+  EXPECT_EQ(docked.core.Alarm().state(), AlarmState::kMoved);
+  EXPECT_FALSE(docked.core.Alarm().siren());
+}
+
+TEST(AlarmSettings, TakesWhatFitsAllOrNothing) {
+  AlarmSettings settings;
+  std::string field, reason;
+  EXPECT_TRUE(settings.Take({{"distance", 5}, {"hours", {{"mode", "time"}, {"from", "21:30"}, {"to", "06:00"}}}},
+                            &field, &reason));
+  EXPECT_EQ(settings.distance, 5);
+  EXPECT_EQ(settings.ToJson()["hours"], json({{"mode", "time"}, {"from", "21:30"}, {"to", "06:00"}}));
+  EXPECT_TRUE(settings.garden);
+  const json before = settings.ToJson();
+  // What it says of itself it takes again.
+  EXPECT_TRUE(settings.Take(before, &field, &reason)) << field << " " << reason;
+  EXPECT_EQ(settings.ToJson(), before);
+  const std::vector<std::pair<json, std::string>> bad = {
+      {{{"garden", false}, {"distance", 0.5}}, "distance"},
+      {{{"garden_minutes", 61}}, "garden_minutes"},
+      {{{"siren_seconds", 601}}, "siren_seconds"},
+      {{{"pause_minutes", 5}}, "pause_minutes"},
+      {{{"enabled", 1}}, "enabled"},
+      {{{"loud", true}}, "loud"},
+      {{{"hours", {{"mode", "never"}}}}, "hours"},
+      {{{"hours", {{"mode", "time"}, {"from", "21:30"}}}}, "hours.to"},
+      {{{"hours", {{"mode", "time"}, {"from", "21:30"}, {"to", "21:30"}}}}, "hours.to"},
+      {json::array(), ""}};
+  for (const auto& [change, at] : bad) {
+    EXPECT_FALSE(settings.Take(change, &field, &reason)) << change;
+    EXPECT_EQ(field, at) << change;
+    EXPECT_FALSE(reason.empty()) << change;
+    EXPECT_EQ(settings.ToJson(), before) << change;
+  }
+}
+
+TEST(AlarmSettings, WithoutAClockOrAPlaceItWatches) {
+  AlarmSettings settings;
+  std::string field, reason;
+  mowbite_time::QuietState state;
+  EXPECT_TRUE(settings.Watches(state));
+  ASSERT_TRUE(settings.Take({{"hours", {{"mode", "dark"}}}}, &field, &reason));
+  EXPECT_FALSE(settings.Watches(state));
+  state.now = true;
+  EXPECT_TRUE(settings.Watches(state));
+  for (const char* off : {"clock_unsafe", "no_datum"}) {
+    state = {};
+    state.off_reason = off;
+    EXPECT_TRUE(settings.Watches(state)) << off;
+  }
+}
+
+// A station 6 m outside of the areas: lifted there is not carried off, 3 m further is.
+TEST(AlarmSettings, AStationOutsideOfTheAreasIsNoWayCarried) {
+  Mower m;
+  m.core.SetAlarmSettings(With({{"dock_lift", false}, {"distance", 1}}));
+  const double edge = kDock.x - 6;
+  m.core.OnDrivableAreas({{{edge, -5}, {edge, 5}, {edge - 14, 5}, {edge - 14, -5}}}, {});
+  m.Run(AlarmPart::kDockedS + 2);
+  m.hw.emergency_reason = kEmergencyLift;
+  m.Run(5);
+  EXPECT_EQ(m.core.Alarm().state(), AlarmState::kNone);
+  PoseSnapshot carried = Mower::PoseAt(kDock.x + 3);
+  carried.position_accuracy = 2;
+  m.core.OnPose(carried);
+  m.Run(3);
+  EXPECT_EQ(m.core.Alarm().state(), AlarmState::kNone);
+  m.core.OnPose(Mower::PoseAt(kDock.x + 3));
+  m.Run(3);
+  EXPECT_EQ(m.core.Alarm().state(), AlarmState::kTaken);
+}
+
+TEST(AlarmSettings, EveryChangeAndPauseIsTold) {
+  Garden m;
+  const auto told = [&m] {
+    m.Collect();
+    return m.Count("ALARM_SETTINGS");
+  };
+  const auto last = [&m](const char* key) { return m.Of("ALARM_SETTINGS", key); };
+  m.core.RestoreAlarmSettings(With({{"distance", 4}}));
+  EXPECT_EQ(told(), 0);
+  m.core.SetAlarmSettings(With({{"distance", 4}}), "phone");
+  EXPECT_EQ(told(), 0);
+  m.core.SetAlarmSettings(With({{"garden", false}}), "phone");
+  EXPECT_EQ(told(), 1);
+  EXPECT_EQ(last("what"), "changed");
+  EXPECT_EQ(last("changed"), json({"garden", "distance"}));
+  EXPECT_EQ(last("client"), "phone");
+  m.core.SetAlarmSettings(With({{"enabled", false}}));
+  EXPECT_EQ(last("what"), "off");
+  m.core.SetAlarmSettings(With(json::object()));
+  EXPECT_EQ(last("what"), "on");
+  m.core.PauseAlarm(600, m.t, "phone");
+  EXPECT_EQ(last("what"), "paused");
+  EXPECT_EQ(last("seconds"), 600);
+  m.core.PauseAlarm(0, m.t);
+  EXPECT_EQ(last("what"), "resumed");
+  m.core.PauseAlarm(0, m.t);
+  EXPECT_EQ(told(), 5);
 }
 
 }  // namespace

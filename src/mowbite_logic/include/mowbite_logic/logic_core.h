@@ -133,6 +133,12 @@ class LogicCore {
   bool ClearAlarm(const std::string& client = "");
   // alarm.pause for seconds, of a client at now_s (monotonic).
   void PauseAlarm(double seconds, double now_s, const std::string& client = "");
+  // The saved settings of the alarm, at the start.
+  void RestoreAlarmSettings(const json& settings);
+  // alarm.settings.set of a client, with every field.
+  void SetAlarmSettings(const json& settings, const std::string& client = "");
+  // Whether the alarm is within the hours of its settings.
+  void SetAlarmHours(bool within);
   const AlarmPart& Alarm() const {
     return alarm_;
   }

@@ -63,6 +63,7 @@ class TestSound(unittest.TestCase):
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
         cls.tz_pub = cls.node.create_publisher(String, "schedule/tz", latched)
         cls.clock_pub = cls.node.create_publisher(ClockStatus, "time/clock", latched)
+        cls.alarm_pub = cls.node.create_publisher(String, "logic/alarm", latched)
         cls.lock = threading.Lock()
         cls.answers = {}
         cls.client = mqtt_connect("sound_probe", MQTT_PORT, cls.on_message, "rpc/response")
@@ -135,10 +136,11 @@ class TestSound(unittest.TestCase):
         for method in ("sound.play", "sound.stop", "sound.volume", "sound.upload", "sound.delete", "sound.set_quiet"):
             self.assertIn(method, methods)
         listed = self.rpc("sound.list")["result"]
-        self.assertEqual(len(listed["situations"]), 15)
+        self.assertEqual(len(listed["situations"]), 16)
         with_file = {s["name"]: s["file"]["source"] for s in listed["situations"] if s["file"]}
         # The vendor's, and the one the OS makes itself where the vendor has none.
-        self.assertEqual(with_file, {**{name: "vendor" for name in CODES}, "BACKWARDS_START": "os"})
+        self.assertEqual(with_file, {**{name: "vendor" for name in CODES}, "BACKWARDS_START": "os",
+                                     "SIREN": "os"})
         self.assertEqual(listed["volume"], 60)
         self.assertTrue(os.path.isfile(os.path.join(DATA_DIR, "sounds", "MOWING_START.wav")))
         # The first values after the start only set the scene.
@@ -199,6 +201,26 @@ class TestSound(unittest.TestCase):
         time.sleep(1.5)
         self.assertFalse(any(l["situation"] == "MOWING_COMPLETE" and l["event"] == "start"
                              for l in self.played()[before + 1:]))
+        self.publish_status()
+        self.publish_state()
+
+    def test_3a_the_siren_of_the_alarm(self):
+        before = len(self.played())
+        self.alarm_pub.publish(String(data=json.dumps({"state": "taken", "siren": True})))
+        end = time.time() + 4.5
+        while time.time() < end:
+            self.publish_status(True, LIFT)
+            time.sleep(0.1)
+        starts = [l for l in self.played()[before:] if l["event"] == "start" and l["situation"] == "SIREN"]
+        self.assertGreaterEqual(len(starts), 3)
+        self.assertEqual((starts[0]["gain"], starts[0]["rate"]), (1.0, 16000))
+        self.alarm_pub.publish(String(data=json.dumps({"state": "taken", "siren": False})))
+        time.sleep(0.5)
+        before = len(self.played())
+        for _ in range(20):
+            self.publish_status(True, LIFT)
+            time.sleep(0.1)
+        self.assertFalse([l for l in self.played()[before:] if l["event"] == "start"])
         self.publish_status()
         self.publish_state()
 

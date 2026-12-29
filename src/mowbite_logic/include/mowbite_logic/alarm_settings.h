@@ -1,0 +1,41 @@
+#ifndef MOWBITE_LOGIC_ALARM_SETTINGS_H
+#define MOWBITE_LOGIC_ALARM_SETTINGS_H
+
+#include <optional>
+#include <string>
+
+#include "mowbite_logic/reasons.h"
+#include "mowbite_time/quiet.h"
+
+namespace mowbite_logic {
+
+// What the user chose for the alarm: alarm.settings.get and .set, <data_dir>/params/alarm.json; the ranges are those of
+// the catalog.
+struct AlarmSettings {
+  bool enabled = true;
+  bool dock = true;
+  // Lifting or moving it on the station raises moved; else nothing before taken.
+  bool dock_lift = true;
+  bool garden = true;
+  int garden_minutes = 5;
+  // m outside of the drivable areas.
+  double distance = 2;
+  int pause_minutes = 60;
+  bool siren = false;
+  int siren_seconds = 60;
+  // When it watches; never here is always there.
+  mowbite_time::QuietTime hours;
+
+  json ToJson() const;
+  // The fields of change over these; false with the field and the reason of the first that does not fit, then nothing
+  // is taken.
+  bool Take(const json& change, std::string* field, std::string* reason);
+  // Those of ToJson again, nothing when one does not fit.
+  static std::optional<AlarmSettings> Read(const json& saved);
+  // Whether it watches with this state of hours. Without a safe clock, or the place for the sun, it does.
+  bool Watches(const mowbite_time::QuietState& state) const;
+};
+
+}  // namespace mowbite_logic
+
+#endif  // MOWBITE_LOGIC_ALARM_SETTINGS_H

@@ -538,6 +538,8 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoNames) {
     logic.Call<&L::TakeEffects>();
     ASSERT_TRUE(logic.Call<&L::ClearAlarm>("anna-phone"));
     logic.Call<&L::PauseAlarm>(600.0, 100.0, "anna-pause");
+    logic.Call<&L::RestoreAlarmSettings>(nlohmann::ordered_json{{"siren", true}});
+    logic.Call<&L::SetAlarmSettings>(nlohmann::ordered_json{{"enabled", false}}, "anna-tv");
     logic.Call<&L::CalibrationStart>(std::vector<mowbite_logic::Reason>{}, "anna-tablet", 100.0);
     logic.Call<&L::Command>("mowing.start", nlohmann::json{{"client", "anna-watch"}}, mowbite_logic::Reason());
     logic.Call<&L::TakeEffects>();
@@ -583,7 +585,8 @@ TEST_F(CoreReplay, AnonymizedCopyHasNoNames) {
       << error;
   const std::string before = Unpacked(runs[0]);
   const std::string after = Unpacked(copy);
-  for (const char* text : {"Behind Anna", "\"k\": \"Anna\"", "anna-phone", "anna-pause", "anna-tablet", "anna-watch",
+  for (const char* text : {"Behind Anna", "\"k\": \"Anna\"", "anna-phone", "anna-pause", "anna-tablet", "anna-tv",
+                           "anna-watch",
                            "Anna Refused", "Anna's roses", "Anna's beds", "Anna's hedge", "Anna's plan", "Anna's lawn",
                            "51.1234567, 7.7654321", "51.1234999", "7.7654999"}) {
     EXPECT_NE(before.find(text), std::string::npos) << text;

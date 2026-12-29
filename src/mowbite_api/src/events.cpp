@@ -3190,15 +3190,20 @@ const std::vector<EventEntry>& Events() {
       Event("ALARM", "logic",
             "The alarm of a mower moved or carried off while it stood: after a minute on the docking station "
             "moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from "
-            "the station or more than 2 m outside of the drivable areas. In the garden taken at once, by the lift "
-            "sensor or turning wheels and a position outside of the areas for 10 s. It stays over a restart until "
-            "alarm.clear or alarm.pause (state none, reason CLEARED)",
+            "the station or outside of the drivable areas by more than distance of alarm.settings. In the garden taken "
+            "at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. It stays over "
+            "a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED)",
             Rated(true, {Text("state", "The alarm now", true, {"none", "moved", "taken"}),
                          Nullable(Integer("since", "unix s",
                                           "When it began, null without a safe clock then and with none", true))}),
             {R("LIFTED", "warning", "user"), R("LEFT_DOCK", "warning", "user"), R("FAR_FROM_DOCK", "error", "user"),
              R("OUTSIDE_AREAS", "error", "user"), R("CLEARED", "info", "auto")},
             "warning", "user"),
+      Event("ALARM_SETTINGS", "logic", "Someone changed settings of the alarm, or paused it or ended the pause",
+            Notice({Text("what", "changed, off or on (enabled), paused or resumed (alarm.pause)", true,
+                         {"changed", "off", "on", "paused", "resumed"}),
+                    List("changed", "The fields of alarm.settings with another value now, not with alarm.pause", false),
+                    Integer("seconds", "s", "How long, with paused")})),
       Event("CHARGING_SLOW", "logic",
             "On the docking station a charge current flows, but below the one that confirms charging (a battery "
             "charged gently: deep discharged or cold); once per stay until DOCKED, CHARGING_LOST once it stops",

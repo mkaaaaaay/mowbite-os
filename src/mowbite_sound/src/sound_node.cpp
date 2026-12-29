@@ -406,6 +406,10 @@ class SoundNode : public rclcpp::Node {
           if (msg->topic != "events/json") return;
           service_.OnEvent(Json::parse(msg->payload, nullptr, false), MonotonicSeconds());
         });
+    alarm_sub_ = create_subscription<std_msgs::msg::String>(
+        "logic/alarm", LatchedQos(1), [this](std_msgs::msg::String::ConstSharedPtr msg) {
+          service_.OnAlarm(Json::parse(msg->data, nullptr, false), MonotonicSeconds());
+        });
     hold_sub_ = create_subscription<std_msgs::msg::Int64>(
         "logic/hold", LatchedQos(1), [this](std_msgs::msg::Int64::ConstSharedPtr msg) { service_.SetHold(msg->data); });
     quiet_source_ = std::make_unique<mowbite_time::QuietSource>(
@@ -637,6 +641,7 @@ class SoundNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr status_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr hold_sub_;
   std::unique_ptr<mowbite_time::QuietSource> quiet_source_;
   std::unique_ptr<mowbite_watch::Attached> watch_;

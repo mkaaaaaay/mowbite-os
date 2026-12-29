@@ -491,11 +491,34 @@ void SoundService::OnState(const std::string& state, const std::string& sub_stat
 
 void SoundService::OnDriverEmergency(bool emergency, uint32_t bits, double now) {
   UpdateEmergency(&driver_, emergency, bits, now);
+  SoundSiren(now);
+}
+
+void SoundService::OnAlarm(const Json& alarm, double now) {
+  const bool on = alarm.is_object() && alarm.value("siren", Json()) == true;
+  if (on == siren_at_.has_value()) return;
+  if (on) {
+    siren_at_ = now;
+    siren_end_ = now + kSirenMaxS;
+    SoundSiren(now);
+  } else {
+    siren_at_.reset();
+    sink_->Stop();
+  }
+}
+
+void SoundService::SoundSiren(double now) {
+  if (!siren_at_ || now < *siren_at_ || now >= siren_end_ || !MayPlay()) return;
+  const SoundFile* file = Active("SIREN");
+  const double gain = Gain(100);
+  sink_->Play(file ? CueOf("SIREN", gain, true) : Cue{"SIREN", "", gain, true, ""});
+  siren_at_ = now + (file ? file->seconds : AlarmTone().Seconds());
 }
 
 void SoundService::OnRobotState(const std::string& state, bool emergency, uint32_t bits, bool charging,
                                 double battery, double now, const std::string& sub_state) {
   UpdateEmergency(&robot_, emergency, bits, now);
+  SoundSiren(now);
   if (!state_from_events_) {
     state_ = state;
     sub_state_ = sub_state;

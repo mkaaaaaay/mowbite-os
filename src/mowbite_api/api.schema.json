@@ -182,6 +182,10 @@
           ],
           "x-unit": "unix s"
         },
+        "siren": {
+          "description": "Whether the siren is to sound now",
+          "type": "boolean"
+        },
         "state": {
           "description": "none, moved or taken",
           "enum": [
@@ -209,6 +213,7 @@
         "limit",
         "watch",
         "paused_until",
+        "siren",
         "position"
       ],
       "type": "object"
@@ -222,7 +227,7 @@
           "type": "string"
         },
         "seconds": {
-          "description": "s, at most 3600, which it is without it too; 0 watches again at once",
+          "description": "s, at most 43200; pause_minutes of alarm.settings without it; 0 watches again at once",
           "type": "integer"
         }
       },
@@ -249,6 +254,290 @@
       "required": [
         "seconds",
         "paused_until"
+      ],
+      "type": "object"
+    },
+    "alarm.settings.get.params": {
+      "description": "The params of alarm.settings.get: None",
+      "type": "object"
+    },
+    "alarm.settings.get.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.settings.get: The settings",
+      "properties": {
+        "distance": {
+          "description": "How far outside of the drivable areas it is taken. 2 without",
+          "maximum": 30.0,
+          "minimum": 1.0,
+          "type": "number",
+          "x-unit": "m"
+        },
+        "dock": {
+          "description": "On the docking station. true without",
+          "type": "boolean"
+        },
+        "dock_lift": {
+          "description": "Lifted or moved on the station raises moved; false: nothing before taken, once it is carried off. true without",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "Whether there is an alarm at all; false ends one that stands. true without",
+          "type": "boolean"
+        },
+        "garden": {
+          "description": "Where it stands in the garden. true without",
+          "type": "boolean"
+        },
+        "garden_minutes": {
+          "description": "How long it stands in the garden until it is watched; where its own drive ended at once. 5 without",
+          "maximum": 60.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "hours": {
+          "additionalProperties": false,
+          "description": "When it watches; without a safe clock or, with dark, a datum always",
+          "properties": {
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "always; time: from from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "always",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from; before from: over midnight; else 07:00 without",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "pause_minutes": {
+          "description": "How long alarm.pause takes without seconds. 60 without",
+          "maximum": 720.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "siren": {
+          "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
+          "type": "boolean"
+        },
+        "siren_seconds": {
+          "description": "How long the siren sounds unless the alarm ends before. 60 without",
+          "maximum": 600.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "s"
+        }
+      },
+      "required": [
+        "enabled",
+        "dock",
+        "dock_lift",
+        "garden",
+        "garden_minutes",
+        "distance",
+        "pause_minutes",
+        "siren",
+        "siren_seconds",
+        "hours"
+      ],
+      "type": "object"
+    },
+    "alarm.settings.set.params": {
+      "additionalProperties": false,
+      "description": "The params of alarm.settings.set: What changes; a field left out stays",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "distance": {
+          "description": "How far outside of the drivable areas it is taken. 2 without",
+          "maximum": 30.0,
+          "minimum": 1.0,
+          "type": "number",
+          "x-unit": "m"
+        },
+        "dock": {
+          "description": "On the docking station. true without",
+          "type": "boolean"
+        },
+        "dock_lift": {
+          "description": "Lifted or moved on the station raises moved; false: nothing before taken, once it is carried off. true without",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "Whether there is an alarm at all; false ends one that stands. true without",
+          "type": "boolean"
+        },
+        "garden": {
+          "description": "Where it stands in the garden. true without",
+          "type": "boolean"
+        },
+        "garden_minutes": {
+          "description": "How long it stands in the garden until it is watched; where its own drive ended at once. 5 without",
+          "maximum": 60.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "hours": {
+          "additionalProperties": false,
+          "description": "When it watches; without a safe clock or, with dark, a datum always",
+          "properties": {
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "always; time: from from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "always",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from; before from: over midnight; else 07:00 without",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode"
+          ],
+          "type": "object"
+        },
+        "pause_minutes": {
+          "description": "How long alarm.pause takes without seconds. 60 without",
+          "maximum": 720.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "siren": {
+          "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
+          "type": "boolean"
+        },
+        "siren_seconds": {
+          "description": "How long the siren sounds unless the alarm ends before. 60 without",
+          "maximum": 600.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "s"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "alarm.settings.set.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.settings.set: The settings now",
+      "properties": {
+        "distance": {
+          "description": "How far outside of the drivable areas it is taken. 2 without",
+          "maximum": 30.0,
+          "minimum": 1.0,
+          "type": "number",
+          "x-unit": "m"
+        },
+        "dock": {
+          "description": "On the docking station. true without",
+          "type": "boolean"
+        },
+        "dock_lift": {
+          "description": "Lifted or moved on the station raises moved; false: nothing before taken, once it is carried off. true without",
+          "type": "boolean"
+        },
+        "enabled": {
+          "description": "Whether there is an alarm at all; false ends one that stands. true without",
+          "type": "boolean"
+        },
+        "garden": {
+          "description": "Where it stands in the garden. true without",
+          "type": "boolean"
+        },
+        "garden_minutes": {
+          "description": "How long it stands in the garden until it is watched; where its own drive ended at once. 5 without",
+          "maximum": 60.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "hours": {
+          "additionalProperties": false,
+          "description": "When it watches; without a safe clock or, with dark, a datum always",
+          "properties": {
+            "from": {
+              "description": "HH:MM in the time zone of the schedule; needed with mode time, else 22:00 without",
+              "type": "string"
+            },
+            "mode": {
+              "description": "always; time: from from to to; dark: from sunset to sunrise at the datum of the map",
+              "enum": [
+                "always",
+                "time",
+                "dark"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "description": "HH:MM, not the same as from; before from: over midnight; else 07:00 without",
+              "type": "string"
+            }
+          },
+          "required": [
+            "mode",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "pause_minutes": {
+          "description": "How long alarm.pause takes without seconds. 60 without",
+          "maximum": 720.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "siren": {
+          "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
+          "type": "boolean"
+        },
+        "siren_seconds": {
+          "description": "How long the siren sounds unless the alarm ends before. 60 without",
+          "maximum": 600.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "s"
+        }
+      },
+      "required": [
+        "enabled",
+        "dock",
+        "dock_lift",
+        "garden",
+        "garden_minutes",
+        "distance",
+        "pause_minutes",
+        "siren",
+        "siren_seconds",
+        "hours"
       ],
       "type": "object"
     },
@@ -1386,6 +1675,9 @@
           "$ref": "#/$defs/event.ALARM"
         },
         {
+          "$ref": "#/$defs/event.ALARM_SETTINGS"
+        },
+        {
           "$ref": "#/$defs/event.CHARGING_SLOW"
         },
         {
@@ -1518,7 +1810,7 @@
     },
     "event.ALARM": {
       "additionalProperties": false,
-      "description": "The alarm of a mower moved or carried off while it stood: after a minute on the docking station moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from the station or more than 2 m outside of the drivable areas. In the garden taken at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. It stays over a restart until alarm.clear or alarm.pause (state none, reason CLEARED)",
+      "description": "The alarm of a mower moved or carried off while it stood: after a minute on the docking station moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from the station or outside of the drivable areas by more than distance of alarm.settings. In the garden taken at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. It stays over a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED)",
       "properties": {
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
@@ -1632,6 +1924,101 @@
         "state",
         "since",
         "reason",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "logic"
+    },
+    "event.ALARM_SETTINGS": {
+      "additionalProperties": false,
+      "description": "Someone changed settings of the alarm, or paused it or ended the pause",
+      "properties": {
+        "changed": {
+          "description": "The fields of alarm.settings with another value now, not with alarm.pause",
+          "type": "array"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "The job of mowing it belongs to",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "seconds": {
+          "description": "How long, with paused",
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "session_id": {
+          "description": "The session of the logic since its start",
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "schedule while a run of the schedule lasts, from its start until the mower is idle again; an event with a source of its own names that instead",
+          "enum": [
+            "schedule"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "ALARM_SETTINGS",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "what": {
+          "description": "changed, off or on (enabled), paused or resumed (alarm.pause)",
+          "enum": [
+            "changed",
+            "off",
+            "on",
+            "paused",
+            "resumed"
+          ],
+          "type": "string"
+        },
+        "x": {
+          "description": "Where the mower was, east of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        },
+        "y": {
+          "description": "Where the mower was, north of the datum of the map",
+          "type": "number",
+          "x-unit": "m"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "x",
+        "y",
+        "what",
         "severity",
         "resume"
       ],
@@ -12019,6 +12406,7 @@
               "DOCKING_RETRY",
               "DOCKING_FAILED",
               "ALARM",
+              "ALARM_SETTINGS",
               "CHARGING_SLOW",
               "CHARGING_LOST",
               "DOCK_RECORDED",
@@ -21825,7 +22213,8 @@
             "EMERGENCY",
             "LIFT_TRIGGERED",
             "SCHEDULE_START",
-            "BACKWARDS_START"
+            "BACKWARDS_START",
+            "SIREN"
           ],
           "type": "string"
         }
@@ -22070,7 +22459,8 @@
                   "EMERGENCY",
                   "LIFT_TRIGGERED",
                   "SCHEDULE_START",
-                  "BACKWARDS_START"
+                  "BACKWARDS_START",
+                  "SIREN"
                 ],
                 "type": "string"
               }
@@ -22169,7 +22559,8 @@
             "EMERGENCY",
             "LIFT_TRIGGERED",
             "SCHEDULE_START",
-            "BACKWARDS_START"
+            "BACKWARDS_START",
+            "SIREN"
           ],
           "type": "string"
         }
@@ -22456,7 +22847,8 @@
             "EMERGENCY",
             "LIFT_TRIGGERED",
             "SCHEDULE_START",
-            "BACKWARDS_START"
+            "BACKWARDS_START",
+            "SIREN"
           ],
           "type": "string"
         }
@@ -33531,11 +33923,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:150",
+  "$id": "urn:mowbite-os:api:151",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 150,
+  "x-api": 151,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -34332,6 +34724,22 @@
       "offered": "",
       "params": "#/$defs/alarm.pause.params",
       "result": "#/$defs/alarm.pause.result"
+    },
+    "alarm.settings.get": {
+      "description": "What the user chose for the alarm",
+      "home_only": false,
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/alarm.settings.get.params",
+      "result": "#/$defs/alarm.settings.get.result"
+    },
+    "alarm.settings.set": {
+      "description": "Changes settings of the alarm, all or nothing, in every state of the mower: -32602 with data {field, reason}, -32004 while an update holds the mower. Whether a message about the alarm comes to the phone is up to notify.set",
+      "home_only": false,
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/alarm.settings.set.params",
+      "result": "#/$defs/alarm.settings.set.result"
     },
     "calibration.abort": {
       "description": "Stops the calibration drive where the mower is",

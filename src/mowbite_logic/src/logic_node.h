@@ -92,6 +92,7 @@
 #include "mowbite_logic/new_defaults.h"
 #include "mowbite_logic/rest_stops.h"
 #include "mowbite_logic/station_keep_out.h"
+#include "mowbite_time/quiet_source.h"
 #include "mowbite_watch/attach.h"
 #include "mowbite_watch/tick_gap.h"
 
@@ -287,6 +288,11 @@ class LogicNode : public rclcpp::Node {
   void OnAlarmGet(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmClear(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmPause(const mowbite_msgs::msg::RpcRequest& request);
+  void OnAlarmSettingsGet(const mowbite_msgs::msg::RpcRequest& request);
+  void OnAlarmSettingsSet(const mowbite_msgs::msg::RpcRequest& request);
+  void LoadAlarmSettings();
+  void SaveAlarmSettings();
+  void SetAlarmHours(const mowbite_time::QuietState& state);
   static bool Ours(const mowbite_api::Command& command);
   void PublishRpcMethods();
   void OnCalibrationStatus(const mowbite_msgs::msg::CalibrationStatus& msg);
@@ -559,6 +565,14 @@ class LogicNode : public rclcpp::Node {
   // frame of gps/datum and the last pose (x, y, accuracy m, monotonic s) for its position on logic/alarm, the text last
   // published there.
   std::string alarm_path_;
+  // alarm.settings and params/alarm.json (empty without data_dir), whether its last write failed; the hours at the
+  // facts they need, and what of them the core has.
+  AlarmSettings alarm_settings_;
+  std::string alarm_settings_path_;
+  std::atomic<bool> alarm_settings_failed_{false};
+  std::unique_ptr<mowbite_time::QuietSource> alarm_hours_;
+  mowbite_time::QuietClock alarm_clock_;
+  bool alarm_within_hours_ = true;
   uint64_t alarm_saved_ = 0;
   std::atomic<bool> alarm_failed_{false};
   std::optional<mowbite_gnss::LocalFrame> frame_;
