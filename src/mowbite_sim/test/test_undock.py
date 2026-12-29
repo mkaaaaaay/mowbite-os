@@ -19,12 +19,14 @@ import time
 import unittest
 
 import rclpy
-from mowbite_msgs.msg import HardwareStatus, MapStatus, MqttPublish, RobotPose, RobotState
+from mowbite_msgs.msg import (HardwareStatus, MapStatus, MqttPublish, RobotPose, RobotState, RpcError, RpcRequest,
+                              RpcResponse)
 from mowbite_msgs.srv import DriveTo, ReplaceMap
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, SimProbe, host_packets, last_time, moving, sim_description, sim_files  # noqa: E402
+from sim_common import (LATCHED, SimProbe, host_packets, last_time, moving, sim_description, sim_files,  # noqa: E402
+                        wait_until)
 
 WORK = tempfile.mkdtemp(prefix="mowbite_undock_")
 STATE, FLAGS, RX, DATA = sim_files(WORK)
@@ -77,7 +79,10 @@ class Probe(SimProbe):
         self.node.create_subscription(RobotState, "bridge/robot_state", self._set("robot"), 10)
         self.node.create_subscription(HardwareStatus, "hw/status", self._set("hw"), 10)
         self.node.create_subscription(MqttPublish, "bridge/publish", self._publish, 100)
+        self.node.create_subscription(RpcResponse, "bridge/rpc/response", self._response, 10)
+        self.node.create_subscription(RpcError, "bridge/rpc/error", self._error, 10)
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
+        self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.drive_to = self.node.create_client(DriveTo, "logic/drive_to")
         self.start()
@@ -230,7 +235,7 @@ class TestUndock(unittest.TestCase):
         self.assertEqual(p.rpc("undocking.start", ask), {"result": {"state": "IDLE", "sub_state": ""}})
         self.assertTrue(p.wait(lambda: p.robot.current_state == "UNDOCKING", 30), p.events)
         self.assertEqual(p.rpc("undocking.abort", {"client": "test"})["result"]["state"], "UNDOCKING")
-        self.assertTrue(p.wait(lambda: p.rpc("system.hold", {})["result"]["leave"]["step"] == "failed", 5))
+        self.assertTrue(wait_until(lambda: p.rpc("system.hold", {})["result"]["leave"]["step"] == "failed", 5))
         answer = p.rpc("system.hold", {})["result"]
         self.assertEqual((answer["leave"]["reason"], answer["hold_until"]), ("STOPPED", 0), answer)
         self.assertFalse(os.path.exists(hold))
@@ -245,7 +250,7 @@ class TestUndock(unittest.TestCase):
         self.assert_still(before)
         self.assertIsNotNone(p.event(since, "STATE", 20, state="UNDOCKING"), p.events[since:])
         p.rpc("undocking.abort", {"client": "test"})
-        self.assertTrue(p.wait(lambda: p.rpc("system.hold", {})["result"]["leave"]["step"] == "failed", 5))
+        self.assertTrue(wait_until(lambda: p.rpc("system.hold", {})["result"]["leave"]["step"] == "failed", 5))
         # Another one is dropped while it is still announced.
         p.put_on_the_station()
         since, before = len(p.events), p.truth()
