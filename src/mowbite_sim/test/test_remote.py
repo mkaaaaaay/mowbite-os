@@ -219,3 +219,31 @@ class TestRemote(unittest.TestCase):
         self.assertIsNone(p.event(since, "STATE", 2), p.events[since:])
         self.assertEqual(self.away("system.info")["result"]["version"],
                          self.broker.rpc("system.info", rid="info")["result"]["version"])
+
+    def test_06_the_live_view(self):
+        def live(topic, since):
+            return [json.loads(p) for top, p in self.broker.msgs[since:] if top == topic]
+        self.assertFalse([top for top, _ in self.broker.msgs if top.startswith("live/")], "nobody asked")
+        since = len(self.broker.msgs)
+        self.assertEqual(self.broker.rpc("live.subscribe", {"rate": 20}, rid="live")["result"],
+                         {"topic": "live/json", "rate": 20, "expires_s": 10})
+        self.assertEqual(self.away("live.subscribe", {"rate": 20})["result"],
+                         {"topic": "live/remote/json", "rate": 5, "expires_s": 10})
+        time.sleep(4.0)
+        home, away = live("live/json", since), live("live/remote/json", since)
+        self.assertTrue(60 <= len(home) <= 90, len(home))
+        self.assertTrue(14 <= len(away) <= 23, len(away))
+        for messages in (home, away):
+            self.assertTrue(all(b["t"] >= a["t"] for a, b in zip(messages, messages[1:])))
+            last = messages[-1]
+            self.assertEqual(set(last), {"t", "x", "y", "heading", "speed", "nose_up_deg", "left_up_deg", "accel",
+                                         "wheel_left", "wheel_right"})
+            self.assertLess(abs(last["t"] - time.time()), 2.0, last)
+            self.assertLess(math.hypot(last["x"] - self.probe.pose.x, last["y"] - self.probe.pose.y), 0.05, last)
+            self.assertLess(max(abs(last["nose_up_deg"]), abs(last["left_up_deg"]), abs(last["speed"])), 1.0, last)
+            self.assertLess(max(abs(last["wheel_left"]), abs(last["wheel_right"])), 0.05, last)
+            self.assertLess(abs(last["accel"] - 1.0), 0.2, last)
+        time.sleep(7.0)
+        since = len(self.broker.msgs)
+        time.sleep(1.0)
+        self.assertEqual(live("live/json", since) + live("live/remote/json", since), [], "after its end")

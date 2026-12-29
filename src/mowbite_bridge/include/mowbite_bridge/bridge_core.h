@@ -219,6 +219,10 @@ class BridgeCore {
 
   // A method answered in the bridge; it may throw RpcFailure, or std::invalid_argument for -32602.
   void AddLocalMethod(const std::string& name, LocalMethod method);
+  // For a local method while it runs: whether it was asked for over rpc/remote.
+  bool AskedFromAway() const {
+    return asked_from_away_;
+  }
   // Gets every event that goes to events/json, for the history and the track.
   void SetEventSink(EventSink sink);
 
@@ -284,6 +288,8 @@ class BridgeCore {
   void OnStopAnswer(const std::string& client, const std::optional<StopAnswer>& answer, double t);
   // position/json, from the node's timer.
   void SendPosition(double x, double y, double heading, const PoseAttributes& attributes);
+  // What came due of the live view (live.h).
+  void SendLive(const std::string& topic, const std::string& payload);
 
   Outbox Take();
 
@@ -394,6 +400,7 @@ class BridgeCore {
   std::map<std::string, std::string> sensor_provider_;
   std::map<std::string, int> missed_;
   std::map<std::string, LocalMethod> local_;
+  bool asked_from_away_ = false;
   EventSink sink_;
   ParamTable params_;
   WarnLog warnings_;

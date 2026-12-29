@@ -12,8 +12,8 @@ using SteadyTime = std::chrono::steady_clock::time_point;
 // How hard the mower is shaken, in g from the raw acceleration of the IMU: 1 at rest. Only shown, nothing acts on it.
 class ShockMeter {
  public:
-  // An acceleration in m/s²; one that is not finite is dropped.
-  void Add(double x, double y, double z);
+  // An acceleration in m/s², its length in g as the answer; one that is not finite is dropped.
+  std::optional<double> Add(double x, double y, double z);
   // The highest since the last call; none without a sample since then.
   std::optional<double> Take();
 

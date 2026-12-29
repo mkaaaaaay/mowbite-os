@@ -492,6 +492,7 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
         SendReply(to, ResultReplyOfJson(call.id, CatalogText()));
         return;
       }
+      asked_from_away_ = to.remote;
       try {
         SendResult(to, call.id, ResultReply(call.id, local_.at(call.method)(call.params)));
       } catch (const RpcFailure& e) {
@@ -787,6 +788,10 @@ void BridgeCore::OnLog(double t, int level, std::string_view node, std::string_v
 
 void BridgeCore::SendPosition(double x, double y, double heading, const PoseAttributes& attributes) {
   Guard("position", [&] { Send("position/json", PositionText(x, y, heading, attributes), false); });
+}
+
+void BridgeCore::SendLive(const std::string& topic, const std::string& payload) {
+  Guard("live", [&] { Send(topic, payload, false); });
 }
 
 Outbox BridgeCore::Take() {

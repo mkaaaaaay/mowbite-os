@@ -154,6 +154,7 @@
   "light.preview",
   "light.reset",
   "light.set_profile",
+  "live.subscribe",
   "logs.recent",
   "map.area_properties",
   "map.replace",

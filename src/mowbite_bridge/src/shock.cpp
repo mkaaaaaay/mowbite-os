@@ -13,11 +13,12 @@ constexpr std::chrono::seconds kMaxStateGap{3};
 
 }  // namespace
 
-void ShockMeter::Add(double x, double y, double z) {
+std::optional<double> ShockMeter::Add(double x, double y, double z) {
   const double g = std::hypot(x, y, z) / kGravity;
-  if (!std::isfinite(g)) return;
+  if (!std::isfinite(g)) return std::nullopt;
   latest_ = std::max(latest_.value_or(g), g);
   since_state_ = std::max(since_state_.value_or(g), g);
+  return g;
 }
 
 std::optional<double> ShockMeter::Take() {

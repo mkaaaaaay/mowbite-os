@@ -23,7 +23,8 @@ from launch_ros.actions import Node
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 
-from mowbite_msgs.msg import RobotState, RpcMethods, RpcRequest, RpcResponse
+from geometry_msgs.msg import TwistStamped
+from mowbite_msgs.msg import HardwareCapabilities, RobotState, RpcMethods, RpcRequest, RpcResponse
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 
@@ -125,6 +126,8 @@ class EchoNode(SimProbe):
         self.response = self.node.create_publisher(RpcResponse, "/a/bridge/rpc/response", 100)
         self.imu = self.node.create_publisher(Imu, "/a/imu/data", qos_profile_sensor_data)
         self.state = self.node.create_publisher(RobotState, "/a/bridge/robot_state", 10)
+        self.capabilities = self.node.create_publisher(HardwareCapabilities, "/a/hw/capabilities", HISTORY)
+        self.wheels = self.node.create_publisher(TwistStamped, "/a/hw/wheel_odom", 10)
         self.node.create_subscription(RpcRequest, "/a/bridge/rpc/request", self._request, 100)
         self.start()
 
@@ -136,8 +139,14 @@ class EchoNode(SimProbe):
     def second(self, g, **state):
         for i in range(50):
             m = Imu()
+            # As an IMU without an orientation of its own says it.
+            m.orientation_covariance[0] = -1.0
             m.linear_acceleration.z = 9.80665 * (g if i == 25 else 1.0)
             self.imu.publish(m)
+            # 0.2 m/s in a turn to the left.
+            turn = TwistStamped()
+            turn.twist.linear.x, turn.twist.angular.z = 0.2, 0.5
+            self.wheels.publish(turn)
             if i % 10 == 0:
                 self.state.publish(RobotState(**state))
             time.sleep(0.02)
@@ -231,6 +240,37 @@ class TestBridgeMqtt5(unittest.TestCase):
             infos = [p for t, p, _ in self.listener.got if t == "sensor_infos/json"]
         info = {i["sensor_id"]: i for i in json.loads(infos[-1])}
         self.assertEqual([info[i]["unit"] for i in ("accel", "accel_peak")], ["g", "g"])
+
+    def test_1_the_live_view_goes_without_a_position_and_ends(self):
+        def live():
+            with self.listener.lock:
+                return [json.loads(p) for t, p, _ in self.listener.got if t == "live/json"]
+        self.assertIn("live.subscribe", self.methods_of(self.old))
+        self.echo.second(1.0)
+        self.assertEqual(live(), [], "nobody asked")
+        ask(self.old, "live.subscribe", "live", params={"rate": 20})
+        got = wait_for(lambda: answers(self.old, "live"))
+        self.assertTrue(got, "no answer to live.subscribe")
+        asked = time.monotonic()
+        self.assertEqual(got[0][1]["result"], {"topic": "live/json", "rate": 20, "expires_s": 10})
+        self.echo.second(2.0)
+        self.assertFalse({"wheel_left", "wheel_right"} & set().union(*live()), "no distance of the wheels yet")
+        self.echo.capabilities.publish(HardwareCapabilities(wheel_distance=0.4))
+        self.echo.second(2.0)
+        seen = live()
+        self.assertEqual((seen[-1].get("wheel_left"), seen[-1].get("wheel_right")), (0.1, 0.3), seen[-1])
+        self.assertGreater(len(seen), 25)
+        self.assertLessEqual(len(seen), 50)
+        # On level ground by its gravity alone, two shocks of 2 g, and nothing of a position or a speed.
+        self.assertEqual(sum(m.get("accel") == 2.0 for m in seen), 2, seen)
+        self.assertEqual((seen[-1]["nose_up_deg"], seen[-1]["left_up_deg"]), (0, 0), seen[-1])
+        self.assertFalse({"x", "y", "heading", "speed"} & set().union(*seen), seen[-1])
+        time.sleep(max(0.0, asked + 10.5 - time.monotonic()))
+        ended = len(live())
+        self.echo.second(1.0)
+        self.assertEqual(len(live()), ended, "after its end")
+        ask(self.old, "live.subscribe", "none", params={"rate": 0})
+        self.assertEqual(wait_for(lambda: answers(self.old, "none"))[0][1]["error"]["code"], -32602)
 
     def test_2_answer_only_to_the_response_topic_with_correlation(self):
         correlation = b"\x00\x01corr\xff"

@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include <geometry_msgs/msg/twist.hpp>
+#include <geometry_msgs/msg/twist_stamped.hpp>
 #include <mqtt/async_client.h>
 #include <rcl_interfaces/msg/log.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -36,10 +37,12 @@
 #include "mowbite_bridge/event_builder.h"
 #include "mowbite_bridge/event_log.h"
 #include "mowbite_bridge/inbox.h"
+#include "mowbite_bridge/live.h"
 #include "mowbite_bridge/pose_window.h"
 #include "mowbite_bridge/shock.h"
 #include "mowbite_bridge/system_stats.h"
 #include "mowbite_bridge/track.h"
+#include "mowbite_localization/tilt.h"
 #include "mowbite_msgs/msg/action_list.hpp"
 #include "mowbite_msgs/msg/hardware_capabilities.hpp"
 #include "mowbite_msgs/msg/mqtt_publish.hpp"
@@ -81,6 +84,7 @@ constexpr char kSensorInfoTopic[] = "bridge/sensor_info";
 constexpr char kSensorValueTopic[] = "bridge/sensor_value";
 constexpr char kCpuSensor[] = "cpu_percent";
 constexpr auto kShockPeriod = 1s;
+constexpr auto kLivePeriod = std::chrono::milliseconds(1000 / kLiveRate);
 constexpr char kAccelSensor[] = "accel";
 constexpr char kAccelPeakSensor[] = "accel_peak";
 constexpr char kActionsTopic[] = "bridge/actions";
@@ -91,6 +95,10 @@ constexpr std::size_t kMaxKeyBytes = 128;
 constexpr char kRestartNote[] = "container_exit.json";
 // Left by the start of the stack after it took data_dir back for an older image.
 constexpr char kRollbackNote[] = "data_rollback.json";
+
+double SteadyNow() {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 
 double WallNow() {
   return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -302,6 +310,12 @@ class BridgeNode : public rclcpp::Node {
       sources.data = data_dir_;
       return SystemStats(sources, cpu_use_.percent());
     });
+    core_.AddLocalMethod("live.subscribe", [this](const Json& p) {
+      std::lock_guard<std::mutex> lock(motion_mutex_);
+      const Json answer = live_.Subscribe(p, core_.AskedFromAway(), SteadyNow());
+      live_timer_->reset();
+      return answer;
+    });
     core_.Start(WallNow());
 
     action_pub_ = create_publisher<std_msgs::msg::String>("bridge/action", 10);
@@ -314,7 +328,7 @@ class BridgeNode : public rclcpp::Node {
 
     Subscribe<msg::RobotState>("bridge/robot_state", rclcpp::QoS(10), [this](const msg::RobotState& m) {
       core_.OnRobotState(View(m));
-      std::lock_guard<std::mutex> shock_lock(shock_mutex_);
+      std::lock_guard<std::mutex> motion_lock(motion_mutex_);
       shock_.OnState(m.job_id, DrivesItself(m), std::chrono::steady_clock::now());
     });
     Subscribe<msg::ReasonChange>("bridge/reason_change", rclcpp::QoS(50), [this](const msg::ReasonChange& m) {
@@ -339,7 +353,13 @@ class BridgeNode : public rclcpp::Node {
                                      core_.OnActions(m.node_prefix, items, provider);
                                    });
     Subscribe<std_msgs::msg::String>("bridge/params", Latched(50),
-                                     [this](const std_msgs::msg::String& m) { core_.OnParams(m.data); });
+                                     [this](const std_msgs::msg::String& m) {
+                                       core_.OnParams(m.data);
+                                       const std::optional<LiveTilt> mounting = MountingOf(m.data);
+                                       if (!mounting) return;
+                                       std::lock_guard<std::mutex> lock(motion_mutex_);
+                                       imu_mounting_ = {mounting->roll, mounting->pitch};
+                                     });
     Subscribe<msg::MqttPublish>("bridge/publish", rclcpp::QoS(100), [this](const msg::MqttPublish& m) {
       core_.OnPublish(m.topic, m.payload, m.retain);
     });
@@ -356,6 +376,9 @@ class BridgeNode : public rclcpp::Node {
     Subscribe<msg::RobotPose>("localization/pose", rclcpp::QoS(10), [this](const msg::RobotPose& m) {
       const PlanePose pose{m.x, m.y, m.heading};
       if (std::isfinite(pose.x) && std::isfinite(pose.y) && std::isfinite(pose.heading)) window_.Add(pose);
+      std::lock_guard<std::mutex> lock(motion_mutex_);
+      live_.AddPose({m.x, m.y, m.heading, m.heading_valid, m.position_accuracy, m.speed},
+                    rclcpp::Time(m.header.stamp).seconds(), SteadyNow());
     });
     Subscribe<std_msgs::msg::String>("map/json", Latched(1),
                                      [this](const std_msgs::msg::String& m) { core_.OnMap(m.data); });
@@ -365,7 +388,15 @@ class BridgeNode : public rclcpp::Node {
                        BladeHeight(m.blade_height_control, m.blade_height_min_mm, m.blade_height_max_mm,
                                    m.blade_height_default_mm),
                        Board(m.board, m.board_variant));
+      std::lock_guard<std::mutex> lock(motion_mutex_);
+      wheel_distance_ = m.wheel_distance;
     });
+    Subscribe<geometry_msgs::msg::TwistStamped>(
+        "hw/wheel_odom", rclcpp::QoS(10), [this](const geometry_msgs::msg::TwistStamped& m) {
+          std::lock_guard<std::mutex> lock(motion_mutex_);
+          if (!(wheel_distance_ > 0)) return;
+          live_.AddWheels(WheelsOf(m.twist.linear.x, m.twist.angular.z, wheel_distance_), SteadyNow());
+        });
     Subscribe<std_msgs::msg::String>("logic/setting_notices", Latched(1), [this](const std_msgs::msg::String& m) {
       core_.OnSettingNotices(m.data);
     });
@@ -410,11 +441,11 @@ class BridgeNode : public rclcpp::Node {
     cpu_timer_ = create_wall_timer(kCpuPeriod, [this] { Locked("cpu", [&] { SampleCpu(); }); });
     // Every sample counts, so without the lock of the core and with room for a stall of the bridge.
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-        "imu/data", rclcpp::SensorDataQoS().keep_last(200), [this](const sensor_msgs::msg::Imu& m) {
-          std::lock_guard<std::mutex> lock(shock_mutex_);
-          shock_.Add(m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z);
-        });
+        "imu/data", rclcpp::SensorDataQoS().keep_last(200), [this](const sensor_msgs::msg::Imu& m) { OnImu(m); });
     shock_timer_ = create_wall_timer(kShockPeriod, [this] { SendShock(); });
+    // Runs only while someone looks.
+    live_timer_ = create_wall_timer(kLivePeriod, [this] { SendLive(); });
+    live_timer_->cancel();
     restart_timer_ = create_wall_timer(kRestartNoteDelay, [this] {
       restart_timer_->cancel();
       ReportRestart();
@@ -541,12 +572,47 @@ class BridgeNode : public rclcpp::Node {
     if (cpu_use_.percent()) SendSensor(kCpuSensor, *cpu_use_.percent());
   }
 
+  void OnImu(const sensor_msgs::msg::Imu& m) {
+    const auto& a = m.linear_acceleration;
+    const double now = SteadyNow();
+    std::lock_guard<std::mutex> lock(motion_mutex_);
+    const std::optional<double> accel = shock_.Add(a.x, a.y, a.z);
+    // As the localization takes it: from the orientation of the IMU, else from its gravity.
+    std::optional<Eigen::Vector3d> gravity;
+    if (m.orientation_covariance[0] >= 0) {
+      const auto& q = m.orientation;
+      gravity = mowbite_localization::GravityFromOrientation(q.x, q.y, q.z, q.w);
+    } else if (accel) {
+      gravity = gravity_filter_.Add(now, Eigen::Vector3d(a.x, a.y, a.z));
+    }
+    std::optional<LiveTilt> tilt;
+    if (gravity) {
+      const mowbite_localization::Tilt level = mowbite_localization::TiltFromGravity(*gravity, imu_mounting_);
+      tilt = LiveTilt{level.roll, level.pitch};
+    }
+    live_.AddImu(accel, tilt, rclcpp::Time(m.header.stamp).seconds(), now);
+  }
+
+  void SendLive() {
+    std::vector<LiveMessage> due;
+    {
+      std::lock_guard<std::mutex> lock(motion_mutex_);
+      const double now = SteadyNow();
+      due = live_.Tick(now);
+      if (!live_.Active(now)) live_timer_->cancel();
+    }
+    if (due.empty()) return;
+    Locked("live", [&] {
+      for (const LiveMessage& m : due) core_.SendLive(m.topic, m.payload);
+    });
+  }
+
   // Shown only by a mower whose IMU sends.
   void SendShock() {
     std::optional<double> highest;
     std::optional<double> peak;
     {
-      std::lock_guard<std::mutex> lock(shock_mutex_);
+      std::lock_guard<std::mutex> lock(motion_mutex_);
       highest = shock_.Take();
       peak = shock_.peak();
     }
@@ -905,8 +971,15 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::Publisher<msg::SensorValue>::SharedPtr sensor_value_pub_;
   rclcpp::TimerBase::SharedPtr cpu_timer_;
   CpuUse cpu_use_;
-  std::mutex shock_mutex_;
+  // For what the samples of the IMU go into; taken after mutex_, never before it.
+  std::mutex motion_mutex_;
   ShockMeter shock_;
+  LiveView live_;
+  mowbite_localization::Tilt imu_mounting_;
+  mowbite_localization::GravityFilter gravity_filter_;
+  // m, of hw/capabilities.
+  double wheel_distance_ = 0;
+  rclcpp::TimerBase::SharedPtr live_timer_;
   bool shock_shown_ = false;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::TimerBase::SharedPtr shock_timer_;

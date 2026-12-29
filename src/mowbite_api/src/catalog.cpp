@@ -1392,6 +1392,22 @@ const std::vector<Method>& Methods() {
        List("result", "Days as YYYYMMDD, newest first", Type::kString), ""},
       {"events.history.delete", "mowbite_bridge", "Deletes the events of one day, without a day of all",
        Object("params", "None for every day", {Text("date", "The day as YYYYMMDD", false)}, false), Deleted(), ""},
+      {"live.subscribe", "mowbite_bridge",
+       "How the mower stands and moves, many times a second, for a picture of it: for showing only, nothing may decide "
+       "by it. Comes on topic, not retained, QoS 0, for expires_s from now; ask again before that, there is nothing to "
+       "take back. Everyone on a topic gets the highest rate asked for there. A message is an object with t (unix s of "
+       "the sample) and what is known at that moment, a value that is not is left out, never 0: x, y and heading as in "
+       "position/json (x and y only while they are good to 0.5 m), speed (m/s, negative backwards), nose_up_deg, "
+       "left_up_deg, accel (g, the highest since the message before on this topic, 1 at rest), wheel_left and "
+       "wheel_right (m/s each drive wheel turns with, negative backwards; more than the mower drives where it slips). "
+       "Without any but the wheels no message comes",
+       Object("params", "Optional",
+              {Integer("rate", "Messages a second wanted, 1 to 20; 10 without it, from away 5 at most", false)}, false),
+       Object("result", "Where they come",
+              {Text("topic", "The topic, without a prefix", true, {"live/json", "live/remote/json"}),
+               Number("rate", "1/s", "What this subscription gets, at most the one asked for"),
+               Integer("expires_s", "s until they end")}),
+       ""},
       {"position.history", "mowbite_bridge", "The track of a job of mowing",
        Object("params", "None for the current job", {Text("job_id", "The job", false)}, false),
        Object("result", "The track, or error for an unknown job",
@@ -2846,6 +2862,7 @@ std::string NodeOf(const std::string& method) {
 const std::vector<std::string>& ReadableTopics() {
   static const std::vector<std::string> topics = {
       "actions/json",           "capabilities/json",        "events/json",             "keep_out/json",
+      "live/json",              "live/remote/json",
       "map/json",               "map_overlay/json",         "params/json",             "position/json",
       "robot_state/json",       "sensor_infos/json",        "sensors/#",               "setup/json",
       "version/json",           "mowbite/bridge/status",    "mowbite/hold",            "mowbite/host/firmware",

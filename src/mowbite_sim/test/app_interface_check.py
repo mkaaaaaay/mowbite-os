@@ -400,6 +400,9 @@ if offers("logs.recent"):
     r = rpc("logs.recent", {"level": "WARN"}, "9")
     check("logs.recent answers", r is not None and isinstance(r.get("result"), list),
           f'{len((r or {}).get("result", []))} entries')
+if offers("live.subscribe"):
+    r = (rpc("live.subscribe", {"rate": 1}, "live") or {}).get("result", {})
+    check("live.subscribe", (r.get("topic"), r.get("rate"), r.get("expires_s")) == ("live/json", 1, 10), json.dumps(r))
 if offers("map.area_properties"):
     r = rpc("map.area_properties", None, "4")
     expected = ["name", "type", "active", "mowable", "angle", "outline_count", "outline_overlap_count", "outline_offset"]
