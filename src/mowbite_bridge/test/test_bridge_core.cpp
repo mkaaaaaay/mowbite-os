@@ -425,7 +425,7 @@ TEST_F(Core, MethodsOfTheHostAreLimitedInNumberAndLength) {
   const Json methods = Call(core_, "rpc.methods")["result"];
   EXPECT_EQ(std::count_if(methods.begin(), methods.end(),
                           [](const Json& m) { return m.get<std::string>().rfind("update.", 0) == 0; }),
-            32);
+            64);
   EXPECT_EQ(std::find(methods.begin(), methods.end(), names[0]), methods.end());
 }
 
@@ -1816,6 +1816,23 @@ TEST_F(Core, FromAwayNoAnswerGoesAnywhereElse) {
     ASSERT_EQ(sent.size(), 1u) << topic;
     EXPECT_EQ(sent.begin()->first, "rpc/remote/app-1/response") << topic;
     EXPECT_EQ(sent.begin()->second["error"]["data"]["reason"], "RESPONSE_TOPIC") << topic;
+  }
+}
+
+// The host answers update.* and host.* itself: the bridge stays silent for each, also for the last of a full list.
+TEST_F(Core, KnowsEveryMethodOfTheHost) {
+  std::vector<std::string> own, listed;
+  for (const auto& method : mowbite_api::Methods()) {
+    if (method.node != "mowbite_host") continue;
+    (method.name.rfind("firmware.", 0) == 0 ? listed : own).push_back(method.name);
+  }
+  listed.insert(listed.end(), own.begin(), own.end());
+  core_.OnMqtt("mowbite/host/status", Json{{"online", true}, {"methods", listed}}.dump(), true);
+  core_.Take();
+  for (const auto& name : own) {
+    const Json request = {{"jsonrpc", "2.0"}, {"method", name}, {"id", 1}};
+    core_.OnMqtt("rpc/request", request.dump(), false);
+    EXPECT_TRUE(Sent(core_.Take()).empty()) << name;
   }
 }
 

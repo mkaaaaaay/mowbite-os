@@ -26,8 +26,9 @@ constexpr int kRefusedProtocol5 = 0x84;
 constexpr char kEventsTopic[] = "events/json";
 constexpr char kCatalogMethod[] = "system.api";
 constexpr std::size_t kMaxDataDepth = 64;
-// The host offers a handful of methods: more, or longer names, would only bloat rpc.methods and METHODS_CHANGED.
-constexpr std::size_t kMaxHostMethods = 32;
+// Well above what a mower with a modem lists, as one past the limit is answered as unknown. More, or longer names,
+// would only bloat rpc.methods and METHODS_CHANGED.
+constexpr std::size_t kMaxHostMethods = 64;
 constexpr std::size_t kMaxMethodBytes = 64;
 constexpr double kNulLogPeriodS = 60;
 // s from the answer at rest to the emergency of that stop: one for the start (mowbite_safety), the rest for its way.
