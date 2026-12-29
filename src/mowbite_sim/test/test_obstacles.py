@@ -309,14 +309,18 @@ class TestObstacles(unittest.TestCase):
             listed = self.result("vision.obstacles.list")["obstacles"]
             return next((entry for entry in listed if entry["kind"] == "UNKNOWN"), None)
 
+        # The first sight may still have the pose from before the turn.
+        def in_its_place():
+            entry = lump()
+            return entry if entry and math.hypot(entry["x"] - LUMP[0], entry["y"] - LUMP[1]) < 0.2 else None
+
         def in_way():
             entry = lump()
             return entry if entry["action"] == "would_stop" else None
         before = self.mark()
         self.turn(-math.pi / 2)
-        entry = wait_until(lump, 15.0)
-        self.assertIsNotNone(entry, "the thing is not listed")
-        self.assertLess(math.hypot(entry["x"] - LUMP[0], entry["y"] - LUMP[1]), 0.2, entry)
+        entry = wait_until(in_its_place, 15.0)
+        self.assertIsNotNone(entry, f"the thing is not listed in its place: {lump()}")
         self.assertEqual((entry["class"], entry["action"]), ("", "seen"))
         status = self.status_where(lambda s: any(t.kind == "UNKNOWN" and t.confirmed for t in s.tracks))
         self.assertFalse(status.stop or status.slow, status)
