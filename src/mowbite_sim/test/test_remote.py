@@ -207,6 +207,9 @@ class TestRemote(unittest.TestCase):
         since = self.assert_announced("mowing.abort", "PAUSED")
         self.assertIsNotNone(p.event(since, "STATE", 15, state="DOCKING"), p.events[since:])
         self.assertTrue(p.wait(lambda: p.robot.current_state == "IDLE" and p.hw.dock_contact, 240), p.events[since:])
+        # Its event comes on another topic, else it falls into the next test.
+        self.assertTrue(p.wait(lambda: [e["state"] for e in p.events if e["type"] == "STATE"][-1] == "IDLE", 5),
+                        p.events[since:])
 
     def test_05_what_needs_someone_at_the_mower(self):
         p = self.probe
