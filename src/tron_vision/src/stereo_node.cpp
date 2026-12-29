@@ -27,11 +27,12 @@ constexpr double kReportPeriod = 1.0;
 constexpr double kWatchLimit = 2.0;
 constexpr auto kFailedWait = std::chrono::milliseconds(200);
 constexpr double kListenRetryS = 5.0;
-// Values of the parameter model: the vendor's model of the files, the own one with its values under own., or the
-// vendor's with the own one beside it, which only reports.
+// Values of the parameter model: the vendor's model of the files, the own one with its values under own., the vendor's
+// with the own one beside it, which only reports, or both, where persons and animals of either are obstacles.
 constexpr char kVendor[] = "vendor";
 constexpr char kOwn[] = "own";
 constexpr char kShadow[] = "shadow";
+constexpr char kBoth[] = "both";
 constexpr int64_t kMaxShadowPhotoMb = 200;
 
 std::string StateText(const StereoStatus& status) {
@@ -69,8 +70,9 @@ void ReadModel(rclcpp::Node& node, const std::string& prefix, ObstacleConfig& co
 }
 
 // The own model beside the vendor's: its model, classes and score_threshold under own., its NPU core and the limit of
-// its photos (MB, 0 off) under shadow.
-void ReadShadow(rclcpp::Node& node, ShadowConfig& shadow) {
+// its photos (MB, 0 off) under shadow. Where it counts, photos and lines on what the two see differently only with a
+// limit in the files.
+void ReadShadow(rclcpp::Node& node, bool counts, ShadowConfig& shadow) {
   ObstacleConfig own;
   ReadModel(node, std::string(kOwn) + ".", own);
   shadow.model_path = own.model_path;
@@ -80,14 +82,16 @@ void ReadShadow(rclcpp::Node& node, ShadowConfig& shadow) {
   shadow.kinds = own.kinds;
   shadow.npu_core =
       static_cast<int>(node.declare_parameter("shadow.npu_core", static_cast<int64_t>(shadow.npu_core)));
-  const int64_t photo_mb = node.declare_parameter("shadow.photo_max_mb", int64_t{50});
+  const int64_t photo_mb = node.declare_parameter("shadow.photo_max_mb", int64_t{counts ? 0 : 50});
   if (photo_mb < 0 || photo_mb > kMaxShadowPhotoMb) {
     RCLCPP_WARN(node.get_logger(), "No photos of the own model: shadow.photo_max_mb is not within 0..%ld",
                 static_cast<long>(kMaxShadowPhotoMb));
   } else {
     shadow.photos.max_bytes = static_cast<size_t>(photo_mb) << 20;
   }
-  if (shadow.model_path.empty()) RCLCPP_WARN(node.get_logger(), "model shadow without own.model_path: no own model");
+  shadow.counts = counts;
+  shadow.tell = !counts || shadow.photos.max_bytes > 0;
+  if (shadow.model_path.empty()) RCLCPP_WARN(node.get_logger(), "No own model beside the vendor's: no own.model_path");
 }
 
 // The parameters of the obstacles; what is missing goes to not_set_up.
@@ -95,12 +99,12 @@ void ReadObstacleConfig(rclcpp::Node& node, ObstacleConfig& config) {
   config.library_path = node.declare_parameter("library_path", config.library_path);
   config.npu_core = static_cast<int>(node.declare_parameter("npu_core", static_cast<int64_t>(config.npu_core)));
   const std::string model = node.declare_parameter("model", std::string(kVendor));
-  if (model != kVendor && model != kOwn && model != kShadow) {
-    RCLCPP_WARN(node.get_logger(), "model %s is neither %s, %s nor %s: the obstacles take the vendor's",
-                model.c_str(), kVendor, kOwn, kShadow);
+  if (model != kVendor && model != kOwn && model != kShadow && model != kBoth) {
+    RCLCPP_WARN(node.get_logger(), "model %s is neither %s, %s, %s nor %s: the obstacles take the vendor's",
+                model.c_str(), kVendor, kOwn, kShadow, kBoth);
   }
   ReadModel(node, model == kOwn ? std::string(kOwn) + "." : "", config);
-  if (model == kShadow) ReadShadow(node, config.shadow);
+  if (model == kShadow || model == kBoth) ReadShadow(node, model == kBoth, config.shadow);
   config.find_shapes = node.declare_parameter("find_shapes", config.find_shapes);
   config.shape.min_height = node.declare_parameter("shape_min_height", config.shape.min_height);
   config.rate = node.declare_parameter("obstacle_rate", config.rate);
@@ -444,7 +448,8 @@ void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   if (report.reason == SightReason::kNone) {
     char rate[48];
     std::snprintf(rate, sizeof(rate), " (%.1f/s, %.0f ms)", core.rate, core.infer_ms);
-    reported_obstacles_ = core.last + rate + (core.shape.empty() ? "" : "; shapes " + core.shape);
+    reported_obstacles_ = core.last + rate + (core.shape.empty() ? "" : "; shapes " + core.shape) +
+                          (core.second_off.empty() ? "" : "; own model off: " + core.second_off);
   } else {
     reported_obstacles_ = ObstacleReasonName(report.reason) + ": " + report.detail;
   }

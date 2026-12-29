@@ -93,7 +93,7 @@ struct ObstacleConfig {
   double photo_interval_s = 1.0;
   size_t photo_max_bytes = 100 * 1024;
   int photo_quality = 85;
-  // A second model that only reports beside this one; off while its model_path is empty.
+  // A second model beside this one; off while its model_path is empty.
   ShadowConfig shadow;
   // Also tells what stands out of the ground without a name.
   bool find_shapes = false;
@@ -174,6 +174,8 @@ struct ObstacleStatus {
   // The same on the shapes, empty without them; `late` counts the reports that did not wait for theirs.
   std::string shape;
   uint64_t late = 0;
+  // Why a second model that counts is off, empty while it is not.
+  std::string second_off;
   // Where the calibration came from, after Load: the file or "factory <path>".
   std::string calibration;
   int exit_code = kExitNone;
@@ -212,6 +214,9 @@ class ObstacleCore : public FrameSink {
     return status_;
   }
   ObstacleKind KindOf(const std::string& class_name) const;
+  // One thing both models have a place for is one obstacle: true when the find of the second is one of the first
+  // `by_main` obstacles, which then has the nearer place, the larger radius and the higher score of the two.
+  static bool SameThing(const FoundObstacle& second, size_t by_main, std::vector<FoundObstacle>& obstacles);
   // The lines of the second model for the log since the last call.
   std::vector<std::string> TakeShadowLines();
 
@@ -226,10 +231,13 @@ class ObstacleCore : public FrameSink {
   };
 
   bool CheckWorker(double now);
-  // What the model saw in a frame by kind, with the scores of Analyse and before placing.
-  SeenKinds Seen(const std::vector<Detection>& detections) const;
-  // Whether the model saw a box of a person class, placed or not.
-  bool Analyse(const std::vector<Detection>& detections, ObstacleReport& report);
+  // What the model saw in a frame with at least the score of its kind.
+  std::vector<ModelFind> FindsOf(const std::vector<Detection>& detections) const;
+  // Whether the report still waits for the second model.
+  bool WaitsForSecond(double now) const;
+  // Whether a model saw a person, placed or not. The finds of the main model go into the report, then those of the
+  // second where it counts.
+  bool Analyse(const std::vector<ModelFind>& finds, ObstacleReport& report);
   Placing Locate(const Detection& d, const StereoPair& pair, FoundObstacle& found) const;
   // The directions of a box by the rays of its sides and its middle at half its height, kept inside the view; the
   // whole view where none of them has a ray.
@@ -262,6 +270,13 @@ class ObstacleCore : public FrameSink {
   SightCheck sight_;
   Job job_;
   bool busy_ = false;
+  // The finds of the main model on the frame of the job until the report, and when they came.
+  std::optional<std::vector<ModelFind>> finds_;
+  double finds_at_ = 0.0;
+  // Where the second model saw persons and animals in its last result, without those too far for the report, and
+  // whether it saw a person at any distance.
+  std::vector<UnplacedSight> second_seen_;
+  bool second_person_ = false;
   // Counts the starts of the camera; a result of an earlier one is dropped.
   uint64_t epoch_ = 0;
   bool capturing_ = false;

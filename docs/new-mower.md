@@ -1082,6 +1082,10 @@ An obstacle sensor must:
   2 m (`mowbite_obstacles::kNear`) and `view_range_max` such a one, placed by its ground position alone, goes into both
   `obstacles` and `unplaced`. Set `person` in every message whose frame shows a person at any distance: the OS then
   keeps no photo of that moment unless photos of persons are switched on.
+- **Two models on one picture:** Send one message per frame with the finds of both. Report a thing both see once, at the
+  nearer of the two places and with the higher score. Wait for the slower model only as long as the rate above holds;
+  where its result is missing for a frame, put the persons and animals it saw last into `unplaced`, so that a frame it
+  has not looked at does not clear them (Tron: `stereo_model` `both` in `platform_tron`).
 - **Things without a class:** Report what sticks out of the ground but has no class as `UNKNOWN`, never a second time
   what is already reported with one; a find counts wherever it lies. Set `shape_range_max` in every message to how far
   the sensor saw the ground in the way of the mower well enough to tell that nothing sticks out of it (0: it did not):

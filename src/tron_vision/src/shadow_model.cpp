@@ -71,6 +71,7 @@ ShadowModel::~ShadowModel() {
 void ShadowModel::Off(const std::string& why) {
   if (off_) return;
   off_ = true;
+  off_reason_ = why;
   lines_.push_back("Own model off: " + why);
 }
 
@@ -147,6 +148,10 @@ void ShadowModel::Offer(const std::vector<uint8_t>& frame, uint32_t line_bytes, 
   busy_taken_ = taken;
 }
 
+const std::vector<ModelFind>* ShadowModel::LivingIn(double taken) const {
+  return Running() && living_taken_ == taken ? &living_ : nullptr;
+}
+
 void ShadowModel::Main(double taken, const SeenKinds& seen) {
   if (!Running()) return;
   main_.push_back({taken, seen, nullptr});
@@ -170,10 +175,14 @@ void ShadowModel::Poll(double now) {
       }
       if (result.skipped.empty()) {
         Seen seen{busy_taken_, {}, busy_eye_};
+        living_.clear();
+        living_taken_ = busy_taken_;
         for (const Detection& d : result.detections) {
           const Detection box = ToSource(d, place_);
           const std::string name = box.class_id < names_.size() ? names_[box.class_id] : std::to_string(box.class_id);
-          seen.kinds.Add(config_.kinds.KindOf(name), box.score, name);
+          const ObstacleKind kind = config_.kinds.KindOf(name);
+          seen.kinds.Add(kind, box.score, name);
+          if (kind == ObstacleKind::kPerson || kind == ObstacleKind::kAnimal) living_.push_back({kind, name, box});
         }
         shadow_.push_back(std::move(seen));
         while (shadow_.size() > kKeptResults) shadow_.pop_front();
@@ -210,7 +219,7 @@ void ShadowModel::Compare(double now) {
       (by_main ? counts_.main_only : counts_.shadow_only)[k]++;
       differ += (differ.empty() ? "" : ", ") + std::string(kKindNames[k]);
     }
-    if (!differ.empty()) {
+    if (config_.tell && !differ.empty()) {
       if (now - last_line_ >= config_.line_interval_s) {
         lines_.push_back("Own model sees " + differ + " differently: vendor " + m->kinds.Text() + ", own " +
                          s->kinds.Text());
@@ -243,6 +252,7 @@ std::string ShadowModel::Summary() const {
             ", vendor only " + std::to_string(counts_.main_only[k]) + ", own only " +
             std::to_string(counts_.shadow_only[k]);
   }
+  if (config_.counts) text += "; reports without the own " + std::to_string(counts_.missed);
   return text;
 }
 

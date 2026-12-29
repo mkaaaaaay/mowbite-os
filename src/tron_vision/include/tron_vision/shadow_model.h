@@ -31,12 +31,26 @@ struct ShadowConfig {
   // Photos of frames the two models see differently, as JPEG of the left eye with both findings beside it, named by
   // the time of day so that they outlast a restart; off with max_bytes 0.
   RecordLimits photos{"/var/lib/mowbite-vision/shadow", 0, 14 * 86400.0, 10.0};
-  // At most one line per line_interval_s on a difference, and the counts once per summary_s.
+  // Whether its persons and animals count as obstacles beside those of the main model (LivingIn). Its objects never do:
+  // it has no class for the station and takes it for one.
+  bool counts = false;
+  // How long the obstacles wait for its run on their frame once the main model is done (s).
+  double wait_s = 0.1;
+  // A line and a photo where the two models differ, at most one line per line_interval_s; the counts once per
+  // summary_s.
+  bool tell = true;
   double line_interval_s = 10.0;
   double summary_s = 600.0;
   // Opening longer than load_limit_s, or a run longer than hang_s, turns the shadow off.
   double load_limit_s = 20.0;
   double hang_s = 6.0;
+};
+
+// What a model sees in a frame, its box in pixels of the left eye.
+struct ModelFind {
+  ObstacleKind kind = ObstacleKind::kObject;
+  std::string class_name;
+  Detection box;
 };
 
 // The best score a model gave each kind in one frame, 0 without, and its class.
@@ -57,12 +71,15 @@ struct ShadowCounts {
   std::array<uint64_t, 3> main_only{};
   std::array<uint64_t, 3> shadow_only{};
   std::array<uint64_t, 3> both{};
+  // Reports that went without it although it counts and runs.
+  uint64_t missed = 0;
 };
 
-// A second model beside the one of the obstacles that only reports: it looks at the frames that one looks at and
-// tells in log lines, counts and photos where the two see a person, an animal or an object differently. Nothing of it
-// reaches hw/obstacles. It never holds up the obstacles: it opens on a thread of its own, runs on its own NPU core,
-// skips a frame while busy, and turns itself off when it fails, hangs or cannot open.
+// A second model beside the one of the obstacles: it looks at the frames that one looks at and tells in log lines,
+// counts and photos where the two see a person, an animal or an object differently. With `counts` its persons and
+// animals are obstacles too, else nothing of it reaches hw/obstacles. It holds up the obstacles by wait_s at most: it
+// opens on a thread of its own, runs on its own NPU core, skips a frame while busy, and turns itself off when it fails,
+// hangs or cannot open.
 class ShadowModel {
  public:
   // `wall` is the time of day in s, for the names of the photos.
@@ -87,6 +104,20 @@ class ShadowModel {
   }
   bool Running() const {
     return worker_ != nullptr && !off_;
+  }
+  // Why it turned itself off, empty while it did not.
+  const std::string& OffReason() const {
+    return off_reason_;
+  }
+  // Whether its run on the frame taken at `taken` still goes on.
+  bool Pending(double taken) const {
+    return Running() && busy_ && busy_taken_ == taken;
+  }
+  // The persons and animals it saw in the frame taken at `taken`; null while it has no result of that frame.
+  const std::vector<ModelFind>* LivingIn(double taken) const;
+  // A report went without it.
+  void Missed() {
+    counts_.missed++;
   }
 
  private:
@@ -116,10 +147,14 @@ class ShadowModel {
   ModelLayout layout_;
   Placement place_;
   bool off_ = false;
+  std::string off_reason_;
   bool busy_ = false;
   double submitted_ = 0.0;
   double busy_taken_ = 0.0;
   std::shared_ptr<const std::vector<uint8_t>> busy_eye_;
+  // Of the last frame with a result.
+  std::vector<ModelFind> living_;
+  double living_taken_ = -1.0;
   std::deque<Seen> main_;
   std::deque<Seen> shadow_;
   ShadowCounts counts_;

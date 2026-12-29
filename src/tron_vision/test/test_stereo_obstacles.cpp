@@ -780,9 +780,28 @@ TEST(ObstacleCore, FindsAThingWithALandscapeYoloxModel) {
   EXPECT_NEAR(o.spot.y, 0.0, 0.08);
 }
 
+// Leaves out the hits of a class of the stand-in model while it lives; the model has to be loaded.
+class HiddenClass {
+ public:
+  explicit HiddenClass(int cls) {
+    Set(cls);
+  }
+  ~HiddenClass() {
+    Set(-1);
+  }
+  HiddenClass(const HiddenClass&) = delete;
+  HiddenClass& operator=(const HiddenClass&) = delete;
+  static void Set(int cls) {
+    const auto hide = test::Hook<void (*)(int)>("fake_hide_class");
+    ASSERT_NE(hide, nullptr);
+    hide(cls);
+  }
+};
+
 // The own model beside the vendor's on a scene with one block, both on the stand-in runtime.
 struct ShadowRig {
-  explicit ShadowRig(const std::string& own_model) : rig(HitFor(BoxOf(Stage(), kBlock), 0)) {
+  explicit ShadowRig(const std::string& own_model) : ShadowRig(own_model, HitFor(BoxOf(Stage(), kBlock), 0)) {}
+  ShadowRig(const std::string& own_model, const std::string& vendor_model) : rig(vendor_model) {
     rig.scene = Stage();
     ShadowConfig& own = rig.config.shadow;
     own.model_path = rig.tmp.Write("own.rknn", "yolox\nclasses 3\ninput 480 640 3\n" + own_model);
@@ -813,13 +832,46 @@ struct ShadowRig {
     return lines;
   }
 
+  // The own model counts; frames until it runs, then the report of one more.
+  ObstacleReport Both() {
+    rig.config.shadow.counts = true;
+    EXPECT_TRUE(rig.Core().Load());
+    for (int i = 0; i < 30 && !HasLine(rig.Core().TakeShadowLines(), "beside the obstacles"); ++i) Next();
+    return Next();
+  }
+  ObstacleReport Next() {
+    ObstacleReport report;
+    rig.clock += 0.25;
+    EXPECT_TRUE(rig.Analyse(report));
+    return report;
+  }
+  // A frame to the core and no look for its report.
+  void Frame() {
+    rig.frame[360 * 2560 + 2 * 330] ^= 1;
+    const CapturedFrame f{0, rig.frame.data(), rig.frame.size(), 2560, ++rig.sequence,
+                          static_cast<int64_t>(rig.clock * 1e6), -1};
+    rig.Core().OnFrame(f, rig.clock, {false, true});
+  }
+  static bool HasLine(const std::vector<std::string>& lines, const std::string& part) {
+    return std::any_of(lines.begin(), lines.end(),
+                       [&part](const auto& l) { return l.find(part) != std::string::npos; });
+  }
+  // A hit of the own model on the block, its box moved by dx and cut to `share` of its height from the top.
+  static std::string OwnHit(int cls, double score = 0.7, double dx = 0.0, double share = 1.0) {
+    PixelBox box = BoxOf(Stage(), kBlock);
+    box.x1 += dx;
+    box.x2 += dx;
+    box.y2 = box.y1 + share * (box.y2 - box.y1);
+    return HitFor(box, cls, score, true);
+  }
+
   static constexpr Block kBlock{1.5, 1.8, -0.15, 0.15, 0.4};
   test::TempDir photos;
   CoreRig rig;
 };
 
 bool HasLine(const std::vector<std::string>& lines, const std::string& part) {
-  return std::any_of(lines.begin(), lines.end(), [&part](const auto& l) { return l.find(part) != std::string::npos; });
+  return ShadowRig::HasLine(lines, part);
 }
 
 // Where only one model sees a kind: a line and a photo with both findings; the reports stay the vendor's.
@@ -851,6 +903,212 @@ TEST(ObstacleCore, AnOwnModelInTroubleLeavesTheObstaclesAlone) {
     EXPECT_TRUE(HasLine(lines, "Own model off: ")) << trouble;
     EXPECT_FALSE(HasLine(lines, "differently")) << trouble;
   }
+}
+
+// A person or an animal only the own model sees is an obstacle where it counts, and only there; its objects never are.
+TEST(BothModels, ThePersonsAndAnimalsOfTheOwnOneCount) {
+  for (const int cls : {0, 1, 2}) {
+    ShadowRig s(ShadowRig::OwnHit(cls), "");
+    const ObstacleReport report = s.Both();
+    EXPECT_EQ(report.person, cls == 0);
+    if (cls == 2) {
+      EXPECT_TRUE(report.obstacles.empty());
+      continue;
+    }
+    ASSERT_EQ(report.obstacles.size(), 1U) << cls;
+    const FoundObstacle& o = report.obstacles[0];
+    EXPECT_EQ(o.kind, cls == 0 ? ObstacleKind::kPerson : ObstacleKind::kAnimal);
+    EXPECT_EQ(o.class_name, cls == 0 ? "person" : "bird");
+    EXPECT_NEAR(o.score, 0.7, 0.01);
+    EXPECT_EQ(o.from, PositionFrom::kBoth);
+    EXPECT_GT(o.spot.x, 1.35);
+    EXPECT_LT(o.spot.x, 1.8);
+    EXPECT_NE(s.rig.Core().Status().last.find("own " + o.class_name + " 0.7"), std::string::npos);
+  }
+  // The own result is there before the first look for the report.
+  ShadowRig only_tells(ShadowRig::OwnHit(0), "");
+  only_tells.rig.pause = 50ms;
+  ASSERT_TRUE(only_tells.rig.Core().Load());
+  bool told = false;
+  for (int i = 0; i < 30 && !told; ++i) {
+    const ObstacleReport report = only_tells.Next();
+    EXPECT_TRUE(report.obstacles.empty());
+    EXPECT_FALSE(report.person);
+    told = HasLine(only_tells.rig.Core().TakeShadowLines(), "sees person differently");
+  }
+  EXPECT_TRUE(told);
+}
+
+// One person both see is one obstacle with the higher score of the two; another one beside them is a second.
+TEST(BothModels, OnePersonOfBothIsOneObstacle) {
+  for (const double score : {0.6, 0.98}) {
+    ShadowRig s(ShadowRig::OwnHit(0, score));
+    const ObstacleReport report = s.Both();
+    ASSERT_EQ(report.obstacles.size(), 1U) << score;
+    EXPECT_NEAR(report.obstacles[0].score, std::max(score, 0.9), 0.01);
+    EXPECT_TRUE(report.unplaced.empty());
+  }
+  ShadowRig apart(ShadowRig::OwnHit(0, 0.6, 150.0));
+  EXPECT_EQ(apart.Both().obstacles.size(), 2U);
+  // The animal of the one is not the person of the other.
+  ShadowRig other(ShadowRig::OwnHit(1, 0.6));
+  EXPECT_EQ(other.Both().obstacles.size(), 2U);
+}
+
+// Of two places for one thing the nearer counts, whichever model it is from.
+TEST(BothModels, TheNearerPlaceOfTheTwoCounts) {
+  FoundObstacle main;
+  main.kind = ObstacleKind::kPerson;
+  main.class_name = "person";
+  main.score = 0.4;
+  main.spot.x = 1.5;
+  main.radius = 0.3;
+  main.box = {100, 100, 200, 300};
+  FoundObstacle second = main;
+  second.score = 0.6;
+  second.spot.x = 1.2;
+  second.radius = 0.1;
+  second.box = {120, 200, 180, 300};
+  for (const bool swapped : {false, true}) {
+    std::vector<FoundObstacle> obstacles{swapped ? second : main};
+    ASSERT_TRUE(ObstacleCore::SameThing(swapped ? main : second, 1, obstacles));
+    ASSERT_EQ(obstacles.size(), 1U);
+    EXPECT_DOUBLE_EQ(obstacles[0].spot.x, 1.2);
+    EXPECT_DOUBLE_EQ(obstacles[0].score, 0.6);
+    EXPECT_DOUBLE_EQ(obstacles[0].radius, 0.3);
+  }
+  std::vector<FoundObstacle> obstacles{main};
+  // One behind the other in the same box are two.
+  second.spot.x = 1.0;
+  EXPECT_FALSE(ObstacleCore::SameThing(second, 1, obstacles));
+  EXPECT_DOUBLE_EQ(obstacles[0].spot.x, 1.5);
+  // Only the obstacles of the main model are asked.
+  second.spot.x = 1.5;
+  EXPECT_FALSE(ObstacleCore::SameThing(second, 0, obstacles));
+}
+
+// The report waits for an own model that takes a little longer, not for one that hangs. What that one saw last is not
+// seen free meanwhile, until it is off and the vendor's goes on alone.
+TEST(BothModels, TheReportWaitsForTheOwnOneOnlyShortly) {
+  ShadowRig slower("run_ms 40\n" + ShadowRig::OwnHit(0), "");
+  slower.rig.config.shadow.wait_s = 1.0;
+  slower.rig.config.late_s = 2.0;
+  EXPECT_EQ(slower.Both().obstacles.size(), 1U);
+  EXPECT_EQ(slower.Next().obstacles.size(), 1U);
+
+  // The first run is quick, the second hangs.
+  ShadowRig s("run_ms 3000\nslow_every 2\n" + ShadowRig::OwnHit(0), "");
+  s.rig.config.shadow.hang_s = 0.7;
+  s.rig.config.shadow.wait_s = 0.05;
+  s.rig.config.late_s = 2.0;
+  ObstacleReport report = s.Both();
+  for (int i = 0; i < 3 && !report.obstacles.empty(); ++i) report = s.Next();
+  ASSERT_TRUE(report.obstacles.empty());
+  EXPECT_LT(s.rig.clock - report.taken, 0.2);
+  ASSERT_EQ(report.unplaced.size(), 1U);
+  EXPECT_EQ(report.unplaced[0].kind, ObstacleKind::kPerson);
+  EXPECT_GT(report.unplaced[0].angle_left, 0.0);
+  EXPECT_LT(report.unplaced[0].angle_right, 0.0);
+  // No photo either that could show it.
+  EXPECT_TRUE(report.person);
+  EXPECT_TRUE(s.rig.Core().Status().second_off.empty());
+  for (int i = 0; i < 6 && s.rig.Core().Status().second_off.empty(); ++i) report = s.Next();
+  EXPECT_NE(s.rig.Core().Status().second_off.find("no result after"), std::string::npos);
+  report = s.Next();
+  EXPECT_TRUE(report.unplaced.empty());
+  EXPECT_FALSE(report.person);
+}
+
+// Too far to be told once, too far to be told again by a frame the own model has not looked at.
+TEST(BothModels, APersonTooFarIsNotToldAfterwardsEither) {
+  Scene scene;
+  Point2 foot;
+  ASSERT_TRUE(scene.Project({scene.mount.x + 6.0, 0.0, scene.ground_z}, foot));
+  const PixelBox far{foot.x - 15.0, foot.y - 60.0, foot.x + 15.0, foot.y};
+  ShadowRig s("run_ms 3000\nslow_every 2\n" + HitFor(far, 0, 0.7, true), "");
+  s.rig.scene = scene;
+  s.rig.config.shadow.hang_s = 0.7;
+  s.rig.config.shadow.wait_s = 0.05;
+  s.rig.config.late_s = 2.0;
+  ObstacleReport report = s.Both();
+  for (int i = 0; i < 3 && !report.person; ++i) report = s.Next();
+  int told = 0;
+  while (s.rig.Core().Status().second_off.empty() && told < 10) {
+    EXPECT_TRUE(report.person);
+    EXPECT_TRUE(report.obstacles.empty());
+    EXPECT_TRUE(report.unplaced.empty());
+    ++told;
+    report = s.Next();
+  }
+  // The one it saw it in and at least one it was not ready for.
+  EXPECT_GE(told, 2);
+  EXPECT_LT(told, 10);
+}
+
+// Gone in a frame the own model has looked at: the next one it is not ready for tells nothing of it.
+TEST(BothModels, APersonGoneIsNotToldAfterwards) {
+  ShadowRig s("run_ms 3000\nslow_every 4\n" + ShadowRig::OwnHit(0), "");
+  s.rig.config.shadow.hang_s = 0.7;
+  s.rig.config.shadow.wait_s = 0.05;
+  s.rig.config.late_s = 2.0;
+  ObstacleReport report = s.Both();
+  for (int i = 0; i < 3 && !report.person; ++i) report = s.Next();
+  ASSERT_TRUE(report.person);
+  const HiddenClass gone(0);
+  report = s.Next();
+  int told = 0;
+  while (s.rig.Core().Status().second_off.empty() && told < 10) {
+    EXPECT_FALSE(report.person);
+    EXPECT_TRUE(report.unplaced.empty());
+    ++told;
+    report = s.Next();
+  }
+  EXPECT_GE(told, 2);
+  EXPECT_LT(told, 10);
+}
+
+// However long the wait may last, the camera never counts as without sight for it.
+TEST(BothModels, TheWaitNeverTakesTheSight) {
+  ShadowRig s("run_ms 3000\nslow_every 2\n" + ShadowRig::OwnHit(0));
+  s.rig.config.shadow.wait_s = 5.0;
+  s.Both();
+  int reports = 0;
+  // Frames as the camera gives them, for 1.2 s of the clock; the own model hangs at the first it gets.
+  for (int i = 0; i < 40; ++i) {
+    s.Frame();
+    std::this_thread::sleep_for(20ms);
+    s.rig.clock += 0.03;
+    ObstacleReport report;
+    if (!s.rig.Core().Poll(s.rig.clock, s.rig.camera, report)) continue;
+    ASSERT_EQ(report.reason, SightReason::kNone) << report.detail;
+    EXPECT_EQ(report.obstacles.size(), 1U);
+    ++reports;
+  }
+  EXPECT_GE(reports, 3);
+}
+
+// A frame that comes while the report waits for the own model is not taken: the report is about its own frame.
+TEST(BothModels, AFrameMeanwhileDoesNotTakeThePlaceOfTheOneWaitedFor) {
+  ShadowRig s("run_ms 300\n" + ShadowRig::OwnHit(0), "");
+  s.rig.config.shadow.wait_s = 5.0;
+  s.rig.config.late_s = 5.0;
+  ASSERT_EQ(s.Both().obstacles.size(), 1U);
+  s.rig.clock += 0.25;
+  const double taken = s.rig.clock;
+  s.Frame();
+  std::this_thread::sleep_for(150ms);
+  ObstacleReport report;
+  EXPECT_FALSE(s.rig.Core().Poll(s.rig.clock, s.rig.camera, report));
+  s.rig.clock += 0.25;
+  s.Frame();
+  bool told = false;
+  for (int i = 0; i < 300 && !told; ++i) {
+    std::this_thread::sleep_for(10ms);
+    told = s.rig.Core().Poll(s.rig.clock, s.rig.camera, report);
+  }
+  ASSERT_TRUE(told);
+  EXPECT_NEAR(report.taken, taken, 1e-5);
+  EXPECT_EQ(report.obstacles.size(), 1U);
 }
 
 // The camera as it sits on the first Tron, with the shapes on and a thing on the ground.
@@ -1321,24 +1579,6 @@ TEST(ObstacleCore, PhotosOnlyWhenWantedAndAtMostOnceASecond) {
   EXPECT_TRUE(report.obstacles.empty());
   EXPECT_TRUE(report.photo.jpeg.empty());
 }
-
-// Leaves out the hits of a class of the stand-in model while it lives; the model has to be loaded.
-class HiddenClass {
- public:
-  explicit HiddenClass(int cls) {
-    Set(cls);
-  }
-  ~HiddenClass() {
-    Set(-1);
-  }
-  HiddenClass(const HiddenClass&) = delete;
-  HiddenClass& operator=(const HiddenClass&) = delete;
-  static void Set(int cls) {
-    const auto hide = test::Hook<void (*)(int)>("fake_hide_class");
-    ASSERT_NE(hide, nullptr);
-    hide(cls);
-  }
-};
 
 // A thing on the ground (stone) and a person somewhere else in the picture, both seen by the model.
 struct PeopleRig {

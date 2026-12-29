@@ -22,6 +22,10 @@ constexpr double kPeopleWindow = 1.0;
 // in front of it (m).
 constexpr double kSameShare = 0.5;
 constexpr double kInFront = 0.5;
+// Finds of both models with that share of their boxes in common are one thing up to this distance (m).
+constexpr double kSamePlace = 0.4;
+// s between two looks for a result, a frame of the camera, and some more.
+constexpr double kSightSpare = 0.05;
 
 double WallSeconds() {
   return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -260,6 +264,9 @@ void ObstacleCore::StopWorker() {
   worker_->Stop(config_.slow_run_s);
   worker_.reset();
   busy_ = false;
+  finds_.reset();
+  second_seen_.clear();
+  second_person_ = false;
 }
 
 void ObstacleCore::OnFrame(const CapturedFrame& frame, double now, const FrameContext& context) {
@@ -268,7 +275,7 @@ void ObstacleCore::OnFrame(const CapturedFrame& frame, double now, const FrameCo
     capturing_ = true;
     epoch_++;
   }
-  if (!worker_ || busy_ || now < next_submit_) return;
+  if (!worker_ || busy_ || finds_ || now < next_submit_) return;
   const size_t lines = config_.eye_height;
   if (frame.data == nullptr || frame.stride < 4 * config_.eye_width || frame.bytes < frame.stride * lines) return;
   job_.frame.assign(frame.data, frame.data + frame.stride * lines);
@@ -316,7 +323,10 @@ bool ObstacleCore::CheckWorker(double now) {
 
 bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& report) {
   if (status_.exit_code != kExitNone || !CheckWorker(now)) return false;
-  if (shadow_) shadow_->Poll(now);
+  if (shadow_) {
+    shadow_->Poll(now);
+    if (config_.shadow.counts) status_.second_off = shadow_->OffReason();
+  }
   InferenceWorker::Result result;
   if (busy_ && worker_->Take(result)) {
     busy_ = false;
@@ -334,7 +344,17 @@ bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& 
                      " times in a row";
       return false;
     }
-    if (shadow_) shadow_->Main(job_.taken, Seen(result.detections));
+    finds_ = FindsOf(result.detections);
+    finds_at_ = now;
+    if (shadow_) {
+      SeenKinds seen;
+      for (const ModelFind& find : *finds_) seen.Add(find.kind, find.box.score, find.class_name);
+      shadow_->Main(job_.taken, seen);
+    }
+  }
+  if (finds_ && !WaitsForSecond(now)) {
+    const std::vector<ModelFind> finds = std::move(*finds_);
+    finds_.reset();
     // A result of a frame from before the camera last stopped is dropped, so is one of a frame too old; the frame time
     // of the driver counts only where it is not younger than the submission.
     const double age = now - std::min(job_.taken, job_.submitted);
@@ -345,7 +365,7 @@ bool ObstacleCore::Poll(double now, const StereoStatus& camera, ObstacleReport& 
         report = ObstacleReport{};
         report.taken = job_.taken;
         report.view = view_;
-        report.person = Analyse(result.detections, report);
+        report.person = Analyse(finds, report);
         Photos(report.person, report);
         last_report_ = now;
         return true;
@@ -384,62 +404,108 @@ void ObstacleCore::NoSight(double now, SightReason reason, const std::string& de
   report.view = view_;
 }
 
-SeenKinds ObstacleCore::Seen(const std::vector<Detection>& detections) const {
-  SeenKinds seen;
+std::vector<ModelFind> ObstacleCore::FindsOf(const std::vector<Detection>& detections) const {
+  std::vector<ModelFind> finds;
   const auto object_score = static_cast<float>(ObjectScore(config_, sensitivity_));
   for (const Detection& d : detections) {
     const std::string name = d.class_id < names_.size() ? names_[d.class_id] : std::to_string(d.class_id);
     const ObstacleKind kind = KindOf(name);
     if (d.score >= (kind == ObstacleKind::kObject ? object_score : config_.decode.score_threshold)) {
-      seen.Add(kind, d.score, name);
+      finds.push_back({kind, name, ToSource(d, place_)});
     }
   }
-  return seen;
+  return finds;
+}
+
+bool ObstacleCore::WaitsForSecond(double now) const {
+  // Never so long that the camera counts as without sight (late_s).
+  return shadow_ && config_.shadow.counts && shadow_->Pending(job_.taken) &&
+         now - finds_at_ < config_.shadow.wait_s &&
+         (last_result_ < 0.0 || now - last_result_ < config_.late_s - kSightSpare);
+}
+
+bool ObstacleCore::SameThing(const FoundObstacle& second, size_t by_main, std::vector<FoundObstacle>& obstacles) {
+  for (size_t i = 0; i < by_main; ++i) {
+    FoundObstacle& main = obstacles[i];
+    if (main.kind != second.kind ||
+        std::max(ShareInside(main.box, second.box), ShareInside(second.box, main.box)) < kSameShare ||
+        std::hypot(main.spot.x - second.spot.x, main.spot.y - second.spot.y) > kSamePlace) {
+      continue;
+    }
+    const bool nearer = std::hypot(second.spot.x, second.spot.y) < std::hypot(main.spot.x, main.spot.y);
+    const FoundObstacle& surer = second.score > main.score ? second : main;
+    FoundObstacle both = nearer ? second : main;
+    both.class_name = surer.class_name;
+    both.score = surer.score;
+    both.radius = std::max(main.radius, second.radius);
+    main = std::move(both);
+    return true;
+  }
+  return false;
 }
 
 std::vector<std::string> ObstacleCore::TakeShadowLines() {
   return shadow_ ? shadow_->TakeLines() : std::vector<std::string>{};
 }
 
-bool ObstacleCore::Analyse(const std::vector<Detection>& detections, ObstacleReport& report) {
+bool ObstacleCore::Analyse(const std::vector<ModelFind>& finds, ObstacleReport& report) {
   const StereoPair pair = PairOf(job_.frame.data(), config_.eye_width, config_.eye_height, job_.line_bytes);
   std::string text;
   bool person = false;
   std::vector<Named> named;
-  const auto object_score = static_cast<float>(ObjectScore(config_, sensitivity_));
-  for (const Detection& d : detections) {
-    const Detection box = ToSource(d, place_);
-    const std::string name = box.class_id < names_.size() ? names_[box.class_id] : std::to_string(box.class_id);
+  // by_main: how many of the obstacles are of the main model, for a find of the second one.
+  const auto take = [&](const ModelFind& find, std::optional<size_t> by_main) -> Placing {
     FoundObstacle found;
-    found.kind = KindOf(name);
-    if (box.score < (found.kind == ObstacleKind::kObject ? object_score : config_.decode.score_threshold)) continue;
+    found.kind = find.kind;
     person = person || found.kind == ObstacleKind::kPerson;
     // With shapes an ignored thing gets a place too, so that it is not told as one without a name.
-    if (found.kind == ObstacleKind::kIgnore && !shapes_) continue;
-    found.class_name = name;
-    found.score = box.score;
-    const Placing placing = Locate(box, pair, found);
-    if (shapes_ && (placing == Placing::kPlaced || placing == Placing::kMayBeNearer)) {
+    if (found.kind == ObstacleKind::kIgnore && !shapes_) return Placing::kNone;
+    found.class_name = find.class_name;
+    found.score = find.box.score;
+    const Placing placing = Locate(find.box, pair, found);
+    const bool placed = placing == Placing::kPlaced || placing == Placing::kMayBeNearer;
+    if (shapes_ && placed) {
       named.push_back({found.box, std::hypot(found.spot.x - config_.mount.x, found.spot.y - config_.mount.y) -
                                       found.radius});
     }
-    if (found.kind == ObstacleKind::kIgnore) continue;
+    if (found.kind == ObstacleKind::kIgnore) return placing;
+    if (by_main && placed && SameThing(found, *by_main, report.obstacles)) return placing;
+    const std::string name = (by_main ? "own " : "") + find.class_name;
     if ((found.kind == ObstacleKind::kPerson || found.kind == ObstacleKind::kAnimal) &&
         (placing == Placing::kNone || placing == Placing::kMayBeNearer)) {
       // A person or an animal without a sure place is told by its directions.
       if (placing == Placing::kNone && report.unplaced.size() < kLastShown) {
-        text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " without a place";
+        text += (text.empty() ? "" : ", ") + name + " " + Fixed(found.score, "%.2f") + " without a place";
       }
-      report.unplaced.push_back(DirectionsOf(box, found.kind, report.view));
+      report.unplaced.push_back(DirectionsOf(find.box, found.kind, report.view));
       status_.unplaced++;
     }
-    if (placing == Placing::kNone || placing == Placing::kTooFar) continue;
+    if (!placed) return placing;
     if (report.obstacles.size() < kLastShown) {
-      text += (text.empty() ? "" : ", ") + name + " " + Fixed(box.score, "%.2f") + " at " +
+      text += (text.empty() ? "" : ", ") + name + " " + Fixed(found.score, "%.2f") + " at " +
               Fixed(std::hypot(found.spot.x, found.spot.y), "%.1f") + " m" +
               (placing == Placing::kMayBeNearer ? " or nearer" : "");
     }
     report.obstacles.push_back(std::move(found));
+    return placing;
+  };
+  for (const ModelFind& find : finds) take(find, std::nullopt);
+  if (shadow_ && config_.shadow.counts && shadow_->Running()) {
+    if (const std::vector<ModelFind>* living = shadow_->LivingIn(report.taken)) {
+      second_seen_.clear();
+      second_person_ = false;
+      const size_t by_main = report.obstacles.size();
+      for (const ModelFind& find : *living) {
+        second_person_ = second_person_ || find.kind == ObstacleKind::kPerson;
+        if (take(find, by_main) == Placing::kTooFar) continue;
+        second_seen_.push_back(DirectionsOf(find.box, find.kind, report.view));
+      }
+    } else {
+      // What it saw last is not seen free by a frame it has not looked at.
+      shadow_->Missed();
+      report.unplaced.insert(report.unplaced.end(), second_seen_.begin(), second_seen_.end());
+      person = person || second_person_;
+    }
   }
   if (report.obstacles.size() > kLastShown) {
     text += " (+" + std::to_string(report.obstacles.size() - kLastShown) + ")";

@@ -62,11 +62,12 @@ VENDOR_AI = {
 READ_WAITS = (0.0, 0.5, 1.0)
 
 # Values of stereo_model: the model of the obstacles of tron_stereo, the vendor's or the own one with its values under
-# own. in the files, or the vendor's with the own one beside it, which only reports in the log and in photos.
-STEREO_MODELS = ("vendor", "own", "shadow")
+# own. in the files, the vendor's with the own one beside it, which only reports in the log and in photos, or both,
+# where the mower also stops for the persons and animals of the own one.
+STEREO_MODELS = ("vendor", "own", "shadow", "both")
 # The memory limit of tron_stereo with the second model: 105 MB peak measured with the vendor's alone (15.12.) and the
 # limit of the node, 150 MB, would leave the own model too little.
-SHADOW_MAX_RSS_MB = 200
+SECOND_MODEL_MAX_RSS_MB = 200
 
 
 def stereo_model(switch, logger):
@@ -147,8 +148,9 @@ def arguments():
         # on (default): the live picture and the obstacles of the stereo camera, only with hardware:=true; MOWBITE_STEREO
         # in os.conf.
         DeclareLaunchArgument("stereo", default_value=EnvironmentVariable("MOWBITE_STEREO", default_value="on")),
-        # The model of those obstacles: vendor (default), own (its values under own. of tron_stereo) or shadow (the
-        # vendor's, the own one beside it only reports); MOWBITE_STEREO_MODEL in os.conf.
+        # The model of those obstacles: vendor (default), own (its values under own. of tron_stereo), shadow (the
+        # vendor's, the own one beside it only reports) or both (the vendor's, and the persons and animals of the own
+        # one); MOWBITE_STEREO_MODEL in os.conf.
         DeclareLaunchArgument("stereo_model",
                               default_value=EnvironmentVariable("MOWBITE_STEREO_MODEL", default_value="vendor")),
         # on (default): the right side camera, only with hardware:=true; MOWBITE_RIGHT in os.conf.
@@ -222,7 +224,7 @@ def parts(start):
                # The obstacles of the stereo camera put the ground at -wheel_radius.
                *camera(start, arg("stereo"), "stereo", "tron_stereo_node", "tron_stereo",
                        {"wheel_radius": wheel_radius(), "model": model, **ai,
-                        **({"max_rss_mb": SHADOW_MAX_RSS_MB} if model == "shadow" else {})}),
+                        **({"max_rss_mb": SECOND_MODEL_MAX_RSS_MB} if model in ("shadow", "both") else {})}),
                *right_camera(start, arg("right"), right_node, video, ai),
                # The watch behind the mower puts the ground there too, with the model of the side cameras.
                *camera(start, arg("rear"), "rear", "tron_rear_node", "tron_rear",
