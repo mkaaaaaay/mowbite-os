@@ -1,5 +1,6 @@
-// The alarm at the node: alarm.json over a restart, alarm.get and alarm.clear, and logic/alarm for mowbite_net with
-// the last position of the localization in WGS84.
+// The alarm at the node: alarm.json over a restart, alarm.get, alarm.clear and alarm.pause, and logic/alarm for
+// mowbite_net with the last position of the localization in WGS84.
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -51,17 +52,20 @@ void LogicNode::SaveAlarmIfChanged() {
     alarm_saved_ = alarm.version();
     json file = alarm.ToJson();
     file.update(alarm.Why());
+    file["paused_until"] = alarm.PausedUntil();
     text = file.dump();
   }
   if (!alarm_path_.empty() && writer_) writer_->Submit(alarm_path_, text);
   PublishAlarm();
 }
 
-// {state, since, reason, distance, limit, position}: position {lat, lon, accuracy m, t unix s of the pose} only with
-// an alarm, a datum and a pose, else null. Called with the mutex held.
+// {state, since, reason, distance, limit, watch, paused_until, position}: position {lat, lon, accuracy m, t unix s of
+// the pose} only with an alarm, a datum and a pose, else null. Called with the mutex held.
 json LogicNode::AlarmJsonLocked() const {
   json out = core_.View().Alarm().ToJson();
   out.update(core_.View().Alarm().Why());
+  out["watch"] = AlarmWatchName(core_.View().Alarm().watch());
+  out["paused_until"] = core_.View().Alarm().PausedUntil();
   out["position"] = nullptr;
   if (core_.View().Alarm().state() == AlarmState::kNone || !frame_ || !alarm_fix_) return out;
   const mowbite_gnss::Geodetic where = frame_->ToGeodetic(alarm_fix_->x, alarm_fix_->y, 0.0);
@@ -108,6 +112,23 @@ void LogicNode::OnAlarmClear(const mowbite_msgs::msg::RpcRequest& request) {
   if (cleared) RCLCPP_INFO(get_logger(), "alarm.clear: the alarm is cleared");
   mowbite_msgs::msg::RpcResponse msg;
   msg.result = json{{"cleared", cleared}}.dump();
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
+  Step();
+}
+
+void LogicNode::OnAlarmPause(const mowbite_msgs::msg::RpcRequest& request) {
+  json params;
+  if (!ReadMethodParams(request, &params)) return;
+  const int64_t seconds =
+      std::clamp<int64_t>(params.value("seconds", int64_t{AlarmPart::kPauseS}), 0, AlarmPart::kPauseS);
+  mowbite_msgs::msg::RpcResponse msg;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    core_.Call<&LogicCore::PauseAlarm>(static_cast<double>(seconds), MonotonicSeconds(), params.value("client", ""));
+    msg.result = json{{"seconds", seconds}, {"paused_until", core_.View().Alarm().PausedUntil()}}.dump();
+  }
+  RCLCPP_INFO(get_logger(), "alarm.pause: nothing is watched for %d s", static_cast<int>(seconds));
   msg.id = request.id;
   rpc_response_pub_->publish(msg);
   Step();

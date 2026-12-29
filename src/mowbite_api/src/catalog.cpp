@@ -1511,7 +1511,7 @@ const std::vector<Method>& Methods() {
                                 Nullable(Text("message", "The same in words"))}))}),
        ""},
       {"alarm.get", "mowbite_logic",
-       "The alarm of a mower moved or carried off while it stood idle, as the event ALARM tells it", NoParams(),
+       "The alarm of a mower moved or carried off while it stood, as the event ALARM tells it", NoParams(),
        Object("result", "The alarm now",
               {Text("state", "none, moved or taken", true, {"none", "moved", "taken"}),
                Time("since", "When it began, null without a safe clock then and with none"),
@@ -1519,6 +1519,11 @@ const std::vector<Method>& Methods() {
                              true, {"LIFTED", "LEFT_DOCK", "FAR_FROM_DOCK", "OUTSIDE_AREAS"})),
                Nullable(Number("distance", "m", "How far it was then (LEFT_DOCK, FAR_FROM_DOCK, OUTSIDE_AREAS)")),
                Nullable(Number("limit", "m", "The limit of the reason")),
+               Text("watch",
+                    "What would raise it now: dock (moved on the station or off it), garden (carried out of the areas "
+                    "from where it stands), none (it works, is driven, stands outside or not long enough, or is paused)",
+                    true, {"none", "dock", "garden"}),
+               Time("paused_until", "The end of alarm.pause, null without one or without a safe clock then"),
                Nullable(Object("position",
                                "Where the localization saw the mower last, in WGS84; null without an alarm, a datum "
                                "or a pose",
@@ -1530,6 +1535,16 @@ const std::vector<Method>& Methods() {
        "Ends the alarm (ALARM with state none and the reason CLEARED); without one nothing happens",
        Open(Object("params", "None, or who sends it; other keys are ignored", {Client()}, false)),
        Object("result", "What happened", {Bool("cleared", "There was an alarm and it ended")}), ""},
+      {"alarm.pause", "mowbite_logic",
+       "For someone who carries the mower off themselves: nothing raises the alarm for so long, then it watches again "
+       "by itself. An alarm that stands ends as by alarm.clear",
+       Open(Object("params", "Optional, or who sends it; other keys are ignored",
+                   {Integer("seconds", "s, at most 3600, which it is without it too; 0 watches again at once", false),
+                    Client()},
+                   false)),
+       Object("result", "What holds now",
+              {Integer("seconds", "s it takes"), Time("paused_until", "The end, null with 0 or without a safe clock")}),
+       ""},
       {"docking.history", "mowbite_logic",
        "The last tries of docking, oldest first, kept over a restart (at most 50 and 256 KB): t (unix s, null without "
        "a safe clock), job_id or null, try (from 1), guide (position or marker), result (docked, retry, failed, "

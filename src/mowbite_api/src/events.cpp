@@ -3188,10 +3188,11 @@ const std::vector<EventEntry>& Events() {
                           {"POSITION_ACCURACY", "error"}})),
             "error", "user"),
       Event("ALARM", "logic",
-            "The alarm of a mower moved or carried off while it stood idle: after a minute on the docking station "
+            "The alarm of a mower moved or carried off while it stood: after a minute on the docking station "
             "moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from "
-            "the station or more than 2 m outside of the drivable areas. It stays over a restart until alarm.clear "
-            "(state none, reason CLEARED)",
+            "the station or more than 2 m outside of the drivable areas. In the garden taken at once, by the lift "
+            "sensor or turning wheels and a position outside of the areas for 10 s. It stays over a restart until "
+            "alarm.clear or alarm.pause (state none, reason CLEARED)",
             Rated(true, {Text("state", "The alarm now", true, {"none", "moved", "taken"}),
                          Nullable(Integer("since", "unix s",
                                           "When it began, null without a safe clock then and with none", true))}),

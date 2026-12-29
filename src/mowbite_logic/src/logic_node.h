@@ -286,6 +286,7 @@ class LogicNode : public rclcpp::Node {
   void PublishAlarm();
   void OnAlarmGet(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmClear(const mowbite_msgs::msg::RpcRequest& request);
+  void OnAlarmPause(const mowbite_msgs::msg::RpcRequest& request);
   static bool Ours(const mowbite_api::Command& command);
   void PublishRpcMethods();
   void OnCalibrationStatus(const mowbite_msgs::msg::CalibrationStatus& msg);

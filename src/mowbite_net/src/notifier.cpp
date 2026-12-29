@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 
 #include "mowbite_api/catalog.h"
 #include "mowbite_net/texts.h"
@@ -83,11 +84,12 @@ void Notifier::OnEvent(const json& event, double mono) {
   if (type == "STATE") {
     OnStateEvent(event);
   } else if (type == "ALARM") {
-    // Apart from the open problem: moved is new, taken the same alarm again, none its clear.
-    if (!Wanted("alarm")) return;
+    // Apart from the open problem: the first of an alarm is new, taken after moved the same again, none its clear.
     const std::string state = Text(event, "state");
+    const bool again = std::exchange(alarm_moved_, state == "moved") && state == "taken";
+    if (!Wanted("alarm")) return;
     if (state == "moved" || state == "taken") {
-      Emit("alarm", state == "moved" ? "new" : "again", kPrioEmergency, "rotating_light",
+      Emit("alarm", again ? "again" : "new", kPrioEmergency, "rotating_light",
            Say(lang, "alarm." + state + ".title"), Say(lang, "alarm." + state, N()));
     } else if (state == "none") {
       Emit("alarm", "clear", kPrioClear, "white_check_mark", Say(lang, "alarm.clear.title"),

@@ -11,7 +11,7 @@ docks it after all, as does a nearly full battery with the contact alone. Taken 
 CHARGING_LOST. RTK lost after the gate: the mower goes on by dead reckoning no farther than the contact stretch, at
 contact_speed with the blade off, and stands while the accuracy is worse than max_position_accuracy. Lifted after a
 minute on the station it raises the alarm moved, carried 40 m off taken (alarm.get with the position, alarm.json),
-alarm.clear ends it.
+alarm.clear ends it; within alarm.pause nothing raises it.
 
 MOWBITE_DOCK_RATE=20 instead counts how many of 20 tries dock with the faults of a real Tron in fake_tron (RTK noise, a
 late fix, wheels reporting too little, a dead band, slip): a first answer to open question 10, for the simulation only.
@@ -54,7 +54,8 @@ ABORT = "docking.abort"
 YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
 PATCH = [(1.0, -0.5), (2.6, -0.5), (2.6, 0.5), (1.0, 0.5)]
 DOCKED = [-1.0, 0.0, 0.0]
-NO_ALARM = {"state": "none", "since": None, "position": None, "reason": None, "distance": None, "limit": None}
+NO_ALARM = {"state": "none", "since": None, "position": None, "reason": None, "distance": None, "limit": None,
+            "watch": "none", "paused_until": None}
 
 
 def history():
@@ -531,9 +532,21 @@ class TestDock(Base):
         p.flags(place=DOCKED)
         self.assertTrue(p.wait(lambda: p.hw and p.hw.dock_contact, 10), "no contact on the station")
         self.assertTrue(p.wait(lambda: p.robot and p.robot.current_state == "IDLE", 10))
-        self.assertEqual(p.rpc("alarm.get")["result"], NO_ALARM)
-        # A minute on the contacts arms the watch; lifted there it is moved.
+        # Watched since a minute there or not yet, as the tests before left it.
+        self.assertEqual(p.rpc("alarm.clear"), {"result": {"cleared": False}})
+        self.assertEqual({**p.rpc("alarm.get")["result"], "watch": "none"}, NO_ALARM)
+        # A minute on the contacts arms the watch, but not within a pause.
+        paused = p.rpc("alarm.pause", {"seconds": 600, "client": "sim"})["result"]
+        self.assertEqual(paused["seconds"], 600)
+        self.assertLess(abs(paused["paused_until"] - time.time() - 600), 5, paused)
+        self.assertEqual(p.rpc("alarm.get")["result"], {**NO_ALARM, "paused_until": paused["paused_until"]})
+        path = os.path.join(DATA, "alarm.json")
+        self.assertTrue(p.wait(lambda: os.path.exists(path) and
+                               json.load(open(path))["paused_until"] == paused["paused_until"], 5))
+        self.assertEqual(p.rpc("alarm.pause", {"seconds": 0}), {"result": {"seconds": 0, "paused_until": None}})
         time.sleep(62.0)
+        self.assertEqual(p.rpc("alarm.get")["result"], {**NO_ALARM, "watch": "dock"})
+        # Lifted there it is moved.
         since = len(p.events)
         p.flags(lift=1)
         moved = p.event(since, "ALARM", 10, state="moved")
@@ -551,8 +564,7 @@ class TestDock(Base):
         self.assertGreater(got["distance"], got["limit"])
         self.assertTrue(-90 <= got["position"]["lat"] <= 90 and -180 <= got["position"]["lon"] <= 180, got)
         self.assertLessEqual(got["position"]["accuracy"], 5.0)
-        path = os.path.join(DATA, "alarm.json")
-        self.assertTrue(p.wait(lambda: os.path.exists(path) and json.load(open(path))["state"] == "taken", 5))
+        self.assertTrue(p.wait(lambda: json.load(open(path))["state"] == "taken", 5))
         # Cleared by the user: none again, also in the file.
         self.assertEqual(p.rpc("alarm.clear", {"client": "sim"}), {"result": {"cleared": True}})
         cleared = p.event(since, "ALARM", 5, state="none")

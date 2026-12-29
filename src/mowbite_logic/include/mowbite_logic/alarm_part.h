@@ -11,16 +11,25 @@
 namespace mowbite_logic {
 
 enum class AlarmState { kNone, kMoved, kTaken };
+// What it watches now: nothing, the mower on its station, the mower standing in the garden.
+enum class AlarmWatch { kNone, kDock, kGarden };
 
 const char* AlarmStateName(AlarmState state);
+const char* AlarmWatchName(AlarmWatch watch);
 
-// The alarm of a mower that was moved or carried off while it stood (alarm.get, alarm.clear, event ALARM). Watched
-// only in IDLE with nothing on its way, so a job, a drive, recording, manual mowing, setup and calibration never set
-// it. moved: after kDockedS on the contacts without the lift bit, the lift bit, or kContactAwayS without the contact
-// and a good position kLeftDockM from where it stood docked (the contact alone also goes with the power of the
-// station), both only with telemetry. taken: once moved, a position within kTakenAccuracy more than kTakenFromDock from the
-// station or more than kTakenOutside outside of every drivable area; without a station only the areas count, without
-// areas only the station. none, moved, taken; it stays until alarm.clear and over a restart (alarm.json of the node).
+// The alarm of a mower that was moved or carried off while it stood (alarm.get, alarm.clear, alarm.pause, event
+// ALARM). Recording, manual mowing, setup, calibration and what the mower drives itself never set it.
+// At the station, watched in IDLE with nothing on its way. moved: after kDockedS on the contacts without the lift bit,
+// the lift bit, or kContactAwayS without the contact and a good position kLeftDockM from where it stood docked (the
+// contact alone also goes with the power of the station), both only with telemetry. taken: once moved, a position within
+// kTakenAccuracy more than kTakenFromDock from the station or more than kTakenOutside outside of every drivable area;
+// without a station only the areas count, without areas only the station.
+// In the garden, watched in IDLE and PAUSED off the contacts, within kParkedOutside of the drivable areas: after
+// kParkedS at rest, or at once where its own drive ended. taken at once, without moved, once someone moved it
+// (the lift bit, or in IDLE the wheels turning kRollRpm for kRollS) and it is for kCarriedOutS more than kTakenOutside
+// and twice the accuracy outside of the areas. Lifted, turned over or carried about within the garden it stays quiet,
+// and so it does when only the position jumps. kPutDownS at rest inside again forgets that it was moved.
+// none, moved, taken; it stays until alarm.clear or alarm.pause and over a restart (alarm.json of the node).
 class AlarmPart {
  public:
   static constexpr double kDockedS = 60;
@@ -29,14 +38,29 @@ class AlarmPart {
   static constexpr double kTakenFromDock = 30;
   static constexpr double kTakenOutside = 2;
   static constexpr double kTakenAccuracy = 5;
+  static constexpr double kParkedS = 300;
+  static constexpr double kParkedOutside = 0.5;
+  static constexpr double kCarriedOutS = 10;
+  static constexpr double kPutDownS = 60;
+  static constexpr int kRollRpm = 5;
+  static constexpr double kRollS = 2;
+  // s of alarm.pause at most and without a wish.
+  static constexpr int kPauseS = 3600;
   static constexpr char kFile[] = "alarm.json";
 
   // Every tick of the core.
   void Watch(CoreAccess core, double now_s);
   // alarm.clear of client (empty: none): true when there was an alarm; event ALARM with the reason CLEARED.
   bool Clear(CoreAccess core, const std::string& client);
-  // alarm.json as the node read it: {state, since} and Why; anything else leaves none.
+  // alarm.pause of client: ends an alarm like Clear and watches nothing for so many s, 0: watches again at once.
+  void Pause(CoreAccess core, double seconds, double now_s, const std::string& client);
+  // alarm.json as the node read it: {state, since}, Why and paused_until; anything else leaves none.
   void Restore(const json& saved);
+  AlarmWatch watch() const {
+    return docked_ ? AlarmWatch::kDock : parked_ ? AlarmWatch::kGarden : AlarmWatch::kNone;
+  }
+  // unix s, null while it is not paused or without a safe clock when it began.
+  json PausedUntil() const;
   AlarmState state() const {
     return state_;
   }
@@ -52,8 +76,13 @@ class AlarmPart {
 
  private:
   void Raise(CoreAccess core, AlarmState state, const Reason& why, double now_s);
+  bool Paused(CoreFacts core, double now_s);
+  void WatchDock(CoreAccess core, double now_s);
+  void WatchGarden(CoreAccess core, double now_s, bool idle);
   // The watch starts anew: a minute on the contacts again before moved.
   void ResetWatch();
+  void ResetDock();
+  void ResetGarden();
   // A change of the alarm: version, event ALARM with why (and client) and the log line.
   void Announce(CoreAccess core, const Reason& why, const std::string& client);
   bool Taken(CoreFacts core, Reason* why) const;
@@ -68,6 +97,18 @@ class AlarmPart {
   bool docked_ = false;
   // Where base_link stood on the contacts by a good position, none without one.
   std::optional<Point2> docked_at_;
+  // In the garden: whether its own drive ended there, since when it rests, whether it is watched and was moved by
+  // someone, and since when it is outside, rolls or stands inside again.
+  bool drove_ = false;
+  std::optional<double> rests_since_;
+  bool parked_ = false;
+  bool handled_ = false;
+  std::optional<double> out_since_;
+  std::optional<double> rolls_since_;
+  std::optional<double> inside_since_;
+  // The end of the pause: monotonic s, and unix s where the clock was safe or alarm.json had it.
+  std::optional<double> paused_until_;
+  std::optional<int64_t> paused_wall_;
   // The reason of the last change to moved or taken, as Why answers it.
   json why_;
 };

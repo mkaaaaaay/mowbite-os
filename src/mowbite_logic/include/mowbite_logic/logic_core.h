@@ -131,6 +131,8 @@ class LogicCore {
   // alarm.clear of client (true when there was one).
   void RestoreAlarm(const json& saved);
   bool ClearAlarm(const std::string& client = "");
+  // alarm.pause for seconds, of a client at now_s (monotonic).
+  void PauseAlarm(double seconds, double now_s, const std::string& client = "");
   const AlarmPart& Alarm() const {
     return alarm_;
   }

@@ -301,7 +301,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::UnattendedHome, &L::SetAlignBeyond, &L::OnLocalObstacles, &L::OnRestStop,
       &L::RemoteCommand, &L::RestoreHomeOnly, &L::OnDockPoseStarted, &L::SetDockContactX,
       &L::SetFirmwareHold, &L::NextAheadStep, &L::OnAheadWay, &L::OnAroundStage, &L::OnTurnWaits,
-      &L::OnBladeAreas, &L::SetBlade);
+      &L::OnBladeAreas, &L::SetBlade, &L::PauseAlarm);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};
@@ -364,6 +364,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       for (auto& area : areas) area.name = o.Hide(area.name);
     });
     a.template Args<&L::ClearAlarm>([](const auto& o, std::string& client) { client = o.HideClient(client); });
+    a.template Args<&L::PauseAlarm>(
+        [](const auto& o, double&, double&, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::SetHold>([](const auto& o, int64_t& until) {
       if (until > 0) until += o.shift_s();
     });
@@ -375,7 +377,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     a.template Args<&L::RestoreDockingHistory>(
         [](const auto& o, mowbite_logic::json& tries) { o.CleanIn(&tries, {"t"}); });
     a.template Args<&L::RestoreAlarm>(
-        [](const auto& o, mowbite_logic::json& saved) { o.CleanIn(&saved, {"since"}); });
+        [](const auto& o, mowbite_logic::json& saved) { o.CleanIn(&saved, {"since", "paused_until"}); });
     a.template Args<&L::RestoreDockLearner>([](const auto& o, mowbite_logic::json& saved) {
       if (!saved.is_object()) return;
       if (saved.contains("losses") && saved["losses"].is_array()) {

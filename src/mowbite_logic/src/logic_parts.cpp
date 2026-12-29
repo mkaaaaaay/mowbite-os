@@ -399,6 +399,10 @@ bool LogicCore::ClearAlarm(const std::string& client) {
   return alarm_.Clear(CoreAccess(*this), client);
 }
 
+void LogicCore::PauseAlarm(double seconds, double now_s, const std::string& client) {
+  alarm_.Pause(CoreAccess(*this), seconds, now_s, client);
+}
+
 void LogicCore::BeginDockCheck(DockCheck purpose) {
   undocking_.BeginDockCheck(CoreAccess(*this), purpose);
 }

@@ -397,6 +397,22 @@ TEST(Notifier, AlarmMovedTakenAndClearApartFromTheOpenProblem) {
   EXPECT_EQ(n.open_problem(), "emergency");
 }
 
+// From the garden taken comes without moved: a new alarm, which goes out like one.
+TEST(Notifier, AlarmTakenWithoutMovedIsNew) {
+  NotifyRules rules = All("de");
+  rules.events.insert("alarm");
+  Notifier n = Make(rules);
+  for (int i = 0; i < 2; i++) {
+    n.OnEvent(json{{"type", "ALARM"}, {"state", "taken"}, {"reason", "OUTSIDE_AREAS"}}, 40 + i);
+    n.OnEvent(json{{"type", "ALARM"}, {"state", "none"}, {"reason", "CLEARED"}}, 40.5 + i);
+    const std::vector<Push> out = n.Take();
+    ASSERT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0].phase, "new");
+    EXPECT_EQ(out[0].title, "Alarm: Mäher weggetragen?");
+    EXPECT_EQ(out[1].phase, "clear");
+  }
+}
+
 TEST(Notifier, AlarmOnlyWhenPicked) {
   Notifier n = Make();
   n.OnEvent(json{{"type", "ALARM"}, {"state", "moved"}, {"reason", "LEFT_DOCK"}}, 1);

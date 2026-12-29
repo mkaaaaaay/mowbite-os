@@ -1531,6 +1531,7 @@ void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
       {"settings.notice.confirm", {&LogicNode::OnSettingsNoticeConfirm, true}},
       {"alarm.get", {&LogicNode::OnAlarmGet, false}},
       {"alarm.clear", {&LogicNode::OnAlarmClear, true}},
+      {"alarm.pause", {&LogicNode::OnAlarmPause, true}},
       {"calibration.check", {&LogicNode::OnCalibrationCheck, false}},
       {"calibration.start", {&LogicNode::OnCalibrationStart, true}},
       {"calibration.abort", {&LogicNode::OnCalibrationAbort, true}},

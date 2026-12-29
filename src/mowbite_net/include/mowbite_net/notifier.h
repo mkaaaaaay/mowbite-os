@@ -124,6 +124,8 @@ class Notifier {
 
   NotifyRules rules_;
   std::optional<Open> open_;
+  // The last ALARM was moved.
+  bool alarm_moved_ = false;
   std::vector<Push> out_;
   std::optional<StateView> last_;
   std::optional<double> emergency_since_;
