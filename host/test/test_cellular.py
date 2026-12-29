@@ -147,9 +147,10 @@ class FakeModem:
                 if lines is None:
                     self._send("\nERROR\n")
                     continue
-                self._send("".join(f"\n{line}\n" for line in lines) + "\nOK\n")
+                # Before the answer: the clock of the tests runs on at once, a port that goes later is the next start's.
                 if command == "AT+QPOWD=1":
                     self.vanish()
+                self._send("".join(f"\n{line}\n" for line in lines) + "\nOK\n")
 
 
 class Base(unittest.TestCase):
