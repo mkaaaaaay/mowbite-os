@@ -53,7 +53,7 @@ def compose(text, position):
 
 class SmsGate:
     """send: cellular.Cellular.sms_send. An SMS counts for the cooldown and the day from when it is queued; one the
-    modem service could not send gives both back."""
+    modem service could not send gives both back. tell(result, reason, detail) of sms: once, sent, failed or held."""
 
     def __init__(self, send, wall=time.time):
         self.send, self.wall = send, wall
@@ -63,7 +63,7 @@ class SmsGate:
 
     # "queued", or why not: "waiting" (cooldown of the kind and phase), "limit" (of the day), "refused" (by the modem
     # service).
-    def sms(self, number, kind, text, position=None, owner=False, phase=""):
+    def sms(self, number, kind, text, position=None, owner=False, phase="", tell=lambda result, reason, detail: None):
         number = modem.check_number(number)
         if not isinstance(kind, str) or not KIND.fullmatch(kind):
             raise Invalid("kind is a name of lower case letters")
@@ -74,18 +74,26 @@ class SmsGate:
         with self._lock:
             self._sent = [t for t in self._sent if now - t < 86400]
             if now - self._last.get((number, kind, phase), -1e12) < COOLDOWN.get(kind, DEFAULT_COOLDOWN):
+                tell("held", "SMS_COOLDOWN", None)
                 return "waiting"
             reserved = kind == "emergency" or phase == "clear"
             if len(self._sent) >= MAX_PER_DAY - (0 if reserved else RESERVED):
+                tell("held", "SMS_LIMIT", None)
                 return "limit"
             key = (number, kind, phase)
             before = self._last.get(key)
             self._last[key] = now
             self._sent.append(now)
+
+        def done(ok, reason=None, detail=None):
+            if not ok:
+                self._give_back(key, before, now)
+            tell("sent" if ok else "failed", None if ok else reason or "MODEM_FAILED", detail)
+
         try:
-            self.send(number, compose(text, point), kind, done=lambda ok: ok or self._give_back(key, before, now))
-        except Refused:
-            self._give_back(key, before, now)
+            self.send(number, compose(text, point), kind, done=done)
+        except Refused as why:
+            done(False, why.reason)
             return "refused"
         return "queued"
 

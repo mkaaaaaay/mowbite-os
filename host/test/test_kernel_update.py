@@ -45,6 +45,7 @@ class FakeTron:
         self.late = {}
         self.timeouts = {}
         self.start_reason = None
+        self.board = None
 
     def __call__(self, argv, timeout=30, **_):
         if argv[0] == "systemctl":
@@ -62,7 +63,7 @@ class FakeTron:
 
     def answer(self):
         return {"running": self.running, "boot": self.boot, "vendor_exit": self.vendor_exit, "state": self.state,
-                "selection": self.selection and dict(self.selection), "start": self.start}
+                "selection": self.selection and dict(self.selection), "start": self.start, "board": self.board}
 
     def _status(self):
         return None
@@ -609,12 +610,43 @@ class SwitchTest(KernelBase):
 
     def test_what_kernel_write_refuses_of_a_package_ends_refused(self):
         for code, reason in (("PACKAGE", "BAD_BUNDLE"), ("SPACE", "UPDATE_NO_SPACE"),
-                             ("NOT_APPROVED", "PLATFORM_MISMATCH"), ("BUSY", "BUSY"), ("SIGNATURE", "BAD_SIGNATURE"),
+                             ("NOT_APPROVED", "KERNEL_NOT_APPROVED"), ("BUSY", "BUSY"), ("SIGNATURE", "BAD_SIGNATURE"),
                              ("SAME_KERNEL", "KERNEL_WRITE_FAILED"), ("DEVICE", "KERNEL_WRITE_FAILED"),
                              ("STATE_UNSAFE", "KERNEL_WRITE_FAILED")):
             self.tron.refuse = {"stage": code}
             last = self.install()
             self.assertEqual((last["result"], last["reason"], self.tron.reboots), ("refused", reason, 0), code)
+
+    def test_a_kernel_not_tried_on_this_tron_is_blocked_once_refused(self):
+        self.tron.refuse = {"stage": "NOT_APPROVED"}
+        self.install()
+        blocked = self.shown()["available"]["blocked"]
+        self.assertEqual((blocked["reason"], blocked["result"]), ("KERNEL_NOT_APPROVED", "refused"))
+
+    def test_a_kernel_not_tried_on_this_tron_is_not_offered(self):
+        self.tron.board = {"uboot": "a" * 64, "fdt": "b" * 64}
+        for approved, reason in (({"uboot": ["a" * 64], "fdt": ["c" * 64, "b" * 64]}, None),
+                                 ({"uboot": ["c" * 64], "fdt": ["b" * 64]}, "KERNEL_NOT_APPROVED"),
+                                 ({"uboot": ["a" * 64], "fdt": ["c" * 64]}, "KERNEL_NOT_APPROVED"),
+                                 ("damaged", None)):
+            with self.subTest(approved=approved):
+                self.package(K12, said={"approved": approved})
+                self.updater = self.host()
+                self.updater.check(fetch=True)
+                blocked = self.shown()["available"]["blocked"]
+                self.assertEqual(blocked and blocked["reason"], reason)
+        self.package(K12, said={"approved": {"uboot": ["c" * 64], "fdt": ["b" * 64]}})
+        self.updater = self.host()
+        self.updater.check(fetch=True)
+        self.updater.start_kernel(confirm=True)
+        last = self.updater.join()
+        self.assertEqual((last["result"], last["reason"]), ("refused", "KERNEL_NOT_APPROVED"))
+        self.assertNotIn("stage", self.tron.calls)
+        # A kernel-write that does not tell the board: offered, it checks by itself.
+        self.tron.board = None
+        self.updater = self.host()
+        self.updater.check(fetch=True)
+        self.assertIsNone(self.shown()["available"]["blocked"])
 
     def test_a_restart_that_fails_takes_the_selection_back(self):
         self.tron.reboot_code = 1

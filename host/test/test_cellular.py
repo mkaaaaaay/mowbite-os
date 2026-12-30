@@ -960,7 +960,25 @@ class DataAndModes(Base):
         self.pump(5)
         self.assertEqual(self.cell.get()["state"], "off")
         self.assertIn("no firewall", self.cell.get()["message"])
+        self.assertEqual(self.cell.get()["reason"], "NO_FIREWALL")
         self.assertEqual(self.writes, [])
+
+    def test_a_modem_that_cannot_run_says_so_while_it_is_off(self):
+        self.firewall_ok = False
+        self.assertEqual(self.cell.get()["mode"], "off")
+        self.cell.tick()
+        self.assertEqual((self.cell.get()["state"], self.cell.get()["reason"]), ("off", "NO_FIREWALL"))
+        self.assertEqual(self.events[-1]["reason"], "NO_FIREWALL")
+        self.assertEqual(self.writes, [])
+        # Tried again after a while, not at every round.
+        tried = len(self.commands)
+        self.cell.tick()
+        self.assertEqual(len(self.commands), tried)
+        self.firewall_ok = True
+        self.clock.sleep(cellular.FIREWALL_RETRY)
+        self.cell.tick()
+        self.assertIsNone(self.cell.get()["reason"])
+        self.assertIsNone(self.events[-1]["reason"])
 
 
 class Watchdog(Base):
@@ -1845,6 +1863,26 @@ class Gate(unittest.TestCase):
         for done in self.done[2:]:
             done(False)
         self.assertEqual(self.gate.sms(self.OTHER, "rain", "c"), "queued")
+
+    def test_what_became_of_an_sms_is_told_once(self):
+        told = []
+
+        def sms(kind):
+            return self.gate.sms(self.OWNER, kind, "a", tell=lambda *what: told.append(what))
+        sms("alarm")
+        self.assertEqual(told, [])
+        self.done[-1](False, "SMS_REJECTED", "+CMS ERROR: 350")
+        sms("alarm")
+        self.done[-1](True)
+        sms("alarm")
+        self.refuse = True
+        sms("rain")
+        self.assertEqual(told, [("failed", "SMS_REJECTED", "+CMS ERROR: 350"), ("sent", None, None),
+                                ("held", "SMS_COOLDOWN", None), ("failed", "BUSY", None)])
+        self.refuse = False
+        self.gate._sent = [self.now] * alerts.MAX_PER_DAY
+        sms("rain")
+        self.assertEqual(told[-1], ("held", "SMS_LIMIT", None))
 
     def test_refused_and_checks(self):
         self.refuse = True

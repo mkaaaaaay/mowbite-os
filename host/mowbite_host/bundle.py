@@ -263,7 +263,7 @@ def read_kernel_meta(path):
         if not _sized(said.get(key)) or said[key]["size"] != sizes[name]:
             raise Refused("BAD_BUNDLE", f"{name} is not the size kernel.json names")
     meta = {"format": FORMAT, "component": KERNEL, "revision": said["release"], "serial": build, "date": None,
-            "platforms": [said["platform"]], "kernel": said}
+            "platforms": [said["platform"]], "approved": said.get("approved"), "kernel": said}
     return meta, sum(sizes.values())
 
 

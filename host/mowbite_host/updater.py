@@ -963,6 +963,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return "HOST_TOO_OLD"
         if component == "os" and firmware_hold.refuses(self.paths, meta):
             return "FIRMWARE_LOCKED"
+        if component == KERNEL and kernel.not_approved(meta, self._kernel_look()):
+            return "KERNEL_NOT_APPROVED"
         return compat.reason(component, meta, self._running_meta())
 
     def _check_unfit(self, component, meta):

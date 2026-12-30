@@ -72,6 +72,8 @@ PRIVATE = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192
 PORTS = (32768, 60999)
 # Switches of the owner, all off from the start: updates and the live picture over the modem, networks abroad.
 SWITCHES = ("updates_cellular", "live_cellular", "roaming")
+# With the modem off, s until the rules that could not be set are tried again.
+FIREWALL_RETRY = 600.0
 # Warnings at these shares of limit_mb, each once a month (CELLULAR_LIMIT).
 LIMIT_LEVELS = (80, 100)
 EID = re.compile(r"[0-9]{32}")
@@ -220,6 +222,9 @@ class Cellular:
         self._fault_retry_at = None
         self._fault_wait = FAULT_RETRY
         self._message = None
+        # NO_FIREWALL while the rules for the mobile interface cannot be set, and when they are tried again.
+        self._firewall_reason = None
+        self._firewall_next = 0.0
         self._seen = {}
         self._registered = False
         self._profiles = None
@@ -251,6 +256,7 @@ class Cellular:
         with self._lock:
             profile = next((p for p in self._profiles or [] if p["enabled"]), None)
             return {"mode": self._mode, "state": self._state(), "message": self._fault or self._message,
+                    "reason": self._firewall_reason,
                     "operator": self._seen.get("operator"), "tech": self._seen.get("tech"),
                     "signal": {key: self._seen.get(key) for key in ("rssi", "rsrp", "rsrq")},
                     "apn": self._apn or None,
@@ -378,10 +384,11 @@ class Cellular:
 
     # An SMS to number (mowbite_net and the gate of alerts.py decide who and how often); it goes out once the modem
     # is registered.
-    # done(ok): told once the job ended, from the thread of the service.
+    # done(ok, reason, detail): told once the job ended, from the thread of the service; without ok a
+    # reason of the event SMS and what the modem said, or None.
     def sms_send(self, number, text, kind="message", done=None):
         self._submit("sms", number=modem.check_number(number), text=modem.sms_text(text), kind=str(kind)[:24],
-                     done=done or (lambda ok: None))
+                     done=done or (lambda ok, reason=None, detail=None: None))
         return {"accepted": True}
 
     def _submit(self, job, **args):
@@ -432,7 +439,7 @@ class Cellular:
     def _tell(self):
         with self._lock:
             shown = (self._state(), self._op and self._op["state"], self._op and self._op["op"], self._route(),
-                     self._via, self._over_limit(), tuple(self._switches.values()))
+                     self._via, self._over_limit(), tuple(self._switches.values()), self._firewall_reason)
             flags = {"route": self._route(), "live_cellular": self._switches["live_cellular"]}
             interface = self.hw.net if self._via == "cellular" and self._route_ready else None
         if flags != self._flags_published:
@@ -511,6 +518,9 @@ class Cellular:
 
     def _periodic(self):
         now = self._clock()
+        # Also while the modem is off: the owner learns before switching it on that it cannot run.
+        if not self._powered and now >= self._firewall_next:
+            self._firewall()
         if self._fault and self._fault_retry_at is not None and now >= self._fault_retry_at:
             self.log.line("fault: trying anew")
             with self._lock:
@@ -905,9 +915,12 @@ class Cellular:
         try:
             if self.firewall.hold("mobile", nftables.mobile(self.hw.net, self._ports())):
                 self.log.line("firewall loaded")
+            self._firewall_reason, self._firewall_next = None, float("inf")
             return True
         except (nftables.Unavailable, OSError, ValueError) as error:
-            self.log.line(f"firewall: {error}")
+            if self._firewall_reason is None:
+                self.log.line(f"firewall: {error}")
+            self._firewall_reason, self._firewall_next = "NO_FIREWALL", self._clock() + FIREWALL_RETRY
             return False
 
     # No IPv6 over the interface (the rules drop it as well): NetworkManager switches it off, this checks and insists.
@@ -1211,8 +1224,11 @@ class Cellular:
     def _job_sms(self, number, text, kind, done):
         try:
             self._send_sms(number, text, kind)
+        except Refused as why:
+            done(False, self._firewall_reason or why.reason, why.fields.get("detail"))
+            raise
         except Exception:
-            done(False)
+            done(False, "MODEM_FAILED")
             raise
         done(True)
 
@@ -1220,7 +1236,7 @@ class Cellular:
     def _send_sms(self, number, text, kind):
         with self._modem(despite_fault=True):
             if not self._registered and not self._wait_registered(REGISTER_WAIT):
-                raise Refused("MODEM_FAILED", "no network for an SMS")
+                raise Refused("SMS_NO_NETWORK", "no network for an SMS")
             last = None
             for attempt in range(3):
                 try:
@@ -1235,7 +1251,9 @@ class Cellular:
                     self.log.line(f"sms {kind} to {modem.tail(number)}: try {attempt + 1} failed")
                     if attempt < 2:
                         self._sleep(20.0)
-            raise Refused("MODEM_FAILED", f"the SMS did not go out: {last}")
+            rejected = isinstance(last, AtError)
+            raise Refused("SMS_REJECTED" if rejected else "MODEM_FAILED", f"the SMS did not go out: {last}",
+                          detail=last.answer[:80] if rejected else None)
 
     # ---- lpac ------------------------------------------------------------------------------------------------
 

@@ -739,6 +739,11 @@ def answer(st):
         out["vendor_exit"] = vendor_fit(device("recovery")) is not None
     except (Refused, OSError):
         out["vendor_exit"] = False
+    # What approved of a package has to name; null where it cannot be told.
+    try:
+        out["board"] = {"uboot": sha256_file(device("uboot")), "fdt": board_fdt(device("recovery"))[0]}
+    except (Refused, OSError):
+        out["board"] = None
     return out
 
 

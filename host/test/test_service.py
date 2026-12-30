@@ -1996,6 +1996,7 @@ class FakeCellular:
 
     def sms_send(self, number, text, kind="message", done=None):
         self.calls.append(("sms", number, text, kind))
+        self.sms_done = done
         if done:
             done(True)
         return {"accepted": True}
@@ -2084,6 +2085,18 @@ class CellularTopicsTest(CellularTest):
         with redirect_stdout(StringIO()):
             self.message(service.SMS, {**alarm, "number": "0170"})
         self.assertEqual(len([c for c in self.mobile.calls if c[0] == "sms"]), 2)
+
+    def test_the_event_tells_what_became_of_an_sms(self):
+        self.message(service.SMS, {"number": "+491701234567", "kind": "alarm", "text": "x", "id": "7"})
+        self.message(service.SMS, {"number": "+491701234567", "kind": "alarm", "text": "x"})
+        self.mobile.sms_done(False, "SMS_REJECTED", "+CMS ERROR: 350")
+        events = [sent[1] for sent in self.published.sent if sent[0] == auth.EVENT]
+        self.assertEqual(events, [
+            {"type": "SMS", "kind": "alarm", "result": "sent", "severity": "info", "resume": "auto", "sms_id": "7"},
+            {"type": "SMS", "kind": "alarm", "result": "held", "severity": "warning", "resume": "auto",
+             "reason": "SMS_COOLDOWN"},
+            {"type": "SMS", "kind": "alarm", "result": "failed", "severity": "warning", "resume": "auto", "sms_id": "7",
+             "reason": "SMS_REJECTED", "detail": "+CMS ERROR: 350"}])
 
     def test_without_a_modem_nothing(self):
         self.host = service.Host(self.paths, self.updater, self.watch, self.fake, self.published)

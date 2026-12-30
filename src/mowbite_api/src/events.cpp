@@ -399,6 +399,17 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Kernel went back",
            "The new kernel didn't run properly, so the mower went back to the previous kernel.",
            "The reason is shown with the kernel in the updates."}}}}},
+      {"KERNEL_NOT_APPROVED",
+       {"The kernel was not tried with the U-Boot or on the board of this Tron, or its board is not known",
+        {},
+        {{"de",
+          {"Kernel für diesen Mäher nicht freigegeben",
+           "Dieser Kernel wurde mit der Hardware dieses Mähers noch nicht getestet und wird nicht installiert.",
+           "Nichts zu tun. Der Mäher läuft mit seinem jetzigen Kernel weiter."}},
+         {"en",
+          {"Kernel not approved for this mower",
+           "This kernel hasn't been tested with the hardware of this mower and won't be installed.",
+           "You don't need to do anything. The mower keeps running on its current kernel."}}}}},
       {"KERNEL_WRITE_FAILED",
        {"The kernel could not be written or read back: nothing is selected, the mower does not restart",
         {},
@@ -1306,6 +1317,40 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
       {"BACK", {"The MowBite Updater took openmower.back and switches back to OpenMower", {}}},
       {"ESIM_FAILED", {"The eSIM refused a step of host.esim_*, or it failed", {}}},
       {"MODEM_FAILED", {"The modem did not answer, or not as expected", {}}},
+      {"SMS_COOLDOWN",
+       {"An SMS of the same kind went to this number a short while ago",
+        {},
+        {{"de", {"SMS zurückgehalten", "Vor Kurzem ging schon eine SMS dieser Art an diese Nummer.", "Nichts zu tun."}},
+         {"en",
+          {"Text message held back", "A message of this kind went to this number a short while ago.",
+           "You don't need to do anything."}}}}},
+      {"SMS_LIMIT",
+       {"The SMS of the last 24 h reached the limit of the host",
+        {},
+        {{"de",
+          {"SMS-Tageslimit erreicht", "Der Mäher hat in den letzten 24 Stunden schon sehr viele SMS verschickt.",
+           "Wähle weniger Ereignisse für die SMS aus."}},
+         {"en",
+          {"Daily text message limit reached", "The mower has sent a lot of messages in the last 24 hours.",
+           "Pick fewer events for text messages."}}}}},
+      {"SMS_NO_NETWORK",
+       {"The modem found no mobile network for the SMS",
+        {},
+        {{"de",
+          {"Kein Mobilfunknetz", "Der Mäher hat kein Mobilfunknetz gefunden, die SMS ging nicht raus.",
+           "Prüfe Empfang und eSIM unter Einstellungen › Mäher › Mobilfunk."}},
+         {"en",
+          {"No mobile network", "The mower found no mobile network, so the message didn't go out.",
+           "Check signal and eSIM in Settings › Mower › Mobile data."}}}}},
+      {"SMS_REJECTED",
+       {"The modem or the network refused the SMS",
+        {Text("detail", "What the modem answered, such as +CMS ERROR: 350", false)},
+        {{"de",
+          {"SMS vom Netz abgelehnt", "Der Mobilfunkanbieter hat die SMS nicht angenommen.",
+           "Frage bei deinem Anbieter nach, ob die eSIM SMS verschicken darf."}},
+         {"en",
+          {"Text message rejected", "The mobile provider didn't accept the message.",
+           "Ask your provider whether the eSIM may send text messages."}}}}},
       {"NOT_FOUND", {"No eSIM profile with that ICCID", {}}},
       {"NO_TRIAL_KERNEL", {"recovery carries no kernel the installer wrote for a trial start", {}}},
       {"PROTECTED", {"The profile of the maker (class provisioning) cannot be deleted", {}}},
@@ -2522,6 +2567,47 @@ std::vector<ReasonEntry> IncidentKinds() {
           kind("STOP", "The mower stopped without a command and no event told a cause (stats.stops)")};
 }
 
+// A shared reason without its fields, where this event sends none of them.
+ReasonEntry NoFields(ReasonEntry reason) {
+  reason.fields.clear();
+  return reason;
+}
+
+// The texts of a reason the updater shares with the logic, in the words of the update.
+ReasonEntry ForUpdate(ReasonEntry reason, UserText de, UserText en) {
+  return WithTexts(std::move(reason), {{"de", std::move(de)}, {"en", std::move(en)}});
+}
+
+// Why the modem cannot run.
+ReasonEntry CellularNoFirewall(const char* severity, const char* resume) {
+  return ForUpdate(R("NO_FIREWALL", severity, resume),
+                   {"Mobilfunk nicht möglich",
+                    "Dem Kernel dieses Mähers fehlt der Schutz für Mobilfunk, deshalb bleibt das Modem aus.",
+                    "Installiere den aktuellen MowBite-Kernel. Hilft das nicht, erstelle ein Support-Paket."},
+                   {"Mobile data not possible",
+                    "The kernel of this mower lacks the protection for mobile data, so the modem stays off.",
+                    "Install the current MowBite kernel. If that doesn't help, create a support package."});
+}
+
+// Why an SMS did not go out (event SMS).
+std::vector<ReasonEntry> SmsReasons() {
+  return {R("SMS_REJECTED", "warning", "auto"),
+          R("SMS_NO_NETWORK", "warning", "auto"),
+          R("SMS_COOLDOWN", "warning", "auto"),
+          R("SMS_LIMIT", "warning", "auto"),
+          CellularNoFirewall("warning", "auto"),
+          ForUpdate(R("MODEM_FAILED", "warning", "auto"),
+                    {"Modem antwortet nicht", "Das Mobilfunkmodem hat nicht oder nicht wie erwartet geantwortet.",
+                     "Starte das Modem unter Einstellungen › Mäher › Mobilfunk neu."},
+                    {"Modem not answering", "The mobile modem didn't answer, or not as expected.",
+                     "Restart the modem in Settings › Mower › Mobile data."}),
+          ForUpdate(R("BUSY", "warning", "auto"),
+                    {"Modem beschäftigt", "Das Modem hatte zu viel zu tun, die SMS ging nicht raus.",
+                     "Nichts zu tun."},
+                    {"Modem busy", "The modem had too much to do, so the message didn't go out.",
+                     "You don't need to do anything."})};
+}
+
 // severity and resume of an event that is always a notice.
 std::vector<Field> Notice(std::vector<Field> fields) {
   fields.push_back(Text("severity", "Always info", true, {"info"}));
@@ -2780,6 +2866,17 @@ const std::vector<EventEntry>& Events() {
              Text("reason", "Why: a fixed name in capitals", true),
              Text("severity", "Always error", true, {"error"}), Text("resume", "Always user", true, {"user"})},
             FirmwareFailures(), "error", "user"),
+      Event("SMS", "host",
+            "What became of an SMS of notify.sms_*, which notify.log tells too. The first that failed goes out as a "
+            "push whatever is picked, the next one after an SMS went out again",
+            {Text("kind", "Its event or test, as in notify.log", true),
+             Text("result", "sent (the network took it), failed or held (by the limits of the host)", true,
+                  {"sent", "failed", "held"}),
+             Text("sms_id", "The one of its entry in notify.log", false),
+             Text("reason", "Why it failed or was held: a fixed name in capitals", false),
+             Text("severity", "info when sent, else warning", true, {"info", "warning"}),
+             Text("resume", "Always auto", true, {"auto"})},
+            SmsReasons(), "warning", "auto"),
       Event("CELLULAR_LIMIT", "host",
             "The data of the month over the modem reached 80 % of limit_mb, or the limit itself (100 %): then they stop "
             "until the next month, so a push of it may only come over WLAN. Each once a month; pushes and SMS of it "
@@ -3705,17 +3802,6 @@ std::vector<ReasonEntry> SoundRefusals() {
   return reasons;
 }
 
-// A shared reason without its fields, where this event sends none of them.
-ReasonEntry NoFields(ReasonEntry reason) {
-  reason.fields.clear();
-  return reason;
-}
-
-// The texts of a reason the updater shares with the logic, in the words of the update.
-ReasonEntry ForUpdate(ReasonEntry reason, UserText de, UserText en) {
-  return WithTexts(std::move(reason), {{"de", std::move(de)}, {"en", std::move(en)}});
-}
-
 // Why the way from away does not run (mowbite/host/remote) or was refused.
 std::vector<ReasonEntry> RemoteHeld() {
   return {R("NO_TUN", "info", "user"), R("NOT_IN_OS", "info", "user"), R("NO_BROKER", "info", "auto"),
@@ -3867,6 +3953,7 @@ std::vector<ReasonEntry> UpdateReasons() {
           R("NOT_CHARGING", "warning", "auto"),
           GateBatteryLow(),
           R("KERNEL_WRITE_FAILED", "error", "user"),
+          R("KERNEL_NOT_APPROVED", "info", "auto"),
           R("KERNEL_FELL_BACK", "warning", "user"),
           R("BASE_WRITE_FAILED", "error", "user"),
           R("BASE_FELL_BACK", "warning", "user"),
@@ -4144,6 +4231,10 @@ const std::vector<EventEntry>& Refusals() {
             "when halted; never an event",
             {Text("reason", "Why: a fixed name in capitals", true)},
             HostOsReasons(), "error", "user"),
+      Event("CELLULAR_HELD", "host",
+            "The reason of host.cellular_get while the modem cannot run on this mower; never an event",
+            {Text("reason", "Why: a fixed name in capitals", true)},
+            {CellularNoFirewall("error", "user")}, "error", "user"),
       Event("HOTSPOT", "host",
             "The reason of repeater in mowbite/host/status while it is held; LOGIN also after the login was opened, "
             "ROUTER_SILENT also after the second silence within a day switched it off; state in when is the one of "

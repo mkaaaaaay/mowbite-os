@@ -433,8 +433,10 @@ void BridgeCore::OnHostEvent(std::string_view payload) {
   details.erase("type");
   const double t = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
   const Json built = BuildEvent(type, details, t);
-  Send(kEventsTopic, built.dump(), false);
+  std::string text = built.dump();
+  Send(kEventsTopic, text, false);
   Event(built);
+  out_.host_events.push_back(std::move(text));
 }
 
 void BridgeCore::AppAccess() {

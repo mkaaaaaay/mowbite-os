@@ -41,6 +41,8 @@ struct Sms {
   bool owner = false;
   // Of an alarm, which the host adds for an owner only.
   std::optional<std::pair<double, double>> position;
+  // Of its entry in notify.log; the event SMS of the host carries it.
+  std::string id = {};
 };
 
 // s between the SMS of an alarm that stays taken, to the owners.
@@ -59,6 +61,9 @@ std::vector<Sms> SmsOf(const std::vector<Push>& pushes, const NotifyConfig& conf
 std::vector<Sms> AlarmRepeat(const NotifyConfig& config, const std::string& text, const Position& position);
 // The payload of mowbite/host/sms; the position only for an owner.
 std::string SmsPayload(const Sms& sms);
+// The entry of an SMS handed to the host at t (unix s), and what an event SMS makes of it: false without its entry.
+json SmsLogEntry(const Sms& sms, int64_t t);
+bool NoteSmsResult(const json& event, std::deque<json>* log);
 
 struct Delivery {
   bool sent = false;                // at least one target took it

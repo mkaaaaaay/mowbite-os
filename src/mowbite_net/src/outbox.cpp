@@ -86,8 +86,31 @@ std::vector<Sms> AlarmRepeat(const NotifyConfig& config, const std::string& text
 std::string SmsPayload(const Sms& sms) {
   nlohmann::ordered_json payload{{"number", sms.number}, {"kind", sms.kind}, {"text", sms.text}, {"owner", sms.owner}};
   if (!sms.phase.empty()) payload["phase"] = sms.phase;
+  if (!sms.id.empty()) payload["id"] = sms.id;
   if (sms.owner && sms.position) payload["position"] = {{"lat", sms.position->first}, {"lon", sms.position->second}};
   return payload.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);
+}
+
+json SmsLogEntry(const Sms& sms, int64_t t) {
+  return {{"t", t}, {"sent", true}, {"kind", sms.kind}, {"title", sms.text}, {"channel", "sms"}, {"result", "handed"},
+          {"sms_id", sms.id}};
+}
+
+bool NoteSmsResult(const json& event, std::deque<json>* log) {
+  const auto text = [&event](const char* key) {
+    const auto found = event.find(key);
+    return found != event.end() && found->is_string() ? found->get<std::string>() : std::string();
+  };
+  const std::string id = text("sms_id"), result = text("result"), reason = text("reason");
+  if (id.empty() || (result != "sent" && result != "failed" && result != "held")) return false;
+  for (json& entry : *log) {
+    if (!entry.is_object() || entry.value("sms_id", json()) != json(id)) continue;
+    entry["result"] = result;
+    entry["sent"] = result == "sent";
+    if (!reason.empty()) entry["reason"] = reason;
+    return true;
+  }
+  return false;
 }
 
 Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, double t,

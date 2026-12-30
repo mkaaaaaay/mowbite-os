@@ -144,6 +144,10 @@ const std::map<std::string, std::pair<std::string, std::string>>& Table() {
         "du es erhöhst.",
         "{n}: {limit} MB data limit used up. Mobile and correction data are blocked until the month ends or you raise "
         "the limit."}},
+      {"sms_failed.title", {"SMS nicht verschickt", "Text message not sent"}},
+      {"sms_failed",
+       {"{n} konnte eine SMS nicht verschicken: {reason}. Verlass dich nicht auf SMS, bis das behoben ist.",
+        "{n} couldn't send a text message: {reason}. Don't rely on text messages until this is fixed."}},
       {"schedule_skipped.title", {"Geplanter Start ausgefallen", "Planned start skipped"}},
       {"schedule_skipped", {"{n} ist um {at} nicht losgefahren: {reason}.", "{n} didn't set off at {at}: {reason}."}},
       {"skip_missed", {"die Zeit verstrich, während er aus war", "the time passed while it was off"}},

@@ -2030,7 +2030,8 @@ const std::vector<Method>& Methods() {
               false),
        Object("result", "How it went",
               {Text("result",
-                    "sent: to at least one (sms: handed to the host, which may hold it back by its limits); "
+                    "sent: to at least one (sms: handed to the host; notify.log and the event SMS tell "
+                    "the outcome); "
                     "no_target: no topic and no phone, or no number",
                     true, {"sent", "failed", "no_target"})}),
        ""},
@@ -2051,7 +2052,14 @@ const std::vector<Method>& Methods() {
       {"notify.log", "mowbite_net", "The last pushes, newest first",
        Object("params", "How many", {Whole("limit", "", 1, kNotifyMaxLog, "The last so many", false)}, false),
        Rows("result", "A push",
-            {UnixTime("t", "When"), Bool("sent", "Reached at least one target; an SMS: handed to the host"),
+            {UnixTime("t", "When"),
+             Bool("sent", "Reached at least one target; an SMS: handed to the host and not known to have failed"),
+             Text("result",
+                  "Of an SMS: handed (to the host, no word yet), sent (the network took it), failed or held (by the "
+                  "limits of the host)",
+                  false, {"handed", "sent", "failed", "held"}),
+             Text("reason", "Of an SMS that failed or was held: a reason of the event SMS", false),
+             Text("sms_id", "Of an SMS: the one of the event SMS", false),
              Text("kind", "Its event or test"), Text("title", "Its title; an SMS: its text without a position"),
              Text("channel", "sms for an SMS, else not there", false, {"sms"})}),
        ""},
@@ -2615,7 +2623,7 @@ const std::vector<Method>& Methods() {
        kHostOffered},
       {"host.cellular_get", "mowbite_host",
        "The mobile connection: mode, state, network, signal, eSIM profile in use, data of the month and the job that "
-       "runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP or limit",
+       "runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP, limit or reason",
        NoParams(), CellularStatus(), kModemOffered},
       {"host.cellular_set", "mowbite_host",
        "Changes what is given and answers like host.cellular_get. mode off (from the start) | always | no_wifi (on "
@@ -3221,6 +3229,10 @@ std::vector<Field> CellularFields() {
           Text("state", "off, searching, registered, data or fault", true,
                {"off", "searching", "registered", "data", "fault"}),
           Nullable(Text("message", "English text of the fault or the last step, else null")),
+          Nullable(Text("reason",
+                        "Why the modem cannot run on this mower, a reason of CELLULAR_HELD, also while mode is off; "
+                        "else null",
+                        false)),
           Nullable(Text("operator", "Network the modem is on")), Nullable(Text("tech", "GSM, UMTS, LTE or 5G")),
           Object("signal", "null without a measurement",
                  {Nullable(Number("rssi", "dBm", "")), Nullable(Number("rsrp", "dBm", "")),

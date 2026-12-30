@@ -290,6 +290,33 @@ TEST(Outbox, SmsPayloadForTheHost) {
                                      "owner": true})"));
 }
 
+TEST(Outbox, TheHostTellsWhatBecameOfAnSms) {
+  std::deque<json> log;
+  Sms sms{"+49151000001", "alarm", "new", "Alarm", true, std::nullopt};
+  for (const char* id : {"1-1", "1-2"}) {
+    sms.id = id;
+    log.push_back(SmsLogEntry(sms, 1));
+  }
+  EXPECT_EQ(json::parse(SmsPayload(sms))["id"], "1-2");
+  EXPECT_EQ(log[0], json::parse(R"({"t": 1, "sent": true, "kind": "alarm", "title": "Alarm", "channel": "sms",
+                                   "result": "handed", "sms_id": "1-1"})"));
+  const json failed = json::parse(R"({"type": "SMS", "sms_id": "1-1", "result": "failed", "reason": "SMS_REJECTED"})");
+  EXPECT_TRUE(NoteSmsResult(failed, &log));
+  EXPECT_EQ(log[0]["sent"], false);
+  EXPECT_EQ(log[0]["result"], "failed");
+  EXPECT_EQ(log[0]["reason"], "SMS_REJECTED");
+  EXPECT_EQ(log[1]["result"], "handed");
+  EXPECT_TRUE(NoteSmsResult(json::parse(R"({"sms_id": "1-2", "result": "sent"})"), &log));
+  EXPECT_EQ(log[1]["sent"], true);
+  EXPECT_EQ(log[1]["result"], "sent");
+  const std::deque<json> before = log;
+  for (const char* other : {R"({"sms_id": "9-9", "result": "failed"})", R"({"result": "failed"})",
+                            R"({"sms_id": 1, "result": "failed"})", R"({"sms_id": "1-2", "result": "lost"})"}) {
+    EXPECT_FALSE(NoteSmsResult(json::parse(other), &log)) << other;
+  }
+  EXPECT_EQ(log, before);
+}
+
 TEST(Outbox, AlarmSmsHaveKindsOfTheirOwnAndThePositionGoesToTheOwnerOnly) {
   NotifyConfig c = Config();
   SmsTarget anna{"+49151000001", "Anna", {"alarm"}, std::pair{22 * 60, 7 * 60}, true};

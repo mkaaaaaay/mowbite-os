@@ -24,6 +24,7 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from launch.actions import TimerAction
 from mowbite_msgs.msg import MqttPublish, Weather, WeatherRequest
+from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import mosquitto, mqtt_connect, mqtt_rpc, sim_files, sim_stack, store_answer, wait_until  # noqa: E402
@@ -126,6 +127,7 @@ class TestNet(unittest.TestCase):
         cls.node.create_subscription(Weather, "net/weather", cls.weather.append, 10)
         cls.ask_weather = cls.node.create_publisher(WeatherRequest, "net/weather/request", 10)
         cls.publish = cls.node.create_publisher(MqttPublish, "bridge/publish", 100)
+        cls.host_event = cls.node.create_publisher(String, "host/event", 50)
         cls.events = []
         cls.node.create_subscription(
             MqttPublish, "bridge/publish",
@@ -197,6 +199,20 @@ class TestNet(unittest.TestCase):
         log = self.result("notify.log", {"limit": 5})
         self.assertEqual(log[0]["kind"], "test")
         self.assertTrue(log[0]["sent"])
+
+        # An SMS the network refused, as the host tells: in the log, and once as a push.
+        self.result("notify.sms_add", {"number": "+4915111111111", "events": ["alarm"]})
+        self.assertEqual(self.result("notify.test", {"channel": "sms"}), {"result": "sent"})
+        entry = self.result("notify.log", {"limit": 1})[0]
+        self.assertEqual((entry["channel"], entry["result"], entry["sent"]), ("sms", "handed", True))
+        mark = len(REQUESTS)
+        self.host_event.publish(String(data=json.dumps(
+            {"type": "SMS", "kind": "test", "result": "failed", "reason": "SMS_REJECTED", "sms_id": entry["sms_id"]})))
+        failed = wait_until(lambda: posts(mark, "/up/phone"), 20)
+        self.assertEqual([push["body"]["kind"] for push in failed], ["sms_failed"])
+        log = self.result("notify.log", {"limit": 5})
+        entry = next(e for e in log if e.get("sms_id") == entry["sms_id"])
+        self.assertEqual((entry["result"], entry["reason"], entry["sent"]), ("failed", "SMS_REJECTED", False))
 
         # An event of the logic: done is picked.
         mark = len(REQUESTS)

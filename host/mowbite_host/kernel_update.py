@@ -294,13 +294,19 @@ class KernelUpdates:
 
     def _prepare_kernel(self, candidate):
         self._set_phase("verifying", component=KERNEL, revision=candidate["revision"])
-        self._check_unfit(KERNEL, {})
+        self._check_unfit(KERNEL, candidate)
         source = self.net if candidate.get("from") == "net" else self.inbox
         staged = source.stage(candidate, self._progress())
         bundle.check_platform(staged, self.platform())
         self._check_abort()
         self._set_phase("unpacking")
-        self._kernel_call("stage", staged.path)
+        try:
+            self._kernel_call("stage", staged.path)
+        except Refused as why:
+            # Not offered again: what this Tron is does not change.
+            if why.reason == "KERNEL_NOT_APPROVED":
+                self._block(KERNEL, candidate["revision"], why.reason, "refused")
+            raise
         self._set_phase("waiting_gate")
 
     # prepare, the gate (closed as for _wait_restart_gate), switch; every end but the restart gives the hold back and

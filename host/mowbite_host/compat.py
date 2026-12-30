@@ -107,7 +107,8 @@ CHECKS = {"app": app_with_os, "kernel": _from_api(KERNEL_API), "base": _from_api
 EXPLAIN = {"APP_TOO_OLD": "the app is too old for the OS that is installed",
            "APP_API_BREAK": "the app was built for another break of the api than the OS that is installed",
            "OS_TOO_OLD": "the OS that is installed is too old for it",
-           "HOST_TOO_OLD": "mowbite-host is too old for it"}
+           "HOST_TOO_OLD": "mowbite-host is too old for it",
+           "KERNEL_NOT_APPROVED": "the kernel was not tried on this Tron"}
 
 
 # Why meta of component does not go with the OS of os_meta ({} without an OS); None when it does, and for the OS.

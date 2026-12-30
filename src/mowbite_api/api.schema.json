@@ -1558,6 +1558,9 @@
           "$ref": "#/$defs/event.FIRMWARE_FAILED"
         },
         {
+          "$ref": "#/$defs/event.SMS"
+        },
+        {
           "$ref": "#/$defs/event.CELLULAR_LIMIT"
         },
         {
@@ -3976,6 +3979,13 @@
               ],
               "type": [
                 "object",
+                "null"
+              ]
+            },
+            "reason": {
+              "description": "Why the modem cannot run on this mower, a reason of CELLULAR_HELD, also while mode is off; else null",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -11326,6 +11336,89 @@
       "type": "object",
       "x-emitter": "bridge"
     },
+    "event.SMS": {
+      "additionalProperties": false,
+      "description": "What became of an SMS of notify.sms_*, which notify.log tells too. The first that failed goes out as a push whatever is picked, the next one after an SMS went out again",
+      "properties": {
+        "detail": {
+          "description": "What the modem answered, such as +CMS ERROR: 350",
+          "type": "string"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "kind": {
+          "description": "Its event or test, as in notify.log",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why it failed or was held: a fixed name in capitals",
+          "enum": [
+            "SMS_REJECTED",
+            "SMS_NO_NETWORK",
+            "SMS_COOLDOWN",
+            "SMS_LIMIT",
+            "NO_FIREWALL",
+            "MODEM_FAILED",
+            "BUSY"
+          ],
+          "type": "string"
+        },
+        "result": {
+          "description": "sent (the network took it), failed or held (by the limits of the host)",
+          "enum": [
+            "sent",
+            "failed",
+            "held"
+          ],
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "info when sent, else warning",
+          "enum": [
+            "info",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "sms_id": {
+          "description": "The one of its entry in notify.log",
+          "type": "string"
+        },
+        "state": {
+          "description": "What it is busy with",
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "SMS",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "kind",
+        "result",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "host"
+    },
     "event.STATE": {
       "additionalProperties": false,
       "description": "The state changed; a pause carries its reason",
@@ -12367,6 +12460,7 @@
               "BASE_FELL_BACK",
               "FIRMWARE_UPDATED",
               "FIRMWARE_FAILED",
+              "SMS",
               "CELLULAR_LIMIT",
               "REMOTE_ACCESS_ON",
               "REMOTE_ACCESS_EXPIRES",
@@ -12921,6 +13015,13 @@
             "null"
           ]
         },
+        "reason": {
+          "description": "Why the modem cannot run on this mower, a reason of CELLULAR_HELD, also while mode is off; else null",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "restarts_last_hour": {
           "description": "Restarts of the modem within the last hour",
           "type": "integer"
@@ -13255,6 +13356,13 @@
           ],
           "type": [
             "object",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "Why the modem cannot run on this mower, a reason of CELLULAR_HELD, also while mode is off; else null",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -16588,9 +16696,27 @@
             "description": "Its event or test",
             "type": "string"
           },
+          "reason": {
+            "description": "Of an SMS that failed or was held: a reason of the event SMS",
+            "type": "string"
+          },
+          "result": {
+            "description": "Of an SMS: handed (to the host, no word yet), sent (the network took it), failed or held (by the limits of the host)",
+            "enum": [
+              "handed",
+              "sent",
+              "failed",
+              "held"
+            ],
+            "type": "string"
+          },
           "sent": {
-            "description": "Reached at least one target; an SMS: handed to the host",
+            "description": "Reached at least one target; an SMS: handed to the host and not known to have failed",
             "type": "boolean"
+          },
+          "sms_id": {
+            "description": "Of an SMS: the one of the event SMS",
+            "type": "string"
           },
           "t": {
             "description": "When",
@@ -17791,7 +17917,7 @@
       "description": "The result of notify.test: How it went",
       "properties": {
         "result": {
-          "description": "sent: to at least one (sms: handed to the host, which may hold it back by its limits); no_target: no topic and no phone, or no number",
+          "description": "sent: to at least one (sms: handed to the host; notify.log and the event SMS tell the outcome); no_target: no topic and no phone, or no number",
           "enum": [
             "sent",
             "failed",
@@ -33923,11 +34049,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:151",
+  "$id": "urn:mowbite-os:api:152",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 151,
+  "x-api": 152,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -34942,7 +35068,7 @@
       "result": "#/$defs/firmware.update.result"
     },
     "host.cellular_get": {
-      "description": "The mobile connection: mode, state, network, signal, eSIM profile in use, data of the month and the job that runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP or limit",
+      "description": "The mobile connection: mode, state, network, signal, eSIM profile in use, data of the month and the job that runs. Event CELLULAR with the same object at each change of state, job, way of NTRIP, limit or reason",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online and lists it: a mower with a modem",
@@ -37470,6 +37596,27 @@
             "fix": "Nothing to do.",
             "help": "This camera can't be unlocked from the app.",
             "name": "Not possible"
+          }
+        }
+      }
+    },
+    "CELLULAR_HELD": {
+      "NO_FIREWALL": {
+        "class": "cause",
+        "description": "The rules of the repeater could not be set or read back: nothing is forwarded",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Installiere den aktuellen MowBite-Kernel. Hilft das nicht, erstelle ein Support-Paket.",
+            "help": "Dem Kernel dieses Mähers fehlt der Schutz für Mobilfunk, deshalb bleibt das Modem aus.",
+            "name": "Mobilfunk nicht möglich"
+          },
+          "en": {
+            "fix": "Install the current MowBite kernel. If that doesn't help, create a support package.",
+            "help": "The kernel of this mower lacks the protection for mobile data, so the modem stays off.",
+            "name": "Mobile data not possible"
           }
         }
       }
@@ -43992,6 +44139,145 @@
         }
       }
     },
+    "SMS": {
+      "BUSY": {
+        "class": "cause",
+        "description": "The mower is busy with something else",
+        "fields": {
+          "state": ""
+        },
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Das Modem hatte zu viel zu tun, die SMS ging nicht raus.",
+            "name": "Modem beschäftigt"
+          },
+          "en": {
+            "fix": "You don't need to do anything.",
+            "help": "The modem had too much to do, so the message didn't go out.",
+            "name": "Modem busy"
+          }
+        }
+      },
+      "MODEM_FAILED": {
+        "class": "cause",
+        "description": "The modem did not answer, or not as expected",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Starte das Modem unter Einstellungen › Mäher › Mobilfunk neu.",
+            "help": "Das Mobilfunkmodem hat nicht oder nicht wie erwartet geantwortet.",
+            "name": "Modem antwortet nicht"
+          },
+          "en": {
+            "fix": "Restart the modem in Settings › Mower › Mobile data.",
+            "help": "The mobile modem didn't answer, or not as expected.",
+            "name": "Modem not answering"
+          }
+        }
+      },
+      "NO_FIREWALL": {
+        "class": "cause",
+        "description": "The rules of the repeater could not be set or read back: nothing is forwarded",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Installiere den aktuellen MowBite-Kernel. Hilft das nicht, erstelle ein Support-Paket.",
+            "help": "Dem Kernel dieses Mähers fehlt der Schutz für Mobilfunk, deshalb bleibt das Modem aus.",
+            "name": "Mobilfunk nicht möglich"
+          },
+          "en": {
+            "fix": "Install the current MowBite kernel. If that doesn't help, create a support package.",
+            "help": "The kernel of this mower lacks the protection for mobile data, so the modem stays off.",
+            "name": "Mobile data not possible"
+          }
+        }
+      },
+      "SMS_COOLDOWN": {
+        "class": "cause",
+        "description": "An SMS of the same kind went to this number a short while ago",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Vor Kurzem ging schon eine SMS dieser Art an diese Nummer.",
+            "name": "SMS zurückgehalten"
+          },
+          "en": {
+            "fix": "You don't need to do anything.",
+            "help": "A message of this kind went to this number a short while ago.",
+            "name": "Text message held back"
+          }
+        }
+      },
+      "SMS_LIMIT": {
+        "class": "cause",
+        "description": "The SMS of the last 24 h reached the limit of the host",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Wähle weniger Ereignisse für die SMS aus.",
+            "help": "Der Mäher hat in den letzten 24 Stunden schon sehr viele SMS verschickt.",
+            "name": "SMS-Tageslimit erreicht"
+          },
+          "en": {
+            "fix": "Pick fewer events for text messages.",
+            "help": "The mower has sent a lot of messages in the last 24 hours.",
+            "name": "Daily text message limit reached"
+          }
+        }
+      },
+      "SMS_NO_NETWORK": {
+        "class": "cause",
+        "description": "The modem found no mobile network for the SMS",
+        "fields": {},
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfe Empfang und eSIM unter Einstellungen › Mäher › Mobilfunk.",
+            "help": "Der Mäher hat kein Mobilfunknetz gefunden, die SMS ging nicht raus.",
+            "name": "Kein Mobilfunknetz"
+          },
+          "en": {
+            "fix": "Check signal and eSIM in Settings › Mower › Mobile data.",
+            "help": "The mower found no mobile network, so the message didn't go out.",
+            "name": "No mobile network"
+          }
+        }
+      },
+      "SMS_REJECTED": {
+        "class": "cause",
+        "description": "The modem or the network refused the SMS",
+        "fields": {
+          "detail": ""
+        },
+        "resume": "auto",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Frage bei deinem Anbieter nach, ob die eSIM SMS verschicken darf.",
+            "help": "Der Mobilfunkanbieter hat die SMS nicht angenommen.",
+            "name": "SMS vom Netz abgelehnt"
+          },
+          "en": {
+            "fix": "Ask your provider whether the eSIM may send text messages.",
+            "help": "The mobile provider didn't accept the message.",
+            "name": "Text message rejected"
+          }
+        }
+      }
+    },
     "SOUND_REFUSED": {
       "BUSY": {
         "class": "cause",
@@ -45391,6 +45677,25 @@
             "fix": "The reason is shown with the kernel in the updates.",
             "help": "The new kernel didn't run properly, so the mower went back to the previous kernel.",
             "name": "Kernel went back"
+          }
+        }
+      },
+      "KERNEL_NOT_APPROVED": {
+        "class": "cause",
+        "description": "The kernel was not tried with the U-Boot or on the board of this Tron, or its board is not known",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun. Der Mäher läuft mit seinem jetzigen Kernel weiter.",
+            "help": "Dieser Kernel wurde mit der Hardware dieses Mähers noch nicht getestet und wird nicht installiert.",
+            "name": "Kernel für diesen Mäher nicht freigegeben"
+          },
+          "en": {
+            "fix": "You don't need to do anything. The mower keeps running on its current kernel.",
+            "help": "This kernel hasn't been tested with the hardware of this mower and won't be installed.",
+            "name": "Kernel not approved for this mower"
           }
         }
       },
@@ -48428,12 +48733,12 @@
         "texts": {
           "de": {
             "fix": "Stimmt eine Richtung nicht, ist der Sensor anders eingebaut als eingestellt. Prüfe dann die Einbaulage in den Einstellungen der Plattform.",
-            "help": "Kippe und drehe den Mäher von Hand, wie angezeigt. So zeigt sich, ob der Sensor richtig herum eingebaut ist. Steht danach noch ein Notaus an, hebe ihn in der App auf.",
+            "help": "Kippe und drehe den Mäher von Hand, wie angezeigt. So zeigt sich, ob der Sensor richtig herum eingebaut ist. Löst dabei der Notaus aus, stelle den Mäher flach ab und warte: Nach etwa 3 Sekunden hebt er sich von selbst auf.",
             "name": "Lagesensor"
           },
           "en": {
             "fix": "If a direction is wrong, the sensor is mounted another way than set: check its mounting in the settings of the platform.",
-            "help": "Tilt and turn the mower by hand as shown. This shows whether the sensor is mounted the right way round. If an emergency stop is still on afterwards, release it in the app.",
+            "help": "Tilt and turn the mower by hand as shown. This shows whether the sensor is mounted the right way round. If the emergency stop triggers, put the mower down level and wait: it releases itself after about 3 seconds.",
             "name": "Motion sensor"
           }
         },
@@ -50119,12 +50424,12 @@
         "texts": {
           "de": {
             "fix": "",
-            "help": "",
+            "help": "Vorne anheben, bis der Mäher deutlich schräg steht (über 30 Grad). 2 bis 3 Sekunden halten, bis der Notaus auslöst, dann flach abstellen.",
             "name": "Weit kippen, bis der Notaus auslöst"
           },
           "en": {
             "fix": "",
-            "help": "",
+            "help": "Lift the front until the mower is clearly tilted (more than 30 degrees). Hold it for 2 to 3 seconds until the emergency stop triggers, then put it down level.",
             "name": "Tilt far until the emergency stop triggers"
           }
         }
@@ -50135,12 +50440,12 @@
         "texts": {
           "de": {
             "fix": "",
-            "help": "",
+            "help": "Hinten leicht anheben und das Heck nach rechts schwenken, bis die Nase etwa 30 Grad weiter nach links zeigt.",
             "name": "Nach links drehen"
           },
           "en": {
             "fix": "",
-            "help": "",
+            "help": "Lift the rear slightly and swing it to the right until the nose points about 30 degrees further to the left.",
             "name": "Turn to the left"
           }
         }
@@ -50151,12 +50456,12 @@
         "texts": {
           "de": {
             "fix": "",
-            "help": "",
+            "help": "Hinten leicht anheben und das Heck nach links schwenken, bis die Nase etwa 30 Grad weiter nach rechts zeigt.",
             "name": "Nach rechts drehen"
           },
           "en": {
             "fix": "",
-            "help": "",
+            "help": "Lift the rear slightly and swing it to the left until the nose points about 30 degrees further to the right.",
             "name": "Turn to the right"
           }
         }

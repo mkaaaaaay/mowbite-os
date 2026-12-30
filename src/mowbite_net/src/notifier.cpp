@@ -103,6 +103,13 @@ void Notifier::OnEvent(const json& event, double mono) {
     const int64_t seconds = what == "paused" ? event.value("seconds", int64_t{0}) : 0;
     Emit(kind, "", kPrioInfo, "bell", Say(lang, kind + ".title"),
          Say(lang, kind, {{"n", Name()}, {"minutes", std::to_string((seconds + 59) / 60)}}));
+  } else if (type == "SMS") {
+    // Goes whatever is picked: who counts on SMS has to know that none come.
+    const std::string result = Text(event, "result");
+    if (result == "sent") sms_failing_ = false;
+    if (result != "failed" || std::exchange(sms_failing_, true)) return;
+    Emit("sms_failed", "", kPrioInfo, "warning", Say(lang, "sms_failed.title"),
+         Say(lang, "sms_failed", {{"n", Name()}, {"reason", ReasonName(lang, type, reason, "")}}));
   } else if (type == "CELLULAR_LIMIT") {
     const auto whole = [&](const char* key) -> int64_t {
       return event.contains(key) && event[key].is_number() ? event[key].get<int64_t>() : 0;

@@ -27,7 +27,7 @@ STARTER_REASONS = {"SHA_MISMATCH": "SHA_MISMATCH", "COUNT_EXHAUSTED": "COUNT_EXH
                    "DEVICE": "STARTER_DEVICE", "IO": "STARTER_IO"}
 # A refusal of kernel-write as a reason of UPDATE.
 WRITER_REASONS = {"PACKAGE": "BAD_BUNDLE", "SIGNATURE": "BAD_SIGNATURE", "SPACE": "UPDATE_NO_SPACE",
-                  "NOT_APPROVED": bundle.PLATFORM_MISMATCH, "BUSY": "BUSY"}
+                  "NOT_APPROVED": "KERNEL_NOT_APPROVED", "BUSY": "BUSY"}
 # kernel-write reads recovery back and unpacks modules: its longest step by far stays below this (s).
 WRITER_TIMEOUT = 600
 # status only reads; it is asked for before MowBite OS starts and from the main loop of the host.
@@ -214,6 +214,16 @@ def _tell(line, on_progress):
         return
     if isinstance(said, dict) and isinstance(said.get("done"), int) and isinstance(said.get("total"), int):
         on_progress(said["done"], said["total"])
+
+
+# Whether the kernel of meta (its approved) was not tried on this Tron, by the U-Boot and board kernel-write tells;
+# False as long as either is not known: kernel-write checks it again before it writes.
+def not_approved(meta, seen):
+    approved, board = meta.get("approved"), (seen or {}).get("board")
+    if not isinstance(approved, dict) or not isinstance(board, dict):
+        return False
+    return any(isinstance(approved.get(key), list) and isinstance(board.get(key), str)
+               and board[key] not in approved[key] for key in ("uboot", "fdt"))
 
 
 # The release the selection of kernel-write names, None without a readable one.

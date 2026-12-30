@@ -1630,11 +1630,15 @@ TEST_F(Core, EventsOfTheLoginComeFromTheHost) {
   EXPECT_TRUE(e.contains("id"));
   EXPECT_TRUE(e.contains("t"));
   EXPECT_TRUE(mowbite_api::CheckEvent("AUTH_DEVICE_ADDED", e, false).empty());
+  // The nodes get the same: the pushes tell of the host too.
+  EXPECT_EQ(out.host_events, std::vector<std::string>{event->payload});
   // None the catalog gives to another emitter, none it does not know, nothing retained.
   for (const char* other : {R"({"type":"REMOTE_STOP","severity":"warning","resume":"user"})",
                             R"({"type":"AUTH_SOMETHING"})", R"({"severity":"info"})", "{broken"}) {
     core_.OnMqtt("mowbite/host/event", other, false);
-    EXPECT_FALSE(Find(core_.Take(), "events/json")) << other;
+    out = core_.Take();
+    EXPECT_FALSE(Find(out, "events/json")) << other;
+    EXPECT_TRUE(out.host_events.empty()) << other;
   }
   core_.OnMqtt("mowbite/host/event", R"({"type":"AUTH_DISARMED","severity":"warning","resume":"auto"})", true);
   EXPECT_FALSE(Find(core_.Take(), "events/json"));

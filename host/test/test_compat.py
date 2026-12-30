@@ -103,7 +103,7 @@ class CompatTest(unittest.TestCase):
     def test_every_reason_has_its_text(self):
         reasons = {row[3] for row in FITS if row[3]}
         # base_update.py compares the host.
-        self.assertEqual({*reasons, "HOST_TOO_OLD"}, set(compat.EXPLAIN))
+        self.assertEqual({*reasons, "HOST_TOO_OLD", "KERNEL_NOT_APPROVED"}, set(compat.EXPLAIN))
 
     def test_tables_name_the_same_components(self):
         # The host is no place of the installer: mowbite_boot takes it back.

@@ -293,6 +293,28 @@ TEST(Notifier, DataLimitAt80AndAt100) {
   EXPECT_TRUE(quiet.Take().empty());
 }
 
+TEST(Notifier, TheFirstSmsThatFailsIsToldWhateverIsPicked) {
+  NotifyRules rules = All();
+  rules.events.clear();
+  Notifier n = Make(rules);
+  const auto sms = [&n](const char* result) {
+    n.OnEvent({{"type", "SMS"}, {"kind", "alarm"}, {"result", result}, {"reason", "SMS_REJECTED"}}, 0);
+    return n.Take();
+  };
+  EXPECT_TRUE(sms("held").empty());
+  const auto out = sms("failed");
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].kind, "sms_failed");
+  EXPECT_EQ(out[0].message,
+            "Robi couldn't send a text message: Text message rejected. Don't rely on text messages until this is "
+            "fixed.");
+  EXPECT_TRUE(sms("failed").empty());
+  EXPECT_TRUE(sms("held").empty());
+  EXPECT_TRUE(sms("failed").empty());
+  EXPECT_TRUE(sms("sent").empty());
+  EXPECT_EQ(sms("failed").size(), 1u);
+}
+
 // The host cuts an SMS after 160 characters; ä, ö and ü take two bytes here and two letters there.
 TEST(Notifier, TheSmsOfTheDataLimitFitsWithTheLongestNameAndLimit) {
   const Vars vars = {{"n", std::string(32, 'N')}, {"used", "9999999"}, {"limit", "10000000"}};

@@ -380,10 +380,32 @@ const std::vector<SetupName>& SetupMoves() {
       {"left_up", "The left side goes up by the angle tilt", Named("Linke Seite anheben", "Lift the left side")},
       {"right_up", "The right side goes up by the angle tilt", Named("Rechte Seite anheben", "Lift the right side")},
       {"turn_left", "The mower turns left by the angle turn, seen from above",
-       Named("Nach links drehen", "Turn to the left")},
-      {"turn_right", "The mower turns right by the angle turn", Named("Nach rechts drehen", "Turn to the right")},
+       Both({"Nach links drehen",
+             "Hinten leicht anheben und das Heck nach rechts schwenken, bis die Nase etwa 30 Grad weiter nach links "
+             "zeigt.",
+             ""},
+            {"Turn to the left",
+             "Lift the rear slightly and swing it to the right until the nose points about 30 degrees further to the "
+             "left.",
+             ""})},
+      {"turn_right", "The mower turns right by the angle turn",
+       Both({"Nach rechts drehen",
+             "Hinten leicht anheben und das Heck nach links schwenken, bis die Nase etwa 30 Grad weiter nach rechts "
+             "zeigt.",
+             ""},
+            {"Turn to the right",
+             "Lift the rear slightly and swing it to the left until the nose points about 30 degrees further to the "
+             "right.",
+             ""})},
       {"tilt_stop", "The mower is tilted until the emergency TILT comes",
-       Named("Weit kippen, bis der Notaus auslöst", "Tilt far until the emergency stop triggers")},
+       Both({"Weit kippen, bis der Notaus auslöst",
+             "Vorne anheben, bis der Mäher deutlich schräg steht (über 30 Grad). 2 bis 3 Sekunden halten, bis der "
+             "Notaus auslöst, dann flach abstellen.",
+             ""},
+            {"Tilt far until the emergency stop triggers",
+             "Lift the front until the mower is clearly tilted (more than 30 degrees). Hold it for 2 to 3 seconds "
+             "until the emergency stop triggers, then put it down level.",
+             ""})},
   };
   return moves;
 }
@@ -840,12 +862,14 @@ const std::vector<SetupCheck>& SetupChecks() {
        {"NOT_SEEN", "WRONG_SIGN", "NO_EMERGENCY", "NO_DATA", "STOPPED", "INTERRUPTED", "NOT_DONE"},
        Both({"Lagesensor",
              "Kippe und drehe den Mäher von Hand, wie angezeigt. So zeigt sich, ob der Sensor richtig herum eingebaut "
-             "ist. Steht danach noch ein Notaus an, hebe ihn in der App auf.",
+             "ist. Löst dabei der Notaus aus, stelle den Mäher flach ab und warte: Nach etwa 3 Sekunden hebt er sich "
+             "von selbst auf.",
              "Stimmt eine Richtung nicht, ist der Sensor anders eingebaut als eingestellt. Prüfe dann die Einbaulage "
              "in den Einstellungen der Plattform."},
             {"Motion sensor",
              "Tilt and turn the mower by hand as shown. This shows whether the sensor is mounted the right way "
-             "round. If an emergency stop is still on afterwards, release it in the app.",
+             "round. If the emergency stop triggers, put the mower down level and wait: it releases itself after about "
+             "3 seconds.",
              "If a direction is wrong, the sensor is mounted another way than set: check its mounting in the "
              "settings of the platform."})},
       {"position", "measure", true, true,

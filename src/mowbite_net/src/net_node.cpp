@@ -153,6 +153,8 @@ class NetNode : public rclcpp::Node {
           sms_notifier_.OnEvent(event, mono);
           Flush();
         });
+    host_event_sub_ = create_subscription<std_msgs::msg::String>(
+        "host/event", rclcpp::QoS(50), [this](const std_msgs::msg::String& msg) { OnHostEvent(msg.data); });
     alarm_sub_ = create_subscription<std_msgs::msg::String>(
         "logic/alarm", LatchedQos(1), [this](const std_msgs::msg::String& msg) { OnAlarm(msg.data); });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
@@ -439,17 +441,34 @@ class NetNode : public rclcpp::Node {
     return mowbite_time::QuietAt(quiet, quiet_facts_, quiet_wall_).now;
   }
 
-  // To the host, which sends them or not (its gates); into the log as handed over. mutex_ held.
+  // An event of the host, which comes over the bridge alone. No SMS tells that SMS fail.
+  void OnHostEvent(const std::string& text) {
+    const json event = json::parse(text, nullptr, false);
+    if (!event.is_object()) return;
+    const double mono = MonotonicSeconds();
+    notifier_.OnEvent(event, mono);
+    if (event.value("type", json()) == json("SMS")) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (NoteSmsResult(event, &log_)) Write(kLogFile, json(log_));
+    } else {
+      sms_notifier_.OnEvent(event, mono);
+    }
+    Flush();
+  }
+
+  // To the host, which sends them or not (its gates); into the log as handed over, until the host tells the outcome.
+  // mutex_ held.
   void SendSms(const std::vector<Sms>& all) {
     if (all.empty()) return;
-    for (const Sms& sms : all) {
+    for (Sms sms : all) {
+      const int64_t t = static_cast<int64_t>(WallSeconds());
+      sms.id = std::to_string(t) + "-" + std::to_string(++sms_count_);
       mowbite_msgs::msg::MqttPublish msg;
       msg.topic = kSmsTopic;
       msg.payload = SmsPayload(sms);
       msg.retain = false;
       publish_pub_->publish(msg);
-      AddLog({{"t", static_cast<int64_t>(WallSeconds())}, {"sent", true}, {"kind", sms.kind}, {"title", sms.text},
-              {"channel", "sms"}});
+      AddLog(SmsLogEntry(sms, t));
       RCLCPP_INFO(get_logger(), "SMS %s to %s handed to the host", sms.kind.c_str(), NumberTail(sms.number).c_str());
     }
     Write(kLogFile, json(log_));
@@ -903,6 +922,8 @@ class NetNode : public rclcpp::Node {
   CountState count_;
   int64_t snooze_ = 0;
   std::deque<json> log_;
+  // SMS handed over in this start, for their ids.
+  uint64_t sms_count_ = 0;
   Outbox outbox_;
   std::deque<TestJob> tests_;
   mowbite_time::QuietFacts quiet_facts_;
@@ -940,6 +961,7 @@ class NetNode : public rclcpp::Node {
   std::unique_ptr<mowbite_time::QuietSource> quiet_source_;
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr request_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr host_event_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hw_sub_;

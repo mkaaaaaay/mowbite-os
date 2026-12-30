@@ -176,6 +176,8 @@ struct Outbox {
   std::optional<std::string> host_route;
   // host/cellular: {route, live_cellular} as booleans, false for anything else; unset while nothing new came.
   std::optional<std::string> host_cellular;
+  // host/event: the events of the host as they went out on events/json.
+  std::vector<std::string> host_events;
   // bridge/app_access: {online, login, revoked}, unset while nothing changed (AppAccess).
   std::optional<std::string> app_access;
 };

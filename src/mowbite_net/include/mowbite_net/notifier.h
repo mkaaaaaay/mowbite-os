@@ -102,6 +102,9 @@ class Notifier {
     bool reminds = false;
   };
 
+  // An SMS failed and none went out since.
+  bool sms_failing_ = false;
+
   std::string Name() const;
   // {n}: the name of the mower.
   Vars N() const { return {{"n", Name()}}; }

@@ -1296,6 +1296,14 @@ class KernelWrite(unittest.TestCase):
                 self.refused("NOT_APPROVED", "stage", self.package)
                 self.assert_untouched(before)
 
+    def test_status_tells_what_a_kernel_has_to_be_approved_for(self):
+        self.assertEqual(self.ok("status")["board"], {"uboot": sha(self.uboot), "fdt": sha(VENDOR_DTB)})
+        self.installed()
+        # recovery holds no vendor kernel any more: the board as kept.
+        self.assertEqual(self.ok("status")["board"], {"uboot": sha(self.uboot), "fdt": sha(VENDOR_DTB)})
+        os.unlink(self.path("userdata/mowbite-kernel/identity.json"))
+        self.assertIsNone(self.ok("status")["board"])
+
     def test_the_board_is_kept_from_the_vendor_kernel(self):
         self.installed()
         self.ok("cleanup")

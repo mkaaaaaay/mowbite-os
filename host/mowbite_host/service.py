@@ -15,8 +15,8 @@ import re
 import threading
 import time
 
-from mowbite_host import (Refused, alerts, cellular, command, files, gate, gesture, kernel, leaving, login_default,
-                          ssh, trial, wifi)
+from mowbite_host import (Refused, alerts, auth, cellular, command, files, gate, gesture, kernel, leaving,
+                          login_default, ssh, trial, wifi)
 from mowbite_host.auth import APP_BOX_HOST
 from mowbite_host.kernel_update import REBOOT
 from mowbite_host.login import AWAY
@@ -47,7 +47,8 @@ HOST_CELLULAR = "mowbite/host/cellular"
 HOST_ROUTE = "mowbite/host/route"
 # From the OS, retained: {"receiving": bool} of the corrections over the way NTRIP takes now (mowbite_ntrip).
 CORRECTIONS = "mowbite/host/corrections"
-# From the OS: {number, kind, phase?, text, position?, owner?}, one SMS of an alarm (notify of mowbite_net).
+# From the OS: {number, kind, phase?, text, position?, owner?, id?}, one SMS of an alarm (notify of mowbite_net). What
+# became of it is the event SMS, with that id.
 SMS = "mowbite/host/sms"
 # What the host listens to besides rpc/request on a mower with a modem.
 CELLULAR_TOPICS = (CORRECTIONS, SMS)
@@ -406,11 +407,26 @@ class Host:
             # Kept by the broker from earlier it would go out again at every connect.
             try:
                 outcome = self.sms_gate.sms(data.get("number"), data.get("kind"), str(data.get("text", "")),
-                                            data.get("position"), data.get("owner") is True, data.get("phase", ""))
+                                            data.get("position"), data.get("owner") is True, data.get("phase", ""),
+                                            tell=self._sms_told(data))
             except (alerts.Invalid, Refused) as why:
                 outcome = f"invalid: {why}"
             if outcome != "queued":
                 print(f"SMS of kind {data.get('kind')} not sent: {outcome}", flush=True)
+
+    # The event of the SMS of data for its result; without the number, which is personal.
+    def _sms_told(self, data):
+        def tell(result, reason, detail):
+            event = {"type": "SMS", "kind": data["kind"], "result": result,
+                     "severity": "info" if result == "sent" else "warning", "resume": "auto"}
+            if isinstance(data.get("id"), str):
+                event["sms_id"] = data["id"][:40]
+            if reason:
+                event["reason"] = reason
+            if detail:
+                event["detail"] = detail
+            self.publish(auth.EVENT, json.dumps(event), False)
+        return tell
 
     def handle(self, request, to, correlation, call_id, away=False):
         method = request["method"]
