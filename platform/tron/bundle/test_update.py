@@ -1269,11 +1269,11 @@ class PublishTest(Base):
         self.assertEqual(os.listdir(self.store), [])
 
     # A kernel package as platform/tron/kernel/package.sh makes it, signed for namespace.
-    def kernel_package(self, release, namespace="mowbite-kernel"):
+    def kernel_package(self, release, namespace="mowbite-kernel", approved=None, itb="0" * 64):
         members = {"boot.itb": b"itb", "modules.tar": b"modules"}
         members["kernel.json"] = json.dumps({
-            "schema": 1, "platform": "tron", "release": release, "inputs": "x", "approved": {},
-            "boot_itb": {"size": 3, "sha256": "0" * 64}, "modules_tar": {"size": 7, "sha256": "0" * 64}}).encode()
+            "schema": 1, "platform": "tron", "release": release, "inputs": "x", "approved": approved or {},
+            "boot_itb": {"size": 3, "sha256": itb}, "modules_tar": {"size": 7, "sha256": "0" * 64}}).encode()
         return self.signed(f"mowbite-kernel-{release}.tar.gz", "w:gz", members, namespace)
 
     # A base system for the app as make-update.py makes it.
@@ -1320,6 +1320,44 @@ class PublishTest(Base):
         other = os.path.join(self.root, "mowbite-kernel-6.12.69-13-mowbite.tar.gz")
         shutil.copyfile(self.bundle(B), other)
         self.assertNotEqual(self.publish(self.key, other).returncode, 0)
+
+    def test_a_kernel_is_approved_for_more_trons_and_nothing_else_of_it_changes(self):
+        release = "6.12.69-12-mowbite"
+        with open(os.environ["MOWBITE_SIGNERS"]) as f:
+            signers = f.read()
+        self.write(os.environ["MOWBITE_SIGNERS"], signers.replace("mowbite-index", "mowbite-index,mowbite-kernel"))
+        one, two = {"uboot": ["a"], "fdt": ["b"]}, {"uboot": ["a", "c"], "fdt": ["b", "d"]}
+        # A kernel that is not published yet cannot be approved for more.
+        done = self.publish("--approve", self.key, self.kernel_package(release, approved=two))
+        self.assertNotEqual(done.returncode, 0)
+        done = self.publish(self.key, self.kernel_package(release, approved=one), self.bundle(A))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.taken("preview")
+        before = self.index()
+
+        # Another image, a Tron less, the same Trons, another signature.
+        for package in ({"approved": two, "itb": "1" * 64}, {"approved": {"uboot": ["c"], "fdt": ["b", "d"]}},
+                        {"approved": one}, {"approved": two, "namespace": "mowbite-os"}):
+            done = self.publish("--approve", self.key, self.kernel_package(release, **package))
+            self.assertNotEqual(done.returncode, 0, package)
+        self.assertEqual(self.index(), before)
+
+        path = self.kernel_package(release, approved=two)
+        done = self.publish("--approve", self.key, path)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        after = self.index()
+        self.assertGreater(after["serial"], before["serial"])
+        rows = [{e["component"]: e for e in index["bundles"]} for index in (before, after)]
+        self.assertEqual(rows[0]["os"], rows[1]["os"])
+        with open(path, "rb") as f:
+            data = f.read()
+        self.assertEqual({**rows[0]["kernel"], "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                          "approved": two}, rows[1]["kernel"])
+        # The mower that holds the package from before takes the new one.
+        result, taken = self.taken("preview")
+        self.assertEqual((result["result"], taken), ("ok", [("kernel", release), ("os", A)]))
+        with open(os.path.join(self.root, "mower/userdata/mowbite-update/net", os.path.basename(path)), "rb") as f:
+            self.assertEqual(f.read(), data)
 
     def test_a_base_system_is_published_by_its_id(self):
         revision = "0123456789ab"

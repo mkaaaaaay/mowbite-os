@@ -5,6 +5,7 @@
   python3 -I publish.py --listed [--stable] [--notes <notes.json>] <private key> <bundle.tar.gz>...
   python3 -I publish.py --base [--stable] <private key> <platform>-base-<revision>...
   python3 -I publish.py --promote [--notes <notes.json>] <private key> <component>-<revision>
+  python3 -I publish.py --approve <private key> <mowbite-kernel package>
   python3 -I publish.py --image <private key> os-<revision> <image> <folder of models>
 
 preview by default, --stable and --promote (preview to stable) only on the owner's word. Each bundle of any component
@@ -23,6 +24,9 @@ A kernel package of the installer (mowbite-kernel-<release>.tar.gz of platform/t
 mowbite-kernel) is published like a bundle: component kernel, its release as revision, its build number as serial. So
 is a base system for the app (mowbite-base-<id>.tar of platform/tron/rootfs/make-image.sh --update, signed for
 mowbite-base with a key that holds for mowbite-host): component base, its id as revision.
+--approve replaces the package of a kernel in the index by one that differs in nothing but its approved lists, which
+only grow: the same kernel for more Trons. Its entry keeps the channel. A mower that has the old package loads the
+new one.
 --image adds the container image of an OS in the index (IMAGE, by its digest) to its entry, for mowers that run the
 OS with Docker: the MowBite Updater of a mower on OpenMower offers it to the mowers models.txt of the folder names
 (docker/mower/models). The image has to be public, built from the commit of the entry and for arm64; the files of the
@@ -179,6 +183,22 @@ def entry_of(path, channel):
             "url": f"{component}-{meta['revision']}/{name}", "release": f"{component}-{meta['revision']}",
             "channel": channel,
             **{key: meta[key] for key in origin.FIELDS if key in meta}, **brings(meta)}
+
+
+# The index entry of the kernel package at path in place of old, its entry so far.
+def approved_entry_of(path, named, work):
+    entry = entry_of(path, "preview")
+    old = named.get(entry["release"])
+    if entry["component"] != bundle.KERNEL or old is None:
+        raise Stop(f"{entry['release']} is no kernel in the index")
+    entry["channel"] = old["channel"]
+    was, now = (dict(bundle.read(p, bundle.KERNEL)[0]["kernel"]) for p in (fetched_bundle(old, work), path))
+    before, after = was.pop("approved"), now.pop("approved")
+    if was != now:
+        raise Stop(f"{path} holds another kernel than {entry['release']}")
+    if set(before) != set(after) or any(not set(before[key]) <= set(after[key]) for key in before) or before == after:
+        raise Stop(f"{path} approves no more Trons than {entry['release']}, or no longer all of them")
+    return entry
 
 
 # The index entry of a release that holds path as it is.
@@ -358,12 +378,15 @@ def main(argv):
     parser.add_argument("--listed", action="store_true")
     parser.add_argument("--base", action="store_true")
     parser.add_argument("--image", action="store_true")
+    parser.add_argument("--approve", action="store_true")
     parser.add_argument("--notes")
     parser.add_argument("key")
     parser.add_argument("items", nargs="+")
     args = parser.parse_args(argv)
-    if args.promote + args.listed + args.base + args.image > 1:
-        parser.error("one of --promote, --listed, --base and --image")
+    if args.promote + args.listed + args.base + args.image + args.approve > 1:
+        parser.error("one of --promote, --listed, --base, --image and --approve")
+    if args.approve and (args.stable or args.notes or len(args.items) != 1):
+        parser.error("--approve takes one kernel package, no --stable and no --notes")
     if args.image and len(args.items) != 3:
         parser.error("--image takes os-<revision>, the image and the folder of models")
     if args.notes and (args.image or args.base):
@@ -400,6 +423,10 @@ def main(argv):
                 gh("release", "upload", tag, *files, "--clobber")
                 entry["image"] = image
                 entry["platforms"] += [name for name in platforms if name not in entry["platforms"]]
+            elif args.approve:
+                entry = approved_entry_of(args.items[0], named, work)
+                gh("release", "upload", entry["release"], args.items[0] + ".sig", args.items[0], "--clobber")
+                index["bundles"][index["bundles"].index(named[entry["release"]])] = entry
             elif args.listed or args.base:
                 channel = "stable" if args.stable else "preview"
                 entries = [listed_entry_of(item, channel, work) if args.listed else base_entry_of(item, channel, work)
