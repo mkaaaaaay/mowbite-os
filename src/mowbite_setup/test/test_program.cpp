@@ -1083,6 +1083,193 @@ TEST(Program, TheImuShowsEveryMoveWithItsSign) {
   EXPECT_EQ(bench.StepState("imu")["state"], "ok");
 }
 
+// A step imu with the mower lifted and tilted by hand, and the emergency that brings.
+struct TiltBench : ReleaseBench {
+  TiltBench() {
+    hardware.telemetry_ok = true;
+    EXPECT_EQ(Refused(Start("imu")), "");
+    Run(0.8);
+  }
+  void Lean(double pitch_deg) {
+    imu.ax = 9.81 * std::sin(pitch_deg * M_PI / 180);
+    imu.az = 9.81 * std::cos(pitch_deg * M_PI / 180);
+  }
+  // Up with the front until the emergency comes, then down again.
+  void Tip(uint32_t bits) {
+    Lean(35);
+    Run(1.0);
+    Latch(bits);
+    Run(1.0);
+    Lean(0);
+  }
+  const uint32_t tilt = EmergencyBit("TILT");
+  const uint32_t lift = EmergencyBit("LIFT");
+};
+
+// Rule of the own release in a step imu: only once the mower stood level and still for 3 s, with the count of the last
+// hw/status, then every 1.5 s until it is gone.
+TEST(Program, TheEmergencyOfATiltIsReleasedOnceTheMowerStands) {
+  TiltBench bench;
+  bench.Lean(35);
+  bench.Run(1.0);
+  bench.Latch(bench.tilt | bench.lift);
+  bench.Run(5);
+  EXPECT_TRUE(bench.releases.empty());
+  EXPECT_EQ(bench.StepState("imu")["blocked"][0]["reason"], "INPUT_ACTIVE");
+  bench.Lean(0);
+  bench.Run(2.8);
+  EXPECT_TRUE(bench.releases.empty());
+  bench.Run(0.5);
+  ASSERT_EQ(bench.releases.size(), 1u);
+  EXPECT_EQ(bench.releases[0].second.latch_count, 1u);
+  bench.Run(1.6);
+  EXPECT_EQ(bench.releases.size(), 2u);
+  bench.hardware.emergency_reason = 0;
+  bench.Run(5);
+  EXPECT_EQ(bench.releases.size(), 2u);
+  // The next one of the same step again.
+  bench.Tip(bench.lift);
+  bench.Run(3.3);
+  ASSERT_EQ(bench.releases.size(), 3u);
+  EXPECT_EQ(bench.releases[2].second.latch_count, 2u);
+}
+
+// The last part ends with the mower still up: the release waits for it to be put down, for at most 60 s.
+TEST(Program, TheTiltIsReleasedAfterTheStepToo) {
+  for (const bool put_down : {true, false}) {
+    TiltBench bench;
+    bench.Lean(15);
+    bench.Run(1.5);
+    bench.Lean(0);
+    bench.Run(1.5);
+    bench.imu.ay = 9.81 * std::sin(15 * M_PI / 180);
+    bench.Run(1.5);
+    bench.imu.ay = 0;
+    bench.Run(1.5);
+    bench.imu.gz = 0.5;
+    bench.Run(1.3);
+    bench.imu.gz = 0;
+    bench.Run(0.3);
+    bench.Lean(35);
+    bench.Run(1.0);
+    bench.Latch(bench.tilt);
+    bench.Run(0.3);
+    ASSERT_EQ(bench.StepState("imu")["state"], "ok");
+    bench.Run(put_down ? 20 : 61);
+    EXPECT_TRUE(bench.releases.empty());
+    bench.Lean(0);
+    bench.Run(3.3);
+    EXPECT_EQ(bench.releases.size(), put_down ? 1u : 0u);
+  }
+}
+
+TEST(Program, AMowerThatIsNotStillKeepsItsTilt) {
+  const std::vector<std::pair<const char*, void (*)(TiltBench&)>> cases = {
+      {"turned", [](TiltBench& b) { b.imu.gz = 0.2; }},
+      {"leaning", [](TiltBench& b) { b.Lean(5); }},
+      {"shaken", [](TiltBench& b) { b.imu.az = 12; }},
+      {"without an IMU", [](TiltBench& b) { b.imu_on = false; }},
+      {"lifted", [](TiltBench& b) { b.hardware.lift = true; }},
+      {"without hw/status", [](TiltBench& b) { b.driver = false; }},
+  };
+  for (const auto& [name, change] : cases) {
+    TiltBench bench;
+    bench.Tip(bench.tilt | bench.lift);
+    bench.Run(2);
+    change(bench);
+    bench.Run(5);
+    EXPECT_TRUE(bench.releases.empty()) << name;
+  }
+  // One sample of a turn, and the 3 s begin again.
+  TiltBench bench;
+  bench.Tip(bench.tilt);
+  bench.Run(2.5);
+  bench.program.OnImu({0, 0, 9.81, 0.2}, bench.now + 0.01);
+  bench.Run(2.5);
+  EXPECT_TRUE(bench.releases.empty());
+  bench.Run(0.8);
+  EXPECT_EQ(bench.releases.size(), 1u);
+}
+
+// A gap of the IMU is no time the mower stood.
+TEST(Program, AGapOfTheImuStartsTheTimeAgain) {
+  TiltBench bench;
+  bench.Tip(bench.tilt);
+  bench.Run(1);
+  bench.imu_on = false;
+  bench.Run(2.5);
+  bench.imu_on = true;
+  bench.Run(2.5);
+  EXPECT_TRUE(bench.releases.empty());
+  bench.Run(0.8);
+  EXPECT_EQ(bench.releases.size(), 1u);
+}
+
+// Only the tilt of the step, for good: anything else beside it or before it waits for the user.
+TEST(Program, AnotherEmergencyThanTheTiltStays) {
+  const std::vector<std::pair<const char*, void (*)(TiltBench&)>> cases = {
+      {"STOP in the reason", [](TiltBench& b) { b.hardware.emergency_reason |= b.stop; }},
+      {"STOP pressed", [](TiltBench& b) { b.hardware.stop = true; }},
+      {"COLLISION", [](TiltBench& b) { b.hardware.emergency_reason |= EmergencyBit("COLLISION"); }},
+      {"HIGH_LEVEL", [](TiltBench& b) { b.hardware.emergency_reason |= EmergencyBit("HIGH_LEVEL"); }},
+      {"no count", [](TiltBench& b) { b.hardware.latch_count = 0; }},
+  };
+  for (const auto& [name, change] : cases) {
+    TiltBench bench;
+    bench.Tip(bench.tilt);
+    bench.Run(1);
+    const Hardware before = bench.hardware;
+    change(bench);
+    bench.Run(0.1);
+    bench.hardware = before;
+    bench.Run(6);
+    EXPECT_TRUE(bench.releases.empty()) << name;
+  }
+  // The mower left IDLE for a moment.
+  {
+    TiltBench bench;
+    bench.Tip(bench.tilt);
+    World world;
+    world.state = "MOWING";
+    bench.program.OnWorld(world);
+    world.state = "IDLE";
+    bench.program.OnWorld(world);
+    bench.Run(6);
+    EXPECT_TRUE(bench.releases.empty());
+  }
+  // STOP stood before the tilt came.
+  {
+    TiltBench bench;
+    bench.Latch(bench.stop);
+    bench.Run(0.5);
+    bench.hardware.emergency_reason = bench.tilt | EmergencyBit("LATCH");
+    bench.Run(6);
+    EXPECT_TRUE(bench.releases.empty());
+  }
+  // The tilt was there before the step began.
+  {
+    ReleaseBench bench;
+    bench.hardware.telemetry_ok = true;
+    bench.Latch(EmergencyBit("TILT"));
+    bench.Run(0.2);
+    ASSERT_EQ(bench.Refused(bench.Start("imu")), "");
+    bench.Run(6);
+    EXPECT_TRUE(bench.releases.empty());
+  }
+  // No step runs, or another one.
+  for (const char* step : {"", "stop"}) {
+    ReleaseBench bench;
+    bench.hardware.telemetry_ok = true;
+    if (*step) {
+      ASSERT_EQ(bench.Refused(bench.Start(step)), "");
+    }
+    bench.Run(1);
+    bench.Latch(EmergencyBit("TILT"));
+    bench.Run(6);
+    EXPECT_TRUE(bench.releases.empty()) << step;
+  }
+}
+
 TEST(Program, TheRestOfTheImuCountsFromItsFirstSample) {
   // The first sample comes later than the rest lasts, as after a start whose record took long to write.
   Bench bench;

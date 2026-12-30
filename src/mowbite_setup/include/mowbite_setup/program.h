@@ -549,9 +549,12 @@ class Program {
   //  - since the input switched hw/status never showed a bit other than this emergency and LATCH;
   //  - the driver counts its latches, and the release carries the count of the last hw/status;
   //  - the mower is in IDLE.
+  // With level the emergency came by lifting or tilting the mower in a step imu instead of an input (NoteTilted): the
+  // reason was 0 right before, STOP is not pressed, the mower never left IDLE, and a try waits until the mower stands
+  // still and as level as at the start of the step for kLevelTime.
   // A try comes at the earliest kReleaseEvery after the input switched and then as often; where the board does not
-  // hold the input, only once it is free. The tries end kReleaseAfter after the step. Only hw/status tells the
-  // outcome.
+  // hold the input, only once it is free. The tries end kReleaseAfter (with level kLevelAfter) after the step. Only
+  // hw/status tells the outcome.
   struct OwnLatch {
     std::string role;
     uint32_t bit = 0;
@@ -561,6 +564,12 @@ class Program {
     double last_try = -1;
     // No try after this; below 0 while the step runs.
     double until = -1;
+    // level: gravity at the start of the step (m/s²), how far off it still counts as level (deg), and since when the
+    // mower stands so (below 0: it does not).
+    bool level = false;
+    double rest[3] = {0, 0, 0};
+    double level_limit = 0;
+    double level_since = -1;
   };
 
   const Step& StepOf(const Run& run) const {
@@ -873,6 +882,8 @@ class Program {
   void TickBoard(double now, double wall);
   void TickInput(double now, double wall);
   void TickImu(double now, double wall);
+  void NoteTilted(const Hardware& before, double before_at, double now);
+  void NoteLevel(const ImuSample& sample, double now);
   void TickPosition(double now, double wall);
   void TickWaiting(double wall);
   void TrackWorld(double now);

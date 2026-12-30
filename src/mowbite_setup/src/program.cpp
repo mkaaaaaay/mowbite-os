@@ -33,6 +33,11 @@ constexpr double kLatchLead = 0.3;
 // A driver may take a release only every second.
 constexpr double kReleaseEvery = 1.5;
 constexpr double kReleaseAfter = 10.0;
+// The emergency of a step imu: the mower stands level and still this long (s) before a release, its gravity within
+// kStillGravity (m/s²) of the one at the start. The user still has to put it down, so the tries last longer.
+constexpr double kLevelTime = 3.0;
+constexpr double kLevelAfter = 60.0;
+constexpr double kStillGravity = 1.0;
 // A step inputs_assign waits this long (s) after the first line changed for others that change with it.
 constexpr double kAssignSettle = 0.3;
 // A restart asked for that no step waits for counts as lost after this time (s).
@@ -363,7 +368,44 @@ void Program::WatchOwnLatch() {
   const bool other = (reason & ~(own_->bit | LatchBit() | (run_ ? ReturnBits() : 0))) != 0;
   const bool released = own_->confirmed && (reason & (own_->bit | LatchBit())) == 0;
   const bool uncounted = own_->confirmed && hardware_.latch_count == 0;
-  if (other || released || uncounted) own_.reset();
+  const bool stopped = own_->level && (hardware_.stop || world_.state != "IDLE");
+  if (other || released || uncounted || stopped) own_.reset();
+}
+
+// A step imu asks to lift and tilt the mower: the emergency LIFT or TILT that brings is the step's own.
+void Program::NoteTilted(const Hardware& before, double before_at, double now) {
+  if (!run_ || own_ || StepOf(*run_).check != "imu" || run_->rest_count == 0) return;
+  if (now - run_->rest_began <= kRestTime) return;
+  const bool clear = Fresh(before_at, now, kFresh) && before.telemetry_ok && before.emergency_reason == 0;
+  const uint32_t bits = TiltBit() | InputBits("lift");
+  if (!clear || (hardware_.emergency_reason & bits) == 0) return;
+  const auto lines = LinesOf("lift");
+  OwnLatch own;
+  own.bit = bits;
+  own.held = std::any_of(lines.begin(), lines.end(), [](const Line* line) { return line->held; });
+  own.confirmed = true;
+  own.edge = now;
+  own.level = true;
+  for (int i = 0; i < 3; ++i) own.rest[i] = run_->rest[i] / run_->rest_count;
+  own.level_limit = StepOf(*run_).Number("tilt") / 3;
+  own_ = own;
+}
+
+// Every sample counts: one that is turned, tilted or shaken, or a gap, and the time starts again.
+void Program::NoteLevel(const ImuSample& sample, double now) {
+  if (!own_ || !own_->level) return;
+  OwnLatch& own = *own_;
+  const double* rest = own.rest;
+  const double dot = sample.ax * rest[0] + sample.ay * rest[1] + sample.az * rest[2];
+  const double size = std::sqrt(sample.ax * sample.ax + sample.ay * sample.ay + sample.az * sample.az);
+  const double rest_size = std::sqrt(rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2]);
+  const bool level = size > 0 && rest_size > 0 && std::abs(size - rest_size) <= kStillGravity &&
+                     std::acos(std::clamp(dot / (size * rest_size), -1.0, 1.0)) * kDegrees < own.level_limit;
+  if (!level || std::abs(sample.gz) > kTurnFloor) {
+    own.level_since = -1;
+  } else if (own.level_since < 0 || !Fresh(imu_at_, now, kFresh)) {
+    own.level_since = now;
+  }
 }
 
 void Program::OnHardware(const Hardware& hardware, double now) {
@@ -372,6 +414,8 @@ void Program::OnHardware(const Hardware& hardware, double now) {
   // latch: when the input of the part fell, between two ticks.
   const bool latch = run_ && !run_->opening && StepOf(*run_).check == "latch";
   const bool before = latch && Signal(StepOf(*run_).parts[run_->part].role);
+  const Hardware last = hardware_;
+  const double last_at = hardware_at_;
   hardware_ = hardware;
   proof_.OnStop({hardware.telemetry_ok, hardware.stop, (hardware.emergency_reason & InputBits("stop")) != 0,
                  hardware.source},
@@ -386,6 +430,7 @@ void Program::OnHardware(const Hardware& hardware, double now) {
   } else if (blade_still_since_ < 0) {
     blade_still_since_ = now;
   }
+  NoteTilted(last, last_at, now);
   WatchOwnLatch();
   if (!run_ || StepOf(*run_).check != "board") return;
   ++run_->status_count;
@@ -472,6 +517,7 @@ void Program::OnImu(const ImuSample& sample, double now) {
       !std::isfinite(sample.gz)) {
     return;
   }
+  NoteLevel(sample, now);
   imu_at_ = now;
   if (!run_) return;
   Run& run = *run_;
@@ -574,6 +620,7 @@ void Program::OnWorld(const World& world) {
     if (run_->drive != Drive::kEnter) run_->left_setup = world.state;
   }
   world_ = world;
+  WatchOwnLatch();
 }
 
 void Program::SetWritable(bool writable) {
@@ -664,7 +711,7 @@ std::optional<ReleaseRequest> Program::TakeRelease() {
 // The running step ended. An emergency its part brought and showed is released for a while yet.
 void Program::EndRun(double now) {
   if (own_ && !own_->confirmed) own_.reset();
-  if (own_ && own_->until < 0) own_->until = now + kReleaseAfter;
+  if (own_ && own_->until < 0) own_->until = now + (own_->level ? kLevelAfter : kReleaseAfter);
   // A step inputs_assign that ends without its table: the next start does not learn, and should the driver learn
   // now, TickLearning restarts it.
   const Step& step = StepOf(*run_);
@@ -808,11 +855,17 @@ void Program::TickRelease(double now) {
   // In SETUP too: a step that moves the wheels releases the emergency its trigger brought.
   const bool standing = world_.state == "IDLE" || world_.state == "SETUP";
   if (!own.confirmed || !Fresh(hardware_at_, now, kFresh) || !standing) return;
-  if (!own.held && Signal(own.role)) return;
+  if (own.level) {
+    if (world_.state != "IDLE" || !Fresh(imu_at_, now, kFresh)) return;
+    if (own.level_since < 0 || now - own.level_since < kLevelTime) return;
+  }
+  if (!own.held && Signal(own.level ? "lift" : own.role)) return;
   if (now - (own.last_try < 0 ? own.edge : own.last_try) < kReleaseEvery) return;
   own.last_try = now;
   // A latch the step brought itself (silence, driver_end, blade) has no input.
-  const std::string what = own.role.empty() ? "the latch of the step" : "the input " + own.role;
+  const std::string what = own.level          ? "the tilt of the step"
+                           : own.role.empty() ? "the latch of the step"
+                                              : "the input " + own.role;
   release_ = ReleaseRequest{hardware_.latch_count, "setup: " + what + " was checked"};
 }
 
@@ -2436,10 +2489,11 @@ json Program::Blocked(const Step& step, double now) const {
       return blocked;
     }
     if (!rest) return blocked;
-    if (part.move == "tilt_stop") {
+    if (part.move == "tilt_stop" && !(own_ && own_->level)) {
       if ((hardware_.emergency_reason & TiltBit()) != 0) add("EMERGENCY", "The emergency TILT is still latched");
     } else {
-      // Also while the rest is taken: a move before its end would count as part of the rest.
+      // Also while the rest is taken: a move before its end would count as part of the rest. And while the emergency
+      // the step brought waits for the mower to stand: the program releases it then.
       add("INPUT_ACTIVE", "The mower does not stand level yet");
     }
     return blocked;
