@@ -729,7 +729,8 @@ void StereoLoop::AddLuma(const CapturedFrame& frame, double now) {
   status_.luma = static_cast<float>(luma_sum_ / luma_frames_);
   luma_frames_ = 0;
   const GainLevel before = gain_.level;
-  gain_ = NextGainWish(gain_, now, status_.luma, config_.gain);
+  const bool at_rest = CheckMower(mower_, now, config_.mower_status_max_age_s, true) == MowerGate::kOpen;
+  gain_ = NextGainWish(gain_, now, status_.luma, at_rest, config_.gain);
   if (gain_.level == before) return;
   status_.gain_level = GainLevelName(gain_.level);
   // Written with the next step.

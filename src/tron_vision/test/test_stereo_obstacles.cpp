@@ -484,6 +484,30 @@ TEST(Sight, TooBrightAfterOneSecondBackBelowTenPercent) {
   EXPECT_EQ(Feed(check, Flat(100, 100), 1.2, 1.2), SightReason::kNone);
 }
 
+// Both eyes of a scene alike, brighter until the mean luma of the left one is at least `mean`, cut off at white.
+std::vector<uint8_t> BurntOut(double mean) {
+  const std::vector<uint8_t> scene = Scene().Render();
+  std::vector<uint8_t> frame = scene;
+  for (double by = 1.0; Sample(frame, 0.0).luma_left < mean && by < 100.0; by *= 1.02) {
+    for (size_t i = 0; i < frame.size(); i += 2) {
+      frame[i] = static_cast<uint8_t>(std::lround(std::min(252.0, by * scene[i])));
+    }
+  }
+  return frame;
+}
+
+TEST(Sight, ABurntOutPairIsTooBright) {
+  for (const double mean : {200.0, 220.0, 240.0}) {
+    const std::vector<uint8_t> frame = BurntOut(mean);
+    const SightSample s = Sample(frame, 0.0);
+    ASSERT_NEAR(s.luma_left, mean, 5.0);
+    SightCheck check{SightLimits{}};
+    EXPECT_EQ(Feed(check, frame, 0.0, 0.8, false), SightReason::kNone) << mean;
+    EXPECT_EQ(Feed(check, frame, 1.0, 1.0, false), SightReason::kTooBright)
+        << mean << ": low " << s.bright_low << ", all " << s.bright_all;
+  }
+}
+
 TEST(Sight, CoveredByLumaEdgesOrMissingDepth) {
   SightCheck dark_eye{SightLimits{}};
   EXPECT_EQ(Feed(dark_eye, Flat(120, 60), 0.0, 1.8), SightReason::kNone);

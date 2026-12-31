@@ -1056,14 +1056,21 @@ TEST(StereoLoop, ADarkStreamWishesForTheNextLevel) {
   EXPECT_EQ(rig.loop->Status().gain_level, "night");
 }
 
-TEST(StereoLoop, AStreamWithLightWishesForDusk) {
+TEST(StereoLoop, AStreamWithLightWishesForDuskOnceTheMowerRests) {
   Rig rig;
   WithGainWish(rig);
   rig.camera.pixels = FlatPicture(145);
   rig.Ready();
   Client client(rig.server.Port());
   ASSERT_TRUE(rig.Play(client));
-  rig.Steps(1500, true, true);
+  rig.Steps(100, true, true);
+  EXPECT_EQ(rig.loop->Status().gain_level, "day");
+  rig.Steps(100, true, false);
+  EXPECT_EQ(rig.loop->Status().gain_level, "day");
+  rig.Steps(100, false, true);
+  EXPECT_EQ(rig.loop->Status().gain_level, "day");
+  ASSERT_EQ(rig.State(), StereoState::kStreaming);
+  rig.Steps(60);
   EXPECT_EQ(rig.loop->Status().gain_level, "dusk");
   EXPECT_NEAR(rig.loop->Status().luma, 145.0F, 0.01F);
 }

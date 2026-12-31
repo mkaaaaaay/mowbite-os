@@ -51,7 +51,8 @@ float MeanLumaLeft(const uint8_t* yuyv, uint32_t width, uint32_t height, uint32_
   return count == 0 ? 0.0F : static_cast<float>(static_cast<double>(sum) / static_cast<double>(count));
 }
 
-GainWishState NextGainWish(const GainWishState& state, double now_s, float luma, const GainWishLimits& limits) {
+GainWishState NextGainWish(const GainWishState& state, double now_s, float luma, bool at_rest,
+                           const GainWishLimits& limits) {
   GainWishState next = state;
   const bool resumed = !state.started || now_s - state.last_at > limits.gap_s || now_s < state.last_at;
   next.started = true;
@@ -102,7 +103,7 @@ GainWishState NextGainWish(const GainWishState& state, double now_s, float luma,
     return next;
   }
   next.bright_since = -1.0;
-  if (next.level == GainLevel::kDay && now_s - next.changed_at >= next.leave_day_wait) {
+  if (next.level == GainLevel::kDay && at_rest && now_s - next.changed_at >= next.leave_day_wait) {
     change(+1, false);
     next.trying_up = true;
   } else if (next.level == GainLevel::kNight && luma >= limits.reserve_above && now_s - next.changed_at >= wait) {

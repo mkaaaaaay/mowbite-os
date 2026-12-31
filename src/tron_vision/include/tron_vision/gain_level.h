@@ -34,8 +34,8 @@ struct GainWishLimits {
   // A try that went dark within try_hold_s doubles the wait, up to try_down_max_s; one that held sets it back.
   double try_hold_s = 60.0;
   double try_down_max_s = 3600.0;
-  // Day tries dusk, at once unless a burnt out picture led there, then after this time. A try burnt out within
-  // try_hold_s doubles the wait, up to leave_day_max_s.
+  // Day tries dusk while the mower rests, at once unless a burnt out picture led there, then after this time. A try
+  // burnt out within try_hold_s doubles the wait, up to leave_day_max_s.
   double leave_day_s = 600.0;
   double leave_day_max_s = 3600.0;
   // A longer gap between two values (no stream) starts the times anew.
@@ -58,8 +58,9 @@ struct GainWishState {
   bool trying_up = false;
 };
 
-// State after the mean luma `luma` of about a second of frames at `now_s`.
-GainWishState NextGainWish(const GainWishState& state, double now_s, float luma, const GainWishLimits& limits);
+// State after the mean luma `luma` of about a second of frames at `now_s`. `at_rest`: the wheels and the blade stand.
+GainWishState NextGainWish(const GainWishState& state, double now_s, float luma, bool at_rest,
+                           const GainWishLimits& limits);
 
 // The line of the wish file: level, monotonic clock and wall clock in seconds.
 std::string GainWishLine(GainLevel level, double monotonic_s, double unix_s);
