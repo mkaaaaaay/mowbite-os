@@ -152,6 +152,8 @@ struct World {
   bool mowing_allowed = false;
   // Correction data arrives.
   bool ntrip = false;
+  // The host has nothing left to install.
+  bool updated = false;
   // Keys of robot.geometry the user confirmed.
   std::set<std::string> confirmed;
   // Keys of robot.geometry with the value of the platform.

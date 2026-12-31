@@ -469,6 +469,8 @@ void BridgeCore::OnHostStatus(std::string_view payload) {
   std::vector<std::string> methods;
   const bool online = status.is_object() && status.value("online", Json()) == Json(true);
   if (online) setup_wifi_gesture_ = SetupWifiGesture(status.value("setup_wifi_gesture", Json()));
+  const bool updated = online && status.value("updates_open", Json()) == Json(false);
+  if (updated != host_updated_) out_.host_updated = host_updated_ = updated;
   if (online && status.contains("methods") && status["methods"].is_array()) {
     for (const auto& method : status["methods"]) {
       if (methods.size() >= kMaxHostMethods) break;

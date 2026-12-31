@@ -37,6 +37,23 @@ steps:
     params: {time: 5}
     image: mower.svg
     symbol: board
+  # After the drivers: the gate of the updates needs the charge and the contacts.
+  - id: updates
+    stage: device
+    check: done_when
+    params: {condition: updates}
+    skippable: true
+    skip_reasons: [later]
+    texts:
+      de:
+        name: Updates installieren
+        help: Damit alles funktioniert, braucht der Tron MowBite Base und den MowBite Kernel.
+        fix: Der Mäher muss im Dock stehen und mit dem Internet verbunden sein.
+      en:
+        name: Install updates
+        help: For everything to work, the Tron needs MowBite Base and the MowBite Kernel.
+        fix: The mower has to be in the dock and connected to the internet.
+    symbol: board
   # One of blade_sizes in robot.geometry.get: a wrong one leaves strips or cuts nearer to the edge, so the user says it.
   - id: disc
     stage: device

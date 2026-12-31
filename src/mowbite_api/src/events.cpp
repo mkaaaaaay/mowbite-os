@@ -3974,6 +3974,7 @@ std::vector<ReasonEntry> UpdateReasons() {
           R("UPDATE_NO_SPACE", "error", "user"),
           R("UNHEALTHY", "error", "user"),
           R("INTERRUPTED", "error", "user"),
+          R("ABORTED", "info", "user"),
           R("INTERNAL", "error", "user"),
           R("ROLLED_BACK_BY_HAND", "info", "user"),
           R("BLOCKED", "info", "user")};

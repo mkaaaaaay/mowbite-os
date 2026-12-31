@@ -412,6 +412,16 @@ const std::vector<SetupName>& SetupMoves() {
 
 const std::vector<SetupCondition>& SetupConditions() {
   static const std::vector<SetupCondition> conditions = {
+      {{"updates",
+        "Nothing is left to install: updates_open of mowbite/host/status is false. update.start_all installs what is "
+        "there. A revision that is blocked does not count, so one the mower does not take holds up nothing",
+        Both({"Updates installieren", "Der Mäher installiert die Updates nacheinander und startet dabei neu. Der Haken "
+                                      "erscheint, sobald alles aktuell ist.",
+             "Der Mäher muss im Dock stehen und mit dem Internet verbunden sein."},
+            {"Install updates", "The mower installs the updates one after the other and restarts meanwhile. The "
+                                "checkmark appears once everything is up to date.",
+             "The mower has to be in the dock and connected to the internet."})},
+       "updates"},
       {{"ntrip", "Correction data arrives from the caster",
         Both({"Korrekturdaten", "Trage den Zugang zum Korrekturdienst ein. Der Haken erscheint, sobald Korrekturdaten "
                                 "ankommen.",
@@ -502,7 +512,7 @@ const std::vector<SetupName>& SetupSkipReasons() {
 
 const std::vector<std::string>& SetupOpens() {
   static const std::vector<std::string> opens = {"ntrip",     "geometry", "recording",  "dock",
-                                                 "map",       "dock_test", "mow",       "calibration"};
+                                                 "map",       "dock_test", "mow",       "calibration", "updates"};
   return opens;
 }
 

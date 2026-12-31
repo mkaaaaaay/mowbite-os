@@ -28,7 +28,7 @@ UPDATE_STATUS = "mowbite/update/status"
 METHODS = ("firmware.get", "firmware.stop_test", "firmware.update", "host.confirm_start", "host.hardware",
            "host.kernel_probe", "host.reboot", "host.restart_os", "host.ssh", "host.usb_mode", "host.wifi_scan",
            "host.wifi_set", "update.abort", "update.check", "update.news", "update.rollback", "update.set_auto",
-           "update.set_channel", "update.start", "update.status")
+           "update.set_channel", "update.start", "update.start_all", "update.status")
 # Only where the base cuts the power of the boards too (power_off_tool).
 POWER_OFF_METHODS = ("host.power_off",)
 # Only on a mower with a modem (modem.HARDWARE of its platform).
@@ -172,6 +172,7 @@ class Host:
         self._methods = {
             "update.status": lambda p: None,
             "update.start": self._update_start,
+            "update.start_all": self._update_start_all,
             "update.abort": lambda p: self.updater.abort(),
             "update.rollback": self._update_rollback,
             "update.check": lambda p: self.updater.check(fetch=True),
@@ -221,7 +222,7 @@ class Host:
                 "setup_wifi": {"until": self._setup_until} if self._setup_until else None,
                 "setup_wifi_gesture": self.gesture.describe(), "ssh": self.ssh.status(),
                 "hardware": self._drivers_on(), "repeater": self.hotspot.status() if self.hotspot else None,
-                "power_off": self.power_off,
+                "power_off": self.power_off, "updates_open": self.updater.updates_open(),
                 **{f"{name}_failed": failed for name, failed in self.reboot_failed.items()}, **self._kernel_shown()}
 
     # The kernel and what of the hardware came up under it, and the features it lacks; only on a Tron. The rules of the
@@ -239,7 +240,7 @@ class Host:
         return self.paths.env().get("MOWBITE_HARDWARE") != "false"
 
     # Sends mowbite/host/status when the OS, the trial period, the WLAN change, the setup WLAN, a failed restart into
-    # the USB mode, SSH, the drivers or the repeater changed.
+    # the USB mode, SSH, the drivers, the repeater or updates_open changed.
     def look(self):
         self._os = self.watch.read()
         if self.gesture.take():
@@ -264,7 +265,7 @@ class Host:
             return
         shown = (self._os, trial.active(self.paths), self.wifi.status(), self._setup_until,
                  tuple(self.reboot_failed.values()), self.power_off, self.ssh.status(), self._drivers_on(),
-                 self._kernel_shown(), self.hotspot.status() if self.hotspot else None)
+                 self._kernel_shown(), self.hotspot.status() if self.hotspot else None, self.updater.updates_open())
         if shown != self._shown:
             self._shown = shown
             self.publish(HOST_STATUS, json.dumps(self.host_status()), True)
@@ -509,6 +510,10 @@ class Host:
             self.updater.start_base(revision, confirm)
         else:
             self.updater.start(component, revision)
+
+    def _update_start_all(self, params):
+        _no_reset_jobs(params)
+        self.updater.start_chain(_flag(params, "confirm"))
 
     def _update_rollback(self, params):
         component, revision = _component(params), _text(params, "revision", required=False)
@@ -773,6 +778,8 @@ class Host:
                 self._step("kernel", self.updater.kernel_due)
                 self._step("base", self.updater.base_due)
                 self._step("firmware", self.updater.firmware_due)
+                if not self.rebooting and not self.leaving.busy():
+                    self._step("chain", self.updater.chain_due)
                 self._step("net", self.updater.poll)
                 self._step("first", self.updater.first_install)
                 self._step("trial", self._hold_trial)

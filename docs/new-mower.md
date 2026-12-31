@@ -355,6 +355,9 @@ Optional keys:
   (`settable_by_platform` in `x-geometry`). For a board that goes into several mowers (NX60i: all three); leave it out
   where the mower is fixed (Tron). The side of the contacts changes only while the map has no docking station
   (`STATION_RECORDED`).
+- `blade_sizes`: cutting widths of the discs the mower is sold with, by size (`small`, `large`), where there is more
+  than one (Tron: 0.22 and 0.281). The app offers them as a switch for `mower_width` and setup asks for it in a
+  `geometry` step of its own (Tron: `disc`). Switching is refused while a mowing job is open (`JOB_OPEN`).
 - `robot_shape`: visual shape for the app (parts with `kind` from `x-setup.shape_kinds` in
   `src/mowbite_api/api.schema.json`, `points`, `closed`; at most 32 parts, 200 points each, 1000 points total, within
   1.5 m). Display only; every part must fit inside the bounding box or `robot_outline` (`test_config_consistency.py`).
@@ -560,6 +563,13 @@ Step categories:
   once),
   `imu`, `position`, `geometry`, `driving_values`, `done_when`, and `summary` (section 5). Setup automatically
   releases an emergency it triggered itself only if nothing else latched in between.
+- **`geometry`:** The user confirms or enters the dimensions of `keys`. With `at_platform: done` the step passes by
+  itself for a mower the choice knows while all its `keys` have the values of `geometry.yaml`; "another mower" or a
+  changed value still has to be confirmed. Leave out keys that differ from mower to mower, such as an antenna the user
+  mounts, and give them a step of their own (NX60i: `antenna`).
+- **`done_when: updates`:** Passes once `mowbite-host` has nothing left to install (`updates_open`). The app installs
+  everything with `update.start_all`. For a mower that gets its base system or kernel over the app, after `board`; keep
+  it `skippable`.
 - **`driving_values`:** Lets the owner set tilt limit, ramps, and braking between `min` and `max` of
   `x-setup.driving_values`. Above `platform.yaml` it takes STOP pressed on the mower within 5 min before
   (`STOP_NEEDED`). The largest tilt limit, 34 degrees, suits a driver that latches its own at 40: with a lower one do

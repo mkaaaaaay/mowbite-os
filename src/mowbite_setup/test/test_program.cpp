@@ -1437,6 +1437,28 @@ TEST(Program, ThePositionFailsWhenTheMapRefusesOrSaysNothing) {
   EXPECT_EQ(bench.datums.size(), 2u);
 }
 
+// Without the host telling so nothing counts as up to date.
+TEST(Program, TheStepOfTheUpdatesEndsWhenNothingIsLeftToInstall) {
+  std::string list = kList;
+  const std::string ntrip = R"("condition": "ntrip")";
+  list.replace(list.find(ntrip), ntrip.size(), R"("condition": "updates")");
+  Bench bench(list.c_str());
+  World world;
+  world.state = "IDLE";
+  bench.program.OnWorld(world);
+  bench.Run(0.1);
+  EXPECT_EQ(bench.StepState("ntrip")["state"], "open");
+  world.updated = true;
+  bench.program.OnWorld(world);
+  bench.Run(0.1);
+  EXPECT_EQ(bench.StepState("ntrip")["state"], "ok");
+  // An update that comes out later opens nothing again.
+  world.updated = false;
+  bench.program.OnWorld(world);
+  bench.Run(0.1);
+  EXPECT_EQ(bench.StepState("ntrip")["state"], "ok");
+}
+
 TEST(Program, StepsTheOsSeesEndByThemselves) {
   Bench bench;
   World world;

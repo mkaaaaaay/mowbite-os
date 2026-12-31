@@ -21130,6 +21130,7 @@
                   "dock_test",
                   "mow",
                   "calibration",
+                  "updates",
                   null
                 ],
                 "type": [
@@ -25091,6 +25092,85 @@
             "null"
           ]
         },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "component": {
           "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
@@ -26318,6 +26398,85 @@
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
             "null"
           ]
         },
@@ -27685,6 +27844,85 @@
             "null"
           ]
         },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "component": {
           "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
@@ -28927,6 +29165,85 @@
             "null"
           ]
         },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "component": {
           "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
@@ -30164,6 +30481,85 @@
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
             "null"
           ]
         },
@@ -31423,6 +31819,1402 @@
             "null"
           ]
         },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "component": {
+          "description": "The component of the update that runs, kernel or base, null in idle",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "components": {
+          "description": "Each component the updater keeps: os, app and host. The planner comes with the OS; only a host from before api 141 lists it as well",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "auto": {
+                "description": "Whether updates install by themselves at night",
+                "type": "boolean"
+              },
+              "available": {
+                "additionalProperties": false,
+                "description": "The newest revision found that is newer than what runs, null without one",
+                "properties": {
+                  "api": {
+                    "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "api_break": {
+                    "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "blocked": {
+                    "additionalProperties": false,
+                    "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                    "properties": {
+                      "reason": {
+                        "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                        "type": "string"
+                      },
+                      "result": {
+                        "description": "How the attempt ended",
+                        "enum": [
+                          "rolled_back",
+                          "failed"
+                        ],
+                        "type": "string"
+                      },
+                      "t": {
+                        "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "x-unit": "unix s"
+                      }
+                    },
+                    "required": [
+                      "reason",
+                      "t"
+                    ],
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "date": {
+                    "description": "When it was built",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "from": {
+                    "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                    "enum": [
+                      "inbox",
+                      "net"
+                    ],
+                    "type": "string"
+                  },
+                  "min_app": {
+                    "description": "The oldest app it works with",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "news": {
+                    "description": "Whether update.news has something to tell of it",
+                    "type": "boolean"
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version",
+                  "min_app",
+                  "blocked"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "before_previous": {
+                "additionalProperties": false,
+                "description": "What was previous before that, where update.rollback goes with its revision: a third installation, kept while the disk has room and first to go for an update; it may be newer than running as well. null without one, always null for the host",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "crashes_since_install": {
+                "description": "Ends of the container since then",
+                "type": "integer"
+              },
+              "id": {
+                "description": "The component",
+                "enum": [
+                  "os",
+                  "planner",
+                  "app",
+                  "host"
+                ],
+                "type": "string"
+              },
+              "installed_at": {
+                "description": "When what runs was installed",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "x-unit": "unix s"
+              },
+              "name": {
+                "description": "Its name to show",
+                "type": "string"
+              },
+              "own_skipped": {
+                "additionalProperties": false,
+                "description": "app: its own installation the OS does not use, null without one",
+                "properties": {
+                  "reason": {
+                    "description": "Why: a reason of UPDATE in x-reasons",
+                    "type": "string"
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "revision",
+                  "reason"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "previous": {
+                "additionalProperties": false,
+                "description": "What ran before it, where update.rollback goes; null without one. After a way back it is the newer one: date tells the direction",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "running": {
+                "additionalProperties": false,
+                "description": "What runs, null without an installation",
+                "properties": {
+                  "date": {
+                    "description": "When it was built, null when the bundle does not say",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "x-unit": "unix s"
+                  },
+                  "revision": {
+                    "description": "The revision, a commit of the component",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its version, null for os",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "date",
+                  "version"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "source": {
+                "description": "app: own while its own installation is used, else bundled (the one the OS brings along)",
+                "enum": [
+                  "own",
+                  "bundled"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "running",
+              "available",
+              "previous",
+              "before_previous",
+              "installed_at",
+              "crashes_since_install",
+              "auto"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "kernel": {
+          "additionalProperties": false,
+          "description": "The kernel of a Tron that takes kernels over the app, also with the kernel of the vendor in boot: its rootfs trusts a signer for kernels and brings their writer; null on every other mower. A row like one of components, revision being the release of a kernel as uname -r tells it. boot keeps the fixed kernel, of the vendor or the installer; a kernel of the app goes to recovery and is selected with one start, three once the host found it healthy, and the mower goes back to the fixed kernel by itself when it does not start or is not healthy in time. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches the kernel, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "crashes_since_install": {
+              "description": "Crashes of the kernel since then",
+              "type": "integer"
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a selected kernel did not stay and the fixed one took over, also outside an update; null without one and after the next kernel update that is confirmed. The same went out as KERNEL_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of KERNEL_FALLBACK in x-reasons",
+                  "type": "string"
+                },
+                "release": {
+                  "description": "The kernel that fell back, written like revision",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "release",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always kernel",
+              "enum": [
+                "kernel"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the kernel of the app was confirmed, null on the fixed kernel",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "kind": {
+              "description": "mowbite: a MowBite kernel runs, else vendor",
+              "enum": [
+                "mowbite",
+                "vendor"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the fixed kernel; null while it runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "previous_features_off": {
+              "description": "What the mower lacks after update.rollback, as features_off of mowbite/host/status tells it of the running kernel, for the dialog before it; {} while the fixed kernel runs and when it lacks nothing",
+              "type": "object"
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of a kernel update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "slot": {
+                  "description": "What starts then: recovery (the new kernel) or boot (the fixed one)",
+                  "enum": [
+                    "boot",
+                    "recovery"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "slot"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The kernel that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "slot": {
+              "description": "Where the kernel that runs came from: boot (the fixed kernel) or recovery (one of the app)",
+              "enum": [
+                "boot",
+                "recovery"
+              ],
+              "type": "string"
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new kernel has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a kernel takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            },
+            "vendor_exit": {
+              "description": "Whether recovery still carries the kernel of the vendor, the way back to its system; gone with the first kernel of the app, which the dialog of the app says",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "crashes_since_install",
+            "auto",
+            "slot",
+            "vendor_exit",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "kernel_trial_hold": {
+          "description": "Whether the host holds MowBite OS for a kernel of a Tron that is not confirmed: over the restarts of its update to the result, also for one selected by hand or whose update has ended, and as long as the kernel of the installer runs in its trial start. phase may be idle and kernel null meanwhile. Always false on every other mower",
+          "type": "boolean"
+        },
+        "last": {
+          "additionalProperties": false,
+          "description": "The result of the last update or rollback, null before the first",
+          "properties": {
+            "battery_percentage": {
+              "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+              "type": "integer"
+            },
+            "component": {
+              "description": "The component, kernel or base",
+              "type": "string"
+            },
+            "limit": {
+              "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
+              "type": "integer"
+            },
+            "message": {
+              "description": "English text for the log",
+              "type": "string"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why: a reason of UPDATE in x-reasons, null when installed",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result": {
+              "description": "How it ended",
+              "enum": [
+                "installed",
+                "rolled_back",
+                "refused",
+                "aborted",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "revision": {
+              "description": "The revision",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "t": {
+              "description": "When, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "result",
+            "reason",
+            "message",
+            "revision",
+            "component",
+            "t"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "limit": {
+          "description": "Only with reason BATTERY_LOW: the charge the update of a kernel or a base system asks for, %",
+          "type": "integer"
+        },
+        "origin": {
+          "additionalProperties": false,
+          "description": "The release index on the net and the last time it was asked",
+          "properties": {
+            "channel": {
+              "description": "stable, or preview for previews as well",
+              "enum": [
+                "stable",
+                "preview"
+              ],
+              "type": "string"
+            },
+            "checked_at": {
+              "description": "When it was last asked, unix s; absent before the first",
+              "type": "integer"
+            },
+            "download": {
+              "additionalProperties": false,
+              "description": "The bundle being downloaded, told at most once a second; null without one. One that broke off goes on where it was after 1, 5 and 15 min (after 1 min as long as more of it comes), then with the next asking; between them download is null and result says why",
+              "properties": {
+                "bytes": {
+                  "description": "The bytes of it that are there",
+                  "type": "integer"
+                },
+                "component": {
+                  "description": "The component",
+                  "enum": [
+                    "os",
+                    "planner",
+                    "app",
+                    "host"
+                  ],
+                  "type": "string"
+                },
+                "percent": {
+                  "description": "How far, 0 to 100",
+                  "type": "integer"
+                },
+                "resumed": {
+                  "description": "Whether it went on with an earlier part",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "Its revision",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "Its bytes",
+                  "type": "integer"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "component",
+                "revision",
+                "version",
+                "bytes",
+                "size",
+                "percent",
+                "resumed"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "downloading": {
+              "description": "Whether the index or a bundle is being downloaded",
+              "type": "boolean"
+            },
+            "index_date": {
+              "description": "When that index was published, unix s",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "index_serial": {
+              "description": "The serial of the last index taken",
+              "type": "integer"
+            },
+            "message": {
+              "description": "English text for the log, null when ok",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "result": {
+              "description": "How the last asking ended; absent before the first. wifi_wait: the index came, a bundle waits for WLAN (updates_cellular of host.cellular_set) and is asked for again once the data leave the modem",
+              "enum": [
+                "ok",
+                "unreachable",
+                "bad_index",
+                "too_large",
+                "no_space",
+                "bad_bundle",
+                "failed",
+                "wifi_wait"
+              ],
+              "type": "string"
+            },
+            "url": {
+              "description": "The address of the index, null without one",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "channel",
+            "url",
+            "downloading"
+          ],
+          "type": "object"
+        },
+        "percent": {
+          "description": "In verifying (the copy of the bundle) and unpacking: how far, 0 to 100. In checking of the host and the OS: how much of the time it has to stay healthy is over, 0 to 99; null before its first healthy answer and once it goes back. It may stay at 99 and does not tell the result, that comes in last. Else null",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "phase": {
+          "description": "What it does now",
+          "enum": [
+            "idle",
+            "verifying",
+            "unpacking",
+            "waiting_gate",
+            "switching",
+            "checking"
+          ],
+          "type": "string"
+        },
+        "reason": {
+          "description": "Why the gate waits in waiting_gate: a reason of UPDATE in x-reasons",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "description": "The revision it installs or goes back to, null in idle",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "phase",
+        "component",
+        "revision",
+        "reason",
+        "at",
+        "percent",
+        "bytes",
+        "components",
+        "auto",
+        "last"
+      ],
+      "type": "object"
+    },
+    "update.start_all.params": {
+      "additionalProperties": false,
+      "description": "The params of update.start_all: app_version and the fields of the call",
+      "properties": {
+        "app_version": {
+          "description": "Version of the app that calls, e.g. 1.4.0 or 1.5.0-beta.2",
+          "type": "string"
+        },
+        "confirm": {
+          "description": "true from the dialog of the app that tells the restarts of the mower",
+          "type": "boolean"
+        },
+        "reset_jobs": {
+          "description": "Only for the planner of a host that still lists it (else INVALID): switch without waiting for an unfinished mowing job (JOB_OPEN), which then starts its area anew",
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "update.start_all.result": {
+      "additionalProperties": false,
+      "description": "The result of update.start_all: What the updater does, what runs and what is available, the last result",
+      "properties": {
+        "at": {
+          "description": "With reason SCHEDULED_START: when the plan starts; else null",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-unit": "unix s"
+        },
+        "auto": {
+          "additionalProperties": false,
+          "description": "The automatic update",
+          "properties": {
+            "enabled": {
+              "description": "On or off",
+              "type": "boolean"
+            },
+            "from": {
+              "description": "Start of the window, HH:MM local time",
+              "type": "string"
+            },
+            "to": {
+              "description": "End of the window, HH:MM local time",
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "base": {
+          "additionalProperties": false,
+          "description": "The base system of a Tron that takes base systems over the app: the system under MowBite OS with its packages and services; null on every other mower. A row like one of components, revision being the id of its package, installer for the one the installer wrote. A new one goes beside the one that runs and is selected with one start; the mower goes back by itself when it does not start or is not healthy in time. Settings, map, WLAN and login are the same in both. From the switch to the result MowBite OS stays held over every restart and phase stays checking",
+          "properties": {
+            "auto": {
+              "description": "Always false: update.set_auto never reaches it, it is never installed by itself",
+              "type": "boolean"
+            },
+            "available": {
+              "additionalProperties": false,
+              "description": "The newest revision found that is newer than what runs, null without one",
+              "properties": {
+                "api": {
+                  "description": "os: the api it speaks, null for a bundle that does not say; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "api_break": {
+                  "description": "os: the break of its api, null for a bundle from before it; absent for the others",
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blocked": {
+                  "additionalProperties": false,
+                  "description": "Not installed by itself: why, the result of the attempt that ended so and when; update.start of this revision tries it anyway",
+                  "properties": {
+                    "reason": {
+                      "description": "A reason of UPDATE in x-reasons, never BLOCKED",
+                      "type": "string"
+                    },
+                    "result": {
+                      "description": "How the attempt ended",
+                      "enum": [
+                        "rolled_back",
+                        "failed"
+                      ],
+                      "type": "string"
+                    },
+                    "t": {
+                      "description": "When, null for a reason reckoned from the installed OS (kept nowhere)",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "x-unit": "unix s"
+                    }
+                  },
+                  "required": [
+                    "reason",
+                    "t"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "date": {
+                  "description": "When it was built",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "from": {
+                  "description": "Where it was found: the inbox on the mower or the net (the release index)",
+                  "enum": [
+                    "inbox",
+                    "net"
+                  ],
+                  "type": "string"
+                },
+                "min_app": {
+                  "description": "The oldest app it works with",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "news": {
+                  "description": "Whether update.news has something to tell of it",
+                  "type": "boolean"
+                },
+                "revision": {
+                  "description": "The revision",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version",
+                "min_app",
+                "blocked"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "fallback": {
+              "additionalProperties": false,
+              "description": "The last time a base system did not stay and the one before took over, also outside an update; null without one and after the next update of it that is confirmed. The same went out as BASE_FELL_BACK",
+              "properties": {
+                "reason": {
+                  "description": "Why: a reason of BASE_FELL_BACK in x-reasons",
+                  "type": "string"
+                },
+                "revision": {
+                  "description": "The base system that fell back",
+                  "type": "string"
+                },
+                "t": {
+                  "description": "When the host found it, unix s",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "reason",
+                "revision",
+                "t"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Always base",
+              "enum": [
+                "base"
+              ],
+              "type": "string"
+            },
+            "installed_at": {
+              "description": "When the one that runs was confirmed, null on the one of the installer",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            },
+            "name": {
+              "description": "Its name to show",
+              "type": "string"
+            },
+            "previous": {
+              "additionalProperties": false,
+              "description": "Where update.rollback goes: the one before while the new one is on trial, then the one of the installer; null while that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "restart": {
+              "additionalProperties": false,
+              "description": "Set and published just before each restart of its update or rollback, null in the first status after it and else. The broker is gone with the restart, so the app keeps it and counts from when it came",
+              "properties": {
+                "at": {
+                  "description": "When the mower restarts, unix s by its clock",
+                  "type": "integer"
+                },
+                "system": {
+                  "description": "What starts then: new, or before (the one it goes back to)",
+                  "enum": [
+                    "new",
+                    "before"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "system"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "running": {
+              "additionalProperties": false,
+              "description": "The base system that runs",
+              "properties": {
+                "date": {
+                  "description": "When it was built, null when the bundle does not say",
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "x-unit": "unix s"
+                },
+                "revision": {
+                  "description": "The revision, a commit of the component",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "Its version, null for os",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "revision",
+                "date",
+                "version"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "times": {
+              "additionalProperties": false,
+              "description": "Fixed values of the platform for the dialog and the wait of the app, in s",
+              "properties": {
+                "battery_after_s": {
+                  "description": "From when the app asks to take the battery off and put it on again, not before",
+                  "type": "integer"
+                },
+                "check_s": {
+                  "description": "How long after its start a new base system has to be healthy",
+                  "type": "integer"
+                },
+                "expected_s": {
+                  "description": "How long the restart into a base system takes until the mower answers again",
+                  "type": "integer"
+                },
+                "guide_after_s": {
+                  "description": "From when the app says that it takes longer and the mower goes back by itself",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected_s",
+                "guide_after_s",
+                "battery_after_s",
+                "check_s"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "running",
+            "available",
+            "previous",
+            "installed_at",
+            "auto",
+            "fallback",
+            "times",
+            "restart"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "base_trial_hold": {
+          "description": "The same as kernel_trial_hold for a base system that is not confirmed",
+          "type": "boolean"
+        },
+        "battery_percentage": {
+          "description": "Only with reason BATTERY_LOW: the charge of the battery, %",
+          "type": "integer"
+        },
+        "bytes": {
+          "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "component": {
           "description": "The component of the update that runs, kernel or base, null in idle",
           "type": [
@@ -32650,6 +34442,85 @@
           "description": "In verifying and unpacking: the bytes copied or unpacked so far; else null",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "chain": {
+          "additionalProperties": false,
+          "description": "The last update.start_all, also after its end and over the restarts; null before the first",
+          "properties": {
+            "parts": {
+              "description": "What it installs, in order; more may come as it goes on",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "The component, kernel or base",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why it was not installed: a reason of UPDATE in x-reasons, else null",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "revision": {
+                    "description": "The revision",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "description": "How far it is; phase and reason of update.status tell more of a running one",
+                    "enum": [
+                      "waiting",
+                      "running",
+                      "installed",
+                      "rolled_back",
+                      "refused",
+                      "aborted",
+                      "failed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "state",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "description": "Why it ended before its last part: a reason of UPDATE in x-reasons, else null",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "running": {
+              "description": "Whether it goes on; between two parts phase is idle",
+              "type": "boolean"
+            },
+            "t": {
+              "description": "When it was started, unix s",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "running",
+            "t",
+            "reason",
+            "parts"
+          ],
+          "type": [
+            "object",
             "null"
           ]
         },
@@ -36251,7 +38122,7 @@
       "result": "#/$defs/undocking.start.result"
     },
     "update.abort": {
-      "description": "Stops the update before its switch; after it the health check decides",
+      "description": "Stops the update before its switch; after it the health check decides. Ends update.start_all as a whole",
       "home_only": false,
       "node": "mowbite_host",
       "offered": "while mowbite/host/status says online",
@@ -36305,6 +38176,14 @@
       "offered": "while mowbite/host/status says online",
       "params": "#/$defs/update.start.params",
       "result": "#/$defs/update.start.result"
+    },
+    "update.start_all": {
+      "description": "Installs everything that is available, one after the other: host, app, os, base, kernel, each as update.start does with its gate. The host goes on by itself over the restarts, whether an app is open or not; chain of update.status tells how far it is. What does not fit yet (an os that needs the new base) comes after what it needs. A part that fails or that the mower does not take is told with its reason and the next one begins; a gate that stays closed for 30 min or update.abort ends the whole. On a Tron only with confirm (KERNEL_CONFIRM_NEEDED), two parts restart the mower. NO_NEWER when nothing is there and nothing is on its way. updates_open of mowbite/host/status: whether something is left to install, null while that is not known",
+      "home_only": false,
+      "node": "mowbite_host",
+      "offered": "while mowbite/host/status says online",
+      "params": "#/$defs/update.start_all.params",
+      "result": "#/$defs/update.start_all.result"
     },
     "update.status": {
       "description": "What the updater does and what is there; the same retained on mowbite/update/status",
@@ -45401,6 +47280,25 @@
       }
     },
     "UPDATE": {
+      "ABORTED": {
+        "class": "cause",
+        "description": "Aborted before anything was written",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Starte es noch einmal, wenn du magst.",
+            "help": "Das Update der Firmware wurde vor dem Schreiben abgebrochen.",
+            "name": "Abgebrochen"
+          },
+          "en": {
+            "fix": "Start it again if you like.",
+            "help": "The firmware update was aborted before anything was written.",
+            "name": "Aborted"
+          }
+        }
+      },
       "APP_API_BREAK": {
         "class": "cause",
         "description": "The app of the bundle was built for another break of the interface than the OS installed",
@@ -48180,6 +50078,7 @@
             "required": true,
             "type": "text",
             "values": [
+              "updates",
               "ntrip",
               "station",
               "area",
@@ -50025,7 +51924,7 @@
       "area": {
         "description": "The map has an area and allows mowing",
         "open": "recording",
-        "order": 2,
+        "order": 3,
         "texts": {
           "de": {
             "fix": "Fahre einmal ganz um die Fläche herum und speichere sie.",
@@ -50042,7 +51941,7 @@
       "calibration": {
         "description": "The last calibration drive is evaluated, the user took its values or none on purpose (calibration.apply), and they are still set; a new drive or another value opens the step again (OUTDATED)",
         "open": "calibration",
-        "order": 3,
+        "order": 4,
         "texts": {
           "de": {
             "fix": "Eine neue Fahrt oder geänderte Werte öffnen den Schritt wieder. Er kann übersprungen werden.",
@@ -50059,7 +51958,7 @@
       "dock_test": {
         "description": "A docking test ended on the contacts",
         "open": "dock_test",
-        "order": 4,
+        "order": 5,
         "texts": {
           "de": {
             "fix": "Schlägt der Test fehl, nimm das Dock neu auf und wiederhole ihn.",
@@ -50076,7 +51975,7 @@
       "mow": {
         "description": "The mower mowed and came back onto the contacts",
         "open": "mow",
-        "order": 5,
+        "order": 6,
         "texts": {
           "de": {
             "fix": "Bleibt der Mäher stehen, zeigt die App den Grund. Starte danach erneut.",
@@ -50093,7 +51992,7 @@
       "ntrip": {
         "description": "Correction data arrives from the caster",
         "open": "ntrip",
-        "order": 0,
+        "order": 1,
         "texts": {
           "de": {
             "fix": "Prüfe die Zugangsdaten, den Mountpoint und die Internetverbindung des Mähers.",
@@ -50110,7 +52009,7 @@
       "station": {
         "description": "A docking station is in the map, the mower stands on its contacts and its dock camera runs",
         "open": "dock",
-        "order": 1,
+        "order": 2,
         "texts": {
           "de": {
             "fix": "Schiebe den Mäher gerade auf die Kontakte, bis er lädt, und nimm dann das Dock auf. Hat der Mäher eine Dockkamera, muss sie laufen.",
@@ -50121,6 +52020,23 @@
             "fix": "Push the mower straight onto the contacts until it charges, then record the dock. A mower with a dock camera needs it running.",
             "help": "Drive the mower onto the dock and record the dock. The checkmark appears once it is in the map and the mower is on the contacts.",
             "name": "Record the dock"
+          }
+        }
+      },
+      "updates": {
+        "description": "Nothing is left to install: updates_open of mowbite/host/status is false. update.start_all installs what is there. A revision that is blocked does not count, so one the mower does not take holds up nothing",
+        "open": "updates",
+        "order": 0,
+        "texts": {
+          "de": {
+            "fix": "Der Mäher muss im Dock stehen und mit dem Internet verbunden sein.",
+            "help": "Der Mäher installiert die Updates nacheinander und startet dabei neu. Der Haken erscheint, sobald alles aktuell ist.",
+            "name": "Updates installieren"
+          },
+          "en": {
+            "fix": "The mower has to be in the dock and connected to the internet.",
+            "help": "The mower installs the updates one after the other and restarts meanwhile. The checkmark appears once everything is up to date.",
+            "name": "Install updates"
           }
         }
       }
@@ -50572,7 +52488,8 @@
       "map",
       "dock_test",
       "mow",
-      "calibration"
+      "calibration",
+      "updates"
     ],
     "points": {
       "area_clear": {

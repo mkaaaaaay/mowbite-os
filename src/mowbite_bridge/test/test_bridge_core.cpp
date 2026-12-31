@@ -1617,6 +1617,19 @@ TEST(BridgeCoreAppAccess, TellsTheNodesConnectionLoginAndAccountsTakenBack) {
   EXPECT_EQ(Json::parse(*core.Take().app_access)["online"], false);
 }
 
+TEST_F(Core, TheNodesLearnWhenNothingIsLeftToInstall) {
+  const auto told = [this](const char* status) {
+    core_.OnMqtt("mowbite/host/status", status, true);
+    return core_.Take().host_updated;
+  };
+  // Not known, or a host from before, is not updated.
+  EXPECT_EQ(told(R"({"online":true,"updates_open":null})"), std::optional<bool>(false));
+  EXPECT_EQ(told(R"({"online":true})"), std::nullopt);
+  EXPECT_EQ(told(R"({"online":true,"updates_open":false})"), std::optional<bool>(true));
+  EXPECT_EQ(told(R"({"online":true,"updates_open":false})"), std::nullopt);
+  EXPECT_EQ(told(R"({"online":true,"updates_open":true})"), std::optional<bool>(false));
+}
+
 TEST_F(Core, EventsOfTheLoginComeFromTheHost) {
   core_.OnMqtt("mowbite/host/event",
                R"({"type":"AUTH_DEVICE_ADDED","severity":"info","resume":"auto","device_id":"abcdefghij",)"

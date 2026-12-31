@@ -827,6 +827,17 @@ Field UpdateStatus() {
        UpdateBase(),
        Bool("base_trial_hold",
             "The same as kernel_trial_hold for a base system that is not confirmed", false),
+       Nullable(Object(
+           "chain", "The last update.start_all, also after its end and over the restarts; null before the first",
+           {Bool("running", "Whether it goes on; between two parts phase is idle"),
+            Integer("t", "When it was started, unix s"),
+            Nullable(Text("reason", "Why it ended before its last part: a reason of UPDATE in x-reasons, else null")),
+            Rows("parts", "What it installs, in order; more may come as it goes on",
+                 {Text("id", "The component, kernel or base"), Nullable(Text("revision", "The revision")),
+                  Text("state", "How far it is; phase and reason of update.status tell more of a running one", true,
+                       {"waiting", "running", "installed", "rolled_back", "refused", "aborted", "failed"}),
+                  Nullable(Text("reason", "Why it was not installed: a reason of UPDATE in x-reasons, else null"))})},
+           false)),
        Object("auto", "The automatic update", Auto(true)), UpdateOrigin(),
        Nullable(Object(
            "last", "The result of the last update or rollback, null before the first",
@@ -2529,7 +2540,19 @@ const std::vector<Method>& Methods() {
                      ResetJobs(), RestartConfirm()},
                     true),
        UpdateStatus(), kHostOffered},
-      {"update.abort", "mowbite_host", "Stops the update before its switch; after it the health check decides",
+      {"update.start_all", "mowbite_host",
+       "Installs everything that is available, one after the other: host, app, os, base, kernel, each as update.start "
+       "does with its gate. The host goes on by itself over the restarts, whether an app is open or not; chain of "
+       "update.status tells how far it is. What does not fit yet (an os that needs the new base) comes after what it "
+       "needs. A part that fails or that the mower does not take is told with its reason and the next one begins; a "
+       "gate that stays closed for 30 min or update.abort ends the whole. On a Tron only with confirm "
+       "(KERNEL_CONFIRM_NEEDED), two parts restart the mower. NO_NEWER when nothing is there and nothing is on its "
+       "way. updates_open of mowbite/host/status: whether something is left to install, null while that is not known",
+       UpdateParams({ResetJobs(), Bool("confirm",
+                                       "true from the dialog of the app that tells the restarts of the mower", false)}),
+       UpdateStatus(), kHostOffered},
+      {"update.abort", "mowbite_host",
+       "Stops the update before its switch; after it the health check decides. Ends update.start_all as a whole",
        UpdateParams({}), UpdateStatus(), kHostOffered},
       {"update.rollback", "mowbite_host",
        "Goes back to the previous installation through the same gate, the app without an own one before to the "

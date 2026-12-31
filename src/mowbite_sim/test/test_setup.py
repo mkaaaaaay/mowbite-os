@@ -31,7 +31,7 @@ from mowbite_msgs.msg import RobotState, RpcError, RpcMethods, RpcRequest, RpcRe
 from mowbite_msgs.srv import SetDatum, SetEmergency
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sim_common import HISTORY, LATCHED, SimProbe, TestShutdown, layers, wait_until  # noqa: E402,F401
@@ -94,6 +94,7 @@ class Probe(SimProbe):
         self.map_pub = self.node.create_publisher(MapStatus, "map/status", LATCHED)
         self.ntrip_pub = self.node.create_publisher(NtripStatus, "gnss/ntrip_status", 10)
         self.params_pub = self.node.create_publisher(String, "bridge/params", HISTORY)
+        self.updated_pub = self.node.create_publisher(Bool, "host/updated", LATCHED)
         self.calibration_pub = self.node.create_publisher(String, "calibration/result", LATCHED)
         self.node.create_subscription(RpcResponse, "bridge/rpc/response", self._result, 10)
         self.node.create_subscription(RpcError, "bridge/rpc/error", self._failure, 10)
@@ -431,6 +432,11 @@ class TestSetup(unittest.TestCase):
         condition = param(step, "condition", None)
         if condition == "ntrip":
             self.probe.put(ntrip=True)
+        elif condition == "updates":
+            self.probe.updated_pub.publish(Bool(data=False))
+            time.sleep(0.5)
+            self.assertEqual(self.probe.step(step)["state"], "open")
+            self.probe.updated_pub.publish(Bool(data=True))
         elif condition == "station":
             self.probe.map_pub.publish(MapStatus(docking_stations=1))
             time.sleep(0.5)

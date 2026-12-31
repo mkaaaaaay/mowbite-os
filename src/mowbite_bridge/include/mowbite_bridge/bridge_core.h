@@ -176,6 +176,8 @@ struct Outbox {
   std::optional<std::string> host_route;
   // host/cellular: {route, live_cellular} as booleans, false for anything else; unset while nothing new came.
   std::optional<std::string> host_cellular;
+  // host/updated: updates_open of the host is false, nothing is left to install; unset while nothing changed.
+  std::optional<bool> host_updated;
   // host/event: the events of the host as they went out on events/json.
   std::vector<std::string> host_events;
   // bridge/app_access: {online, login, revoked}, unset while nothing changed (AppAccess).
@@ -373,6 +375,8 @@ class BridgeCore {
   Json blade_height_;
   Json board_;
   // From the last mowbite/host/status of an online host; an offline host leaves it as it was.
+  // The last host_updated sent.
+  std::optional<bool> host_updated_;
   Json setup_wifi_gesture_;
   Json setting_notices_ = Json::array();
   int map_frame_open_ = 0;

@@ -37,6 +37,7 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <set>
 #include <sensor_msgs/msg/imu.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <string>
 #include <thread>
@@ -391,6 +392,12 @@ class SetupNode : public rclcpp::Node {
         });
     params_sub_ = create_subscription<std_msgs::msg::String>(
         "bridge/params", LatchedQos(50), [this](std_msgs::msg::String::ConstSharedPtr msg) { OnParams(msg->data); });
+    updated_sub_ = create_subscription<std_msgs::msg::Bool>(
+        "host/updated", LatchedQos(1), [this](std_msgs::msg::Bool::ConstSharedPtr msg) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          world_.updated = msg->data;
+          program_->OnWorld(world_);
+        });
     calibration_sub_ = create_subscription<std_msgs::msg::String>(
         "calibration/result", LatchedQos(1), [this](std_msgs::msg::String::ConstSharedPtr msg) {
           const json parsed = json::parse(msg->data, nullptr, false);
@@ -1156,6 +1163,7 @@ class SetupNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::ClockStatus>::SharedPtr clock_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr params_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr calibration_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr updated_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RpcRequest>::SharedPtr request_sub_;
   rclcpp::TimerBase::SharedPtr tick_timer_;
   rclcpp::TimerBase::SharedPtr choice_timer_;

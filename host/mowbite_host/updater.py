@@ -29,6 +29,7 @@ from mowbite_host.installer import HOLD_SECONDS, AppFiles, HostInstaller, Instal
 from mowbite_host.base_update import BASE, NAME as BASE_NAME, BaseUpdates
 from mowbite_host.firmware_update import FirmwareUpdates
 from mowbite_host.kernel_update import KERNEL, NAME as KERNEL_NAME, KernelUpdates
+from mowbite_host.update_chain import UpdateChain
 
 COMPONENTS = {"os": "MowBite OS", "app": "MowBite App", "host": "MowBite Host"}
 NAMES = {**COMPONENTS, KERNEL: KERNEL_NAME, BASE: BASE_NAME}
@@ -115,7 +116,7 @@ class Restarting(Exception):
     """The host switched itself and ends; the new one gives the result."""
 
 
-class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
+class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates, UpdateChain):
     """os_rpc: request_hold(seconds) and release_hold() over the broker; the gate reads the files, the answer of
     request_hold (None without one) only tells why no hold came. on_change(status) after every change of the
     status. net: net.Net, None without bundles from the net."""
@@ -171,6 +172,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
         self._kernel_init()
         self._base_init()
         self._firmware_init()
+        self._chain_init()
         # Taken up again by kernel_due and base_due; until the result nothing else begins.
         if self._kernel_waits is not None:
             self._phase = {**IDLE, "phase": "checking", "component": KERNEL,
@@ -188,8 +190,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     # installed_at, crashes_since_install, last_crash, blocked {revision: {reason, result?, t}}, attempts {revision: n},
     # auto_tried {revision, t}}}, no_space {free, t} | None, first, kernel {installed_at, crashes_since_install,
     # crash_boot, blocked, fallback {reason, release, t, told} | None}, base {confirmed {revision: t}, blocked, last_t,
-    # fallback {reason, revision, t, told} | None}}; no_space: room in data_dir when an OS halted
-    # for the want of it in a switch; first: a first install from the inbox is under way.
+    # fallback {reason, revision, t, told} | None}, chain (update_chain.py) | None}; no_space: room in data_dir
+    # when an OS halted for the want of it in a switch; first: a first install from the inbox is under way.
     def _load(self):
         state = files.read_json(self.paths.state) or {}
         state.setdefault("auto", dict(AUTO_DEFAULT))
@@ -362,6 +364,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
             return {**self._phase, "components": components, "kernel": self._kernel_shown(),
                     "kernel_trial_hold": self._kernel_trial_hold(),
                     "base": self._base_shown(), "base_trial_hold": self._base_trial_hold(),
+                    "chain": self._chain_shown(),
                     "auto": dict(self.state["auto"]), "last": self.state["last"],
                     "origin": {"channel": origin["channel"], "url": net.INDEX_URL if self.net else None,
                                "downloading": bool(self.net and self.net.busy()),
@@ -628,6 +631,8 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     # Under the lock the switch begins under: an abort that is accepted is never followed by the switch.
     def abort(self):
         with self._lock:
+            if self._chain_abort():
+                return
             if not self.busy():
                 raise Refused("NOT_UPDATING", "no update runs")
             if self.firmware_writing():
@@ -1372,7 +1377,7 @@ class Updater(KernelUpdates, BaseUpdates, FirmwareUpdates):
     # the user has is new enough for it; each revision once a night, then the next component has its turn.
     def tick(self, now=None):
         auto = self.state["auto"]
-        if not auto["enabled"] or self.busy() or not self.clock_ok():
+        if not auto["enabled"] or self.busy() or self.chain_runs() or not self.clock_ok():
             return
         now = time.time() if now is None else now
         if not in_window(time.localtime(now), auto["from"], auto["to"]):
