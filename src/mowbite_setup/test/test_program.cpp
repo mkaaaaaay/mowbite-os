@@ -3021,7 +3021,7 @@ const char* const kModelList = R"({
   ]})";
 
 struct ModelBench : Bench {
-  ModelBench() : Bench(kModelList) {
+  explicit ModelBench(const json& list = json::parse(kModelList)) : Bench(list.dump().c_str()) {
     node = keeps_lock = true;
     world.state = "IDLE";
     program.OnWorld(world);
@@ -3174,6 +3174,87 @@ void PassWithModelA(ModelBench* bench) {
 }
 
 }  // namespace
+
+// The list with a step that a known mower passes by its own values, and one the user always answers.
+json KnownList() {
+  json list = json::parse(kModelList);
+  list["steps"][0]["value_params"]["own"] = {{"mowbite_logic", {{"platform_body", false}}}};
+  list["steps"].push_back({{"id", "dimensions"}, {"stage", "dimensions"}, {"check", "geometry"},
+                           {"params", {{"keys", {"track", "robot_width"}}, {"at_platform", "done"}}}});
+  list["steps"].push_back({{"id", "antenna"}, {"stage", "dimensions"}, {"check", "geometry"},
+                           {"params", {{"keys", {"antenna_x"}}}}});
+  return list;
+}
+
+TEST(Choice, AKnownMowerNeedsNoWordForTheValuesOfThePlatform) {
+  ModelBench bench(KnownList());
+  bench.world.at_platform = {"track", "robot_width", "antenna_x"};
+  bench.program.OnWorld(bench.world);
+  bench.Run(0.2);
+  // Not before the mower is chosen.
+  EXPECT_EQ(bench.StepState("dimensions")["state"], "open");
+  bench.world.at_platform = {"track", "antenna_x"};
+  bench.program.OnWorld(bench.world);
+  ASSERT_EQ(bench.Choose("a"), "");
+  bench.Restart(KnownList());
+  // A value of its own, taken over from another system, waits for the user.
+  EXPECT_EQ(bench.StepState("dimensions")["state"], "open");
+  bench.world.at_platform = {"track", "robot_width", "antenna_x"};
+  bench.program.OnWorld(bench.world);
+  bench.Run(0.2);
+  EXPECT_EQ(bench.StepState("dimensions")["state"], "ok");
+  EXPECT_EQ(bench.StepState("antenna")["state"], "open");
+  // The next start knows the dimensions only once the logic told them.
+  bench.world.at_platform.clear();
+  bench.Restart(KnownList());
+  EXPECT_EQ(bench.StepState("dimensions")["state"], "ok");
+}
+
+TEST(Choice, AnotherMowerNeedsTheWordOfTheUser) {
+  ModelBench bench(KnownList());
+  bench.world.at_platform = {"track", "robot_width"};
+  ASSERT_EQ(bench.Choose("own"), "");
+  bench.Restart(KnownList());
+  EXPECT_EQ(bench.StepState("dimensions")["state"], "open");
+  bench.world.confirmed = {"track", "robot_width"};
+  bench.program.OnWorld(bench.world);
+  bench.Run(0.2);
+  EXPECT_EQ(bench.StepState("dimensions")["state"], "ok");
+  // A key taken back later leaves the step as it is.
+  bench.world.confirmed.clear();
+  bench.program.OnWorld(bench.world);
+  bench.Run(0.2);
+  EXPECT_EQ(bench.StepState("dimensions")["state"], "ok");
+}
+
+TEST(Choice, AStepPassedByThePlatformOpensForAnotherMowerAndTheSafetyStepsToo) {
+  for (const bool confirmed : {false, true}) {
+    json list = KnownList();
+    // The width stays, so only the step of the dimensions tells the difference.
+    for (auto& value : list["steps"][0]["value_params"]) value["mowbite_logic"].erase("geometry.robot_width");
+    ModelBench bench(list);
+    bench.world.at_platform = {"track", "robot_width"};
+    ASSERT_EQ(bench.Choose("a"), "");
+    bench.Restart(list);
+    ASSERT_EQ(bench.StepState("dimensions")["state"], "ok");
+    bench.PassBoard();
+    ASSERT_EQ(bench.Refused(bench.Start("stop")), "");
+    bench.Run(0.2);
+    bench.Press(&Hardware::stop, 4, 0.1, 0.5);
+    bench.hardware.emergency_reason = 0;
+    bench.Run(0.3);
+    ASSERT_EQ(bench.StepState("stop")["state"], "ok");
+    bench.capabilities.safety_measurement_date = "2026-11-26";
+    bench.program.OnCapabilities(bench.capabilities);
+    ASSERT_EQ(bench.Safety()["open"], true);
+    if (confirmed) bench.world.confirmed = {"track", "robot_width"};
+    bench.program.OnWorld(bench.world);
+    ASSERT_EQ(bench.Choose("own"), "");
+    EXPECT_EQ(bench.StepState("dimensions")["state"], confirmed ? "ok" : "open");
+    EXPECT_EQ(bench.StepState("stop")["state"], confirmed ? "ok" : "open");
+    EXPECT_EQ(bench.Safety()["open"], confirmed);
+  }
+}
 
 TEST(Choice, DimensionsThatChangeWithoutAnAnswerCloseTheLockToo) {
   {

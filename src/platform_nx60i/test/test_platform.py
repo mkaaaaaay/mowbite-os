@@ -94,3 +94,11 @@ def test_the_step_model_offers_the_nx_series_and_another_mower():
     # One build: all three keep the values of the platform files. Another mower does not look like them.
     assert model["value_params"] == {"nx60i": {}, "nx80i": {}, "nx100i": {},
                                      "own": {"mowbite_logic": {"platform_body": False}}}
+
+
+def test_the_antenna_is_always_asked_and_the_rest_only_of_another_mower():
+    steps = json.loads(layers.setup("nx60i", os.path.join(HERE, ".."))["steps"])["steps"]
+    params = {step["id"]: step["params"] for step in steps if step["check"] == "geometry"}
+    assert params["dimensions"]["at_platform"] == "done"
+    assert not {"antenna_x", "antenna_y"} & set(params["dimensions"]["keys"])
+    assert params["antenna"] == {"keys": ["antenna_x", "antenna_y"]}

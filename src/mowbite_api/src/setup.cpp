@@ -449,10 +449,12 @@ const std::vector<SetupCondition>& SetupConditions() {
              "A new drive or changed values open the step again. It can be skipped."})},
        "calibration", true},
       {{"dock_test", "A docking test ended on the contacts",
-        Both({"Andocken testen", "Starte den Andocktest. Der Haken erscheint, wenn der Mäher von selbst wieder auf den "
+        Both({"Andocken testen", "Lass den Mäher losfahren und schick ihn dann zurück ins Dock. Das Messer läuft dabei "
+                                 "an. Der Haken erscheint, wenn der Mäher von selbst wieder auf den "
                                  "Kontakten steht.",
              "Schlägt der Test fehl, nimm das Dock neu auf und wiederhole ihn."},
-            {"Test docking", "Start the docking test. The checkmark appears when the mower is back on the contacts by "
+            {"Test docking", "Let the mower leave the dock, then send it back. The blade spins up too. The checkmark "
+                             "appears when the mower is back on the contacts by "
                              "itself.",
              "If the test fails, record the dock again and repeat."})},
        "dock_test"},
@@ -899,8 +901,12 @@ const std::vector<SetupCheck>& SetupChecks() {
        {Word("condition", "What it waits for", Ids(SetupConditions()), true)}},
       {"geometry", "input", false, true,
        "Done once every key of keys is confirmed in robot.geometry (robot.geometry.set with a value or with confirm); "
-       "the app opens its screen of the dimensions",
-       {Words("keys", "Keys of x-geometry the user can set; none for all of them")},
+       "the app opens its screen of the dimensions. With at_platform done a key with the value of the platform counts "
+       "as confirmed too, on a mower the platform knows (no choice of the mower, or one other than own). When the user "
+       "picks own later, such a step opens again and the safety steps with it",
+       {Words("keys", "Keys of x-geometry the user can set; none for all of them"),
+        Word("at_platform", "done: a key with the value of the platform needs no word of the user", {"ask", "done"},
+             false, "ask")},
        {},
        {},
        Both({"Maße prüfen",

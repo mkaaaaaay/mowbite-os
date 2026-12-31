@@ -73,7 +73,8 @@ with open(layers.setup_file(DATA, PLATFORM), "w") as f:
 # The steps of the inputs passed: the rule of the program lets no wheel turn before; imu and the dimensions as well,
 # for summary.
 LIFT = {"nx60i": "lift_stops", "tron": "lift"}[PLATFORM]
-DIMENSIONS = tuple(step for step, entry in STEPS.items() if entry["stage"] == "dimensions")
+DIMENSIONS = tuple(step for step, entry in STEPS.items()
+                   if entry["stage"] == "dimensions" or entry["check"] == "geometry")
 write_json(os.path.join(DATA, "setup.json"),
            {"schema": 1, "platform": SETUP["platform"],
             "steps": {step: {"state": "ok"} for step in ("stop", LIFT, "bumper", "imu") + DIMENSIONS}})

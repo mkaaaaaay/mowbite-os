@@ -154,6 +154,8 @@ struct World {
   bool ntrip = false;
   // Keys of robot.geometry the user confirmed.
   std::set<std::string> confirmed;
+  // Keys of robot.geometry with the value of the platform.
+  std::set<std::string> at_platform;
   // The calibration counts as taken (mowbite_api::CalibrationTaken).
   bool calibration = false;
   // The camera of the dock marker runs (something publishes hw/dock_marker), or the platform has no marker.
@@ -674,6 +676,11 @@ class Program {
   // The dimensions or the driving values changed, with an answer or in the parameter file: the safety steps and the
   // summary count again, and an open lock closes.
   void GeometryChanged(double wall);
+  // The dimensions of the platform are those of this mower, by the choice of the mower where the list has one.
+  bool KnownMower() const;
+  // The user chose another mower than those of the platform.
+  bool ChosenOther() const;
+  bool Confirmed(const Step& step) const;
   // What the safety steps were passed with changes: an open lock closes.
   void CloseMeasured(double wall);
   void TickAssign(double now, double wall);

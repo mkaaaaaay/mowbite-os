@@ -91,8 +91,8 @@ class Geometry {
   // The platform's values: {"robot_width": 0.47, ...} with every number key of GeometryKeys(), and optionally
   // "robot_outline" and "dock_footprint": [[x, y], ...], and "robot_shape": [{"id", "kind", "points": [[x, y], ...],
   // "closed"}] within the limits of the interface, "calibration_fixed": [key] of calibrated keys, and "settable": [key]
-  // of keys with by_platform. Throws std::invalid_argument naming the problem if a number is missing, is none or the
-  // values break a rule.
+  // of keys with by_platform, "blade_sizes": {id: m} with ids of BladeSizeIds() (mowbite_api). Throws
+  // std::invalid_argument naming the problem if a number is missing, is none or the values break a rule.
   Geometry(std::string platform, const json& factory);
 
   // The file written from Text(): {"version": N, "entries": {key: value}, "confirmed": {key: unix s},
@@ -124,12 +124,13 @@ class Geometry {
   std::pair<double, double> Range(const GeometryKey& key) const;
 
   // robot.geometry.get: {"settings": {key: {value, default, stored, type, unit, min, max, settable, confirmed}},
-  // "version", "platform", "calibration_fixed": {value, default, stored}}. confirmed: unix s the user confirmed the
-  // value of a settable key, null before.
+  // "version", "platform", "calibration_fixed": {value, default, stored}, "blade_sizes": [{id, value}]}. confirmed:
+  // unix s the user confirmed the value of a settable key, null before.
   json Get() const;
   // The "params" of the bridge/params entry: every key as it counts now (a list [] without one), version, and
   // stored: the keys the user entered, confirmed: those the user confirmed, calibration_applied (null without one),
-  // calibration_fixed, and "limits": {key: [min, max]} of the keys whose range lies around the value of the platform.
+  // calibration_fixed, at_platform: the settable number keys that have the value of the platform, and "limits":
+  // {key: [min, max]} of the keys whose range lies around the value of the platform.
   // Without robot_shape, which is for the app alone.
   json Params() const;
 
@@ -208,6 +209,8 @@ class Geometry {
   std::set<std::string> by_platform_;
   // The platform's alone.
   std::vector<ShapePart> shape_;
+  // The platform's alone: the cutting width by id, in the order of BladeSizeIds().
+  std::vector<std::pair<std::string, double>> blade_sizes_;
   Entries entries_;
   // unix s by settable key the user confirmed.
   std::map<std::string, double> confirmed_;

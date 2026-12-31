@@ -628,6 +628,34 @@
           "additionalProperties": false,
           "description": "The geometry now",
           "properties": {
+            "blade_sizes": {
+              "description": "The blade discs the mower comes with, [] where the platform names none. The one mounted is the one with the value of mower_width; with none of them the user entered another width",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "Which one",
+                    "enum": [
+                      "small",
+                      "large"
+                    ],
+                    "type": "string"
+                  },
+                  "value": {
+                    "description": "mower_width with it, for robot.geometry.set",
+                    "type": "number",
+                    "x-unit": "m"
+                  }
+                },
+                "required": [
+                  "id",
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "calibration_fixed": {
               "additionalProperties": false,
               "description": "The keys of x-geometry with calibrated the calibration drive leaves as they are: its result has them skipped and does not ask for them",
@@ -677,7 +705,8 @@
             "settings",
             "version",
             "platform",
-            "calibration_fixed"
+            "calibration_fixed",
+            "blade_sizes"
           ],
           "type": "object"
         }
@@ -18910,6 +18939,34 @@
       "additionalProperties": false,
       "description": "The result of robot.geometry.get: The geometry now",
       "properties": {
+        "blade_sizes": {
+          "description": "The blade discs the mower comes with, [] where the platform names none. The one mounted is the one with the value of mower_width; with none of them the user entered another width",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "id": {
+                "description": "Which one",
+                "enum": [
+                  "small",
+                  "large"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "description": "mower_width with it, for robot.geometry.set",
+                "type": "number",
+                "x-unit": "m"
+              }
+            },
+            "required": [
+              "id",
+              "value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "calibration_fixed": {
           "additionalProperties": false,
           "description": "The keys of x-geometry with calibrated the calibration drive leaves as they are: its result has them skipped and does not ask for them",
@@ -18959,7 +19016,8 @@
         "settings",
         "version",
         "platform",
-        "calibration_fixed"
+        "calibration_fixed",
+        "blade_sizes"
       ],
       "type": "object"
     },
@@ -19009,6 +19067,34 @@
       "additionalProperties": false,
       "description": "The result of robot.geometry.set: The geometry now",
       "properties": {
+        "blade_sizes": {
+          "description": "The blade discs the mower comes with, [] where the platform names none. The one mounted is the one with the value of mower_width; with none of them the user entered another width",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "id": {
+                "description": "Which one",
+                "enum": [
+                  "small",
+                  "large"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "description": "mower_width with it, for robot.geometry.set",
+                "type": "number",
+                "x-unit": "m"
+              }
+            },
+            "required": [
+              "id",
+              "value"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "calibration_fixed": {
           "additionalProperties": false,
           "description": "The keys of x-geometry with calibrated the calibration drive leaves as they are: its result has them skipped and does not ask for them",
@@ -19058,7 +19144,8 @@
         "settings",
         "version",
         "platform",
-        "calibration_fixed"
+        "calibration_fixed",
+        "blade_sizes"
       ],
       "type": "object"
     },
@@ -34049,11 +34136,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:152",
+  "$id": "urn:mowbite-os:api:153",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 152,
+  "x-api": 153,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -35780,7 +35867,7 @@
       "result": "#/$defs/robot.geometry.get.result"
     },
     "robot.geometry.set": {
-      "description": "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels (track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE, one that leaves out a part of the circle the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and every request that names a key of the blade or the body is refused so until the blade lies on the body. A body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE. Keys of x-geometry with settable_by_platform can be set where robot.geometry.get says settable. dock_contact_x keeps its side while the map has a docking station (STATION_RECORDED: delete the station first, then record it anew)",
+      "description": "Changes dimensions in IDLE, all or nothing; GEOMETRY_CHANGED follows. A body that leaves out the drive wheels (track, wheel_width, wheel_radius) is refused with WHEELS_OUTSIDE, one that leaves out a part of the circle the blade cuts (mower_width around blade_ahead and blade_offset) with OUTSIDE_BODY and key mower_width, max the widest cut that lies on the body there. Dimensions saved with such a blade by an older version stay, and every request that names a key of the blade or the body is refused so until the blade lies on the body. A body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE. Keys of x-geometry with settable_by_platform can be set where robot.geometry.get says settable. dock_contact_x keeps its side while the map has a docking station (STATION_RECORDED: delete the station first, then record it anew). Another mower_width is refused with JOB_OPEN while a job is unfinished (mowing.reset_job is on then), whose paths are spaced for the blade of now. No change of mower_width opens a step of the setup",
       "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
@@ -48398,10 +48485,20 @@
       },
       "geometry": {
         "auto": true,
-        "description": "Done once every key of keys is confirmed in robot.geometry (robot.geometry.set with a value or with confirm); the app opens its screen of the dimensions",
+        "description": "Done once every key of keys is confirmed in robot.geometry (robot.geometry.set with a value or with confirm); the app opens its screen of the dimensions. With at_platform done a key with the value of the platform counts as confirmed too, on a mower the platform knows (no choice of the mower, or one other than own). When the user picks own later, such a step opens again and the safety steps with it",
         "kind": "input",
         "open": "geometry",
         "params": {
+          "at_platform": {
+            "default": "ask",
+            "description": "done: a key with the value of the platform needs no word of the user",
+            "required": false,
+            "type": "text",
+            "values": [
+              "ask",
+              "done"
+            ]
+          },
           "keys": {
             "description": "Keys of x-geometry the user can set; none for all of them",
             "required": false,
@@ -49966,12 +50063,12 @@
         "texts": {
           "de": {
             "fix": "Schlägt der Test fehl, nimm das Dock neu auf und wiederhole ihn.",
-            "help": "Starte den Andocktest. Der Haken erscheint, wenn der Mäher von selbst wieder auf den Kontakten steht.",
+            "help": "Lass den Mäher losfahren und schick ihn dann zurück ins Dock. Das Messer läuft dabei an. Der Haken erscheint, wenn der Mäher von selbst wieder auf den Kontakten steht.",
             "name": "Andocken testen"
           },
           "en": {
             "fix": "If the test fails, record the dock again and repeat.",
-            "help": "Start the docking test. The checkmark appears when the mower is back on the contacts by itself.",
+            "help": "Let the mower leave the dock, then send it back. The blade spins up too. The checkmark appears when the mower is back on the contacts by itself.",
             "name": "Test docking"
           }
         }

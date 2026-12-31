@@ -58,7 +58,8 @@ exec ros2 launch mowbite_bringup mowbite.launch.py platform:=nx60i interface:=lo
 """)
 os.makedirs(DATA, exist_ok=True)
 # The dimensions come before the summary.
-DIMENSIONS = tuple(step["id"] for step in LIST["steps"] if step["stage"] == "dimensions")
+DIMENSIONS = tuple(step["id"] for step in LIST["steps"]
+                   if step["stage"] == "dimensions" or step["check"] == "geometry")
 records = {step: {"state": "ok"} for step in SAFETY + DIMENSIONS}
 records["silence"]["values"] = [{"id": f"round_{n + 1}", "value": value} for n, value in enumerate(ROUNDS)]
 write_json(os.path.join(DATA, "setup.json"), {"schema": 1, "platform": SETUP["platform"], "steps": records})

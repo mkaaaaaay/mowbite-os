@@ -23,6 +23,8 @@ mowbite_logic:
       # Cutting width of the big deck: its radius 0.1225 m plus the blades, which stand at most 0.018 m over it, both
       # sides (measured by the user, 05.11.); the label allows 0.30 m.
       mower_width: 0.281
+      # The two decks of the Tron: the big one as above, the small one as the maker gives it (not measured).
+      blade_sizes: {small: 0.22, large: 0.281}
       # The centre of the blade 0.23 m ahead of the axle (measured by the user), none to the side.
       blade_ahead: 0.23
       blade_offset: 0.0

@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 152;
+constexpr int kApi = 153;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -242,6 +242,8 @@ std::optional<double> FitSetting(const std::string& name, double value);
 const std::vector<GeometryEntry>& GeometryKeys();
 // The keys of GeometryKeys() with calibrated.
 const std::vector<std::string>& CalibrationKeys();
+// The ids a platform may give its blade discs (blade_sizes of robot.geometry.get).
+const std::vector<std::string>& BladeSizeIds();
 // calibration_applied of the geometry params notes a calibration.apply of result (its id).
 bool AppliedTo(const Json& applied, const Json& result);
 // The calibration counts as taken (setup condition calibration): result (calibration.result) is done,

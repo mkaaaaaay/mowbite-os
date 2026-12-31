@@ -46,6 +46,8 @@ constexpr double kRestartLost = 120.0;
 constexpr double kStopProof = 300.0;
 constexpr double kDegrees = 180.0 / M_PI;
 constexpr char kLayerNotWritten[] = "The parameter file of the setup program cannot be written";
+// Answer of a step of geometry that passed by the values of the platform, not by a word of the user.
+constexpr char kAtPlatform[] = "at_platform";
 constexpr char kResetNotDone[] = "The parameter file of the setup program cannot be written: setup.reset is not done";
 
 // The dimensions among the parameters: the keys geometry.* of mowbite_logic.
@@ -2312,22 +2314,51 @@ void Program::TickWaiting(double wall) {
     if (step.start || !step.automatic || step.check == "platform") continue;
     Record& record = RecordOf(step);
     if (record.state == "ok") {
+      // It passed by the values of the platform, and now the user says it is another mower.
+      if (record.answers.contains(kAtPlatform) && ChosenOther() && !Confirmed(step)) {
+        record.answers = json::object();
+        End(step, "open", "OUTDATED", "The dimensions are those of another mower", json::object(), wall);
+        GeometryChanged(wall);
+        continue;
+      }
       if (Reopens(step) && !Met(step)) {
         End(step, "open", "OUTDATED", "What the step waited for no longer holds", json::object(), wall);
       }
       continue;
     }
     if (!NeedsMet(step) || !Met(step)) continue;
+    if (step.check == "geometry") {
+      record.answers = Confirmed(step) ? json::object() : json{{kAtPlatform, true}};
+    }
     ++record.attempt;
     Pass(step, 0, wall);
   }
 }
 
+bool Program::ChosenOther() const {
+  return ChoiceParams().value("mowbite_logic", json::object()).value("platform_body", json(true)) == json(false);
+}
+
+bool Program::KnownMower() const {
+  return !ChosenOther() && std::all_of(list_.steps.begin(), list_.steps.end(), [this](const Step& step) {
+    return step.value_params.empty() || !ChoiceOf(step).empty();
+  });
+}
+
+bool Program::Confirmed(const Step& step) const {
+  const auto& keys = step.lists.at("keys");
+  return std::all_of(keys.begin(), keys.end(),
+                     [this](const std::string& key) { return world_.confirmed.count(key) != 0; });
+}
+
 bool Program::Met(const Step& step) const {
   if (step.check == "geometry") {
+    if (Confirmed(step)) return true;
     const auto& keys = step.lists.at("keys");
-    return std::all_of(keys.begin(), keys.end(),
-                       [this](const std::string& key) { return world_.confirmed.count(key) != 0; });
+    return step.Word("at_platform") == "done" && KnownMower() && !ValuesWait() &&
+           std::all_of(keys.begin(), keys.end(), [this](const std::string& key) {
+             return world_.confirmed.count(key) != 0 || world_.at_platform.count(key) != 0;
+           });
   }
   const std::string& condition = step.Word("condition");
   if (condition == "ntrip") return world_.ntrip;

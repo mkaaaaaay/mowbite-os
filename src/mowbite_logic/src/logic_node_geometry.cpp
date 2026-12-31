@@ -1,4 +1,5 @@
 // robot.geometry.* at the node: the dimensions and the outline, saved before they count.
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -54,6 +55,15 @@ void LogicNode::OnGeometrySet(const mowbite_msgs::msg::RpcRequest& request) {
       if (auto problem = StationKeepsSide(geometry_, changed, planner_.WithoutStation())) {
         change.ok = false;
         change.problem = std::move(*problem);
+      }
+      // The paths of the job are spaced for the blade it began with.
+      const auto& keys = change.changed;
+      if (core_.View().JobOpen() && std::find(keys.begin(), keys.end(), "mower_width") != keys.end()) {
+        change.ok = false;
+        change.problem = GeometryProblem();
+        change.problem.reason = "JOB_OPEN";
+        change.problem.key = "mower_width";
+        change.problem.message = "An unfinished job is planned for the blade of now: finish or discard it first";
       }
     }
     if (!change.ok) {

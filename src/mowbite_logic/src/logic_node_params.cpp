@@ -242,6 +242,11 @@ Geometry LogicNode::FactoryGeometry() {
   // The keys of the platform the user may set on it.
   const auto settable = declare_parameter(std::string("geometry.") + kSettable, std::vector<std::string>());
   if (!settable.empty()) factory[kSettable] = settable;
+  // The blade discs the mower comes with.
+  for (const auto& id : mowbite_api::BladeSizeIds()) {
+    const double width = declare_parameter("geometry.blade_sizes." + id, 0.0);
+    if (width > 0) factory["blade_sizes"][id] = width;
+  }
   const std::string platform = declare_parameter("geometry.platform", std::string());
   if (platform.empty()) throw std::invalid_argument("platform is missing in the geometry file of the platform");
   return Geometry(platform, factory);

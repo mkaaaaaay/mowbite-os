@@ -77,7 +77,8 @@ std::vector<const Step*> Program::SafetyStepsDue() const {
 json Program::DimensionsDue() const {
   json due = json::array();
   for (const Step& step : list_.steps) {
-    if (step.stage == "dimensions" && records_.at(step.id).state != "ok") due.push_back(step.id);
+    const bool counts = step.stage == "dimensions" || step.check == "geometry";
+    if (counts && records_.at(step.id).state != "ok") due.push_back(step.id);
   }
   return due;
 }

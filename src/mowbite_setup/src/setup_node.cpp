@@ -581,6 +581,10 @@ class SetupNode : public rclcpp::Node {
       program_->SetTrack(track_);
     }
     if (!params.contains("confirmed") || !params["confirmed"].is_array()) return;
+    world_.at_platform.clear();
+    for (const auto& key : params.value("at_platform", json::array())) {
+      if (key.is_string()) world_.at_platform.insert(key.get<std::string>());
+    }
     world_.confirmed.clear();
     for (const auto& key : params["confirmed"]) {
       if (key.is_string()) world_.confirmed.insert(key.get<std::string>());

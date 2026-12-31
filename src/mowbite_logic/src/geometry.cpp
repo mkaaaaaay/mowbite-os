@@ -327,6 +327,20 @@ Geometry::Geometry(std::string platform, const json& factory) : platform_(std::m
       by_platform_.insert(key->name);
     }
   }
+  if (factory.contains("blade_sizes")) {
+    const json& sizes = factory["blade_sizes"];
+    for (const auto& id : mowbite_api::BladeSizeIds()) {
+      if (!sizes.is_object() || !sizes.contains(id)) continue;
+      if (!sizes[id].is_number()) throw std::invalid_argument("blade_sizes." + id + " is no number");
+      blade_sizes_.emplace_back(id, sizes[id].get<double>());
+    }
+    // robot.geometry.set takes every one of them.
+    for (const auto& [id, width] : blade_sizes_) {
+      Values with = factory_;
+      with.numbers["mower_width"] = width;
+      if (auto problem = Check(with)) throw std::invalid_argument("blade_sizes." + id + ": " + problem->message);
+    }
+  }
   if (auto problem = Check(factory_)) {
     throw std::invalid_argument("The geometry of the platform: " + problem->message);
   }
@@ -653,6 +667,9 @@ json Geometry::Get() const {
   fixed["default"] = factory_.fixed;
   fixed["stored"] = entries_.fixed.has_value();
   out[kCalibrationFixed] = std::move(fixed);
+  json sizes = json::array();
+  for (const auto& [id, width] : blade_sizes_) sizes.push_back({{"id", id}, {"value", width}});
+  out["blade_sizes"] = std::move(sizes);
   return out;
 }
 
@@ -672,7 +689,12 @@ json Geometry::Params() const {
   out["version"] = version_;
   json stored = json::array();
   json confirmed = json::array();
+  json at_platform = json::array();
   for (const auto& key : GeometryKeys()) {
+    if (key.type == GeometryType::kNumber && Settable(key) &&
+        std::abs(now_.numbers.at(key.name) - factory_.numbers.at(key.name)) <= kEps) {
+      at_platform.push_back(key.name);
+    }
     if (key.type == GeometryType::kNumber ? entries_.numbers.count(key.name) != 0
                                           : key.settable && entries_.outline.has_value()) {
       stored.push_back(key.name);
@@ -681,6 +703,7 @@ json Geometry::Params() const {
   }
   out["stored"] = std::move(stored);
   out["confirmed"] = std::move(confirmed);
+  out["at_platform"] = std::move(at_platform);
   out["calibration_applied"] = calibration_applied_;
   out[kCalibrationFixed] = now_.fixed;
   return out;

@@ -1,7 +1,7 @@
 # The steps of the setup program of the NX60i (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image.
-catalog: 14
+catalog: 15
 # inputs_assign, blade, summary and an answer of model or driving that changes values restart the OS: the launch ends
 # and whatever runs it starts it again.
 restart: self
@@ -234,8 +234,24 @@ steps:
     stage: dimensions
     check: geometry
     params:
-      keys: [robot_width, robot_front, robot_rear, mower_width, blade_ahead, blade_offset, antenna_x, antenna_y, track]
+      keys: [robot_width, robot_front, robot_rear, mower_width, blade_ahead, blade_offset, track]
+      at_platform: done
     mark: [outline]
+  # Every owner puts the antenna somewhere else, so no known mower brings its place.
+  - id: antenna
+    stage: dimensions
+    check: geometry
+    params: {keys: [antenna_x, antenna_y]}
+    texts:
+      de:
+        name: GPS-Antenne
+        help: >-
+          Wo sitzt die Antenne? Miss ab der Mitte zwischen den Antriebsrädern bis zur Mitte der Antenne.
+      en:
+        name: GPS antenna
+        help: >-
+          Where is the antenna? Measure from halfway between the drive wheels to the center of the antenna.
+    symbol: antenna
   # With the mower jacked up, the inputs checked standing: the wheels, then how they stop. stop_max of silence:
   # the board stops 1.0 s after it last heard of the host, so the silence gets more.
   - id: wheels

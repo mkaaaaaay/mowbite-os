@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <map>
@@ -92,7 +93,34 @@ TEST(Geometry, ParamsCarryEveryKeyAndTheVersion) {
   EXPECT_FALSE(params.contains("robot_shape"));
   EXPECT_TRUE(params["calibration_applied"].is_null());
   EXPECT_EQ(params["calibration_fixed"], json::array());
-  EXPECT_EQ(params.size(), 23u);
+  EXPECT_EQ(params.size(), 24u);
+}
+
+TEST(Geometry, ThePlatformNamesItsBladeDiscs) {
+  EXPECT_EQ(Tron().Get()["blade_sizes"], json::array());
+  json values = TronValues();
+  values["blade_sizes"] = {{"large", 0.281}, {"small", 0.22}};
+  Geometry geometry("tron", values);
+  EXPECT_EQ(geometry.Get()["blade_sizes"], json::parse(R"([{"id": "small", "value": 0.22},
+                                                           {"id": "large", "value": 0.281}])"));
+  EXPECT_TRUE(geometry.Set(Request(geometry, {{"mower_width", 0.281}})).ok);
+  // One robot.geometry.set would refuse is none.
+  values["blade_sizes"]["large"] = 0.6;
+  EXPECT_THROW(Geometry("tron", values), std::invalid_argument);
+}
+
+TEST(Geometry, ParamsTellWhichValuesAreThoseOfThePlatform) {
+  Geometry geometry = Tron();
+  const auto at_platform = [&geometry](const std::string& key) {
+    const json keys = geometry.Params()["at_platform"];
+    return std::find(keys.begin(), keys.end(), json(key)) != keys.end();
+  };
+  EXPECT_TRUE(at_platform("track"));
+  EXPECT_FALSE(at_platform("wheel_radius"));
+  ASSERT_TRUE(geometry.Set(Request(geometry, {{"track", 0.40}})).ok);
+  EXPECT_FALSE(at_platform("track"));
+  ASSERT_TRUE(geometry.Set(Request(geometry, {{"track", 0.395}})).ok);
+  EXPECT_TRUE(at_platform("track"));
 }
 
 TEST(Geometry, ParamsCarryTheLimitsAroundTheValueOfThePlatform) {

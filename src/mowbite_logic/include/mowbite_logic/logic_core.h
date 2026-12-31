@@ -471,6 +471,10 @@ class LogicCore {
     return hold_until_;
   }
   bool Held() const;
+  // A job began and is not finished: mowing.reset_job would discard it.
+  bool JobOpen() const {
+    return mowing_.job().Unfinished();
+  }
   // FIRMWARE_LOCKED under the firmware hold; HOLD while held, with until when the logic holds; else
   // STORAGE_NOT_WRITABLE while a file of the restart hold cannot be written; else empty. mowing.continue checks only
   // the hold: PAUSED holds on the disk already.

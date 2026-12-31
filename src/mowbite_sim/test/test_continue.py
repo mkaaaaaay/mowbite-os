@@ -181,6 +181,14 @@ class TestContinue(unittest.TestCase):
                          {"for": "charge", "since": p.robot.waiting_since, "from": None,
                           "until": p.robot.waiting_until})
         self.assertTrue(p.wait(lambda: (read_json(SESSION, tries=5) or {}).get("waiting") is True, 5))
+        # The rest of the job is planned for this blade; the other dimensions still change.
+        geometry = self.result("robot.geometry.get", {})
+        self.assertEqual([size["id"] for size in geometry["blade_sizes"]], ["small", "large"])
+        refused = p.rpc("robot.geometry.set", {"version": geometry["version"],
+                                               "settings": {"mower_width": geometry["blade_sizes"][0]["value"]}})
+        self.assertEqual(((refused or {}).get("error") or {}).get("data", {}).get("reason"), "JOB_OPEN", refused)
+        same = self.result("robot.geometry.set", {"version": geometry["version"], "confirm": ["mower_width"]})
+        self.assertEqual(same["version"], geometry["version"])
         self.stays(15.0)
         # Full: the current ends, 10 s later (charge_lost_time) the announcement.
         since = len(p.events)

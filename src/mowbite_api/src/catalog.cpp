@@ -144,7 +144,12 @@ Field GeometryAnswer() {
                         "has them skipped and does not ask for them",
                         {List("value", "The list now", Type::kString),
                          List("default", "The platform's list", Type::kString),
-                         Bool("stored", "Whether the user set the list")})});
+                         Bool("stored", "Whether the user set the list")}),
+                 Rows("blade_sizes",
+                      "The blade discs the mower comes with, [] where the platform names none. The one mounted is "
+                      "the one with the value of mower_width; with none of them the user entered another width",
+                      {Text("id", "Which one", true, BladeSizeIds()),
+                       Number("value", "m", "mower_width with it, for robot.geometry.set")})});
 }
 
 // calibration_applied of the geometry, applied in calibration.result: the last calibration.apply.
@@ -1491,7 +1496,9 @@ const std::vector<Method>& Methods() {
        "every request that names a key of the blade or the body is refused so until the blade lies on the body. A "
        "body that leaves out a part of robot_shape counts, and GEOMETRY_CHANGED warns with SHAPE_OUTSIDE. Keys of "
        "x-geometry with settable_by_platform can be set where robot.geometry.get says settable. dock_contact_x keeps "
-       "its side while the map has a docking station (STATION_RECORDED: delete the station first, then record it anew)",
+       "its side while the map has a docking station (STATION_RECORDED: delete the station first, then record it anew). "
+       "Another mower_width is refused with JOB_OPEN while a job is unfinished (mowing.reset_job is on then), whose "
+       "paths are spaced for the blade of now. No change of mower_width opens a step of the setup",
        Object("params", "The change",
               {Integer("version", "version of the last robot.geometry.get"),
                Object("settings", "Values by key of x-geometry", {}, false),
@@ -3111,6 +3118,11 @@ std::optional<double> FitSetting(const std::string& name, double value) {
     if (setting.name == name) return std::clamp(setting.integer ? std::round(value) : value, setting.min, setting.max);
   }
   return std::nullopt;
+}
+
+const std::vector<std::string>& BladeSizeIds() {
+  static const std::vector<std::string> ids = {"small", "large"};
+  return ids;
 }
 
 const std::vector<std::string>& CalibrationKeys() {

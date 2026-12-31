@@ -531,6 +531,19 @@ TEST(Summary, TheDimensionsComeFirst) {
   EXPECT_EQ(bench.Start(), "");
 }
 
+// The blade disc stands ahead of the safety steps, in another stage than the dimensions.
+TEST(Summary, AStepOfGeometryCountsInEveryStage) {
+  json list = json::parse(kList);
+  const json disc = {
+      {"id", "disc"}, {"stage", "device"}, {"check", "geometry"}, {"params", {{"keys", {"mower_width"}}}}};
+  list["steps"].insert(list["steps"].begin(), disc);
+  Bench bench;
+  bench.list = list.dump();
+  bench.Boot();
+  EXPECT_EQ(bench.Step("summary")["blocked"][0]["needs"], json::array({"disc"}));
+  EXPECT_EQ(bench.Start(), "LOCKED");
+}
+
 TEST(Summary, ASilenceWithoutStandTimeNamesTheOwnerStepsOnly) {
   json list = json::parse(kList);
   list["catalog"] = 3;
