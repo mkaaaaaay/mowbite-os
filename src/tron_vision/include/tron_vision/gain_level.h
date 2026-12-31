@@ -21,18 +21,23 @@ struct GainWishLimits {
   // The control holds the mean luma near 145 while it has reserve. Below this for dark_s it is at its limit.
   float dark_luma_below = 95.0F;
   double dark_s = 20.0;
-  // Above this for bright_s the picture is burnt out: one level down without a wait.
+  // Above this for bright_s the picture is burnt out: one level down without a wait. That is the only way to day: there
+  // the sensor saturates below white and bright areas come out violet.
   float bright_above = 200.0F;
   double bright_s = 5.0;
   // After a change the luma counts again after this time.
   double settle_s = 5.0;
-  // On a fixed level the luma does not show the reserve, so the next lower level is tried: after this time on the
-  // level, with the luma at least reserve_above.
+  // On a fixed level the luma does not show the reserve, so night tries dusk: after this time on the level, with the
+  // luma at least reserve_above.
   double try_down_s = 600.0;
   float reserve_above = 130.0F;
   // A try that went dark within try_hold_s doubles the wait, up to try_down_max_s; one that held sets it back.
   double try_hold_s = 60.0;
   double try_down_max_s = 3600.0;
+  // Day tries dusk, at once unless a burnt out picture led there, then after this time. A try burnt out within
+  // try_hold_s doubles the wait, up to leave_day_max_s.
+  double leave_day_s = 600.0;
+  double leave_day_max_s = 3600.0;
   // A longer gap between two values (no stream) starts the times anew.
   double gap_s = 3.0;
 };
@@ -48,6 +53,9 @@ struct GainWishState {
   // 0: the first wait, try_down_s.
   double try_down_wait = 0.0;
   bool trying_down = false;
+  // 0: at once.
+  double leave_day_wait = 0.0;
+  bool trying_up = false;
 };
 
 // State after the mean luma `luma` of about a second of frames at `now_s`.

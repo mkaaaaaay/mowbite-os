@@ -66,6 +66,7 @@ GainWishState NextGainWish(const GainWishState& state, double now_s, float luma,
     next.changed_at = now_s;
     next.dark_since = next.bright_since = -1.0;
     next.trying_down = trying;
+    next.trying_up = false;
   };
   if (now_s - next.changed_at < limits.settle_s) {
     next.dark_since = next.bright_since = -1.0;
@@ -75,6 +76,7 @@ GainWishState NextGainWish(const GainWishState& state, double now_s, float luma,
     next.trying_down = false;
     next.try_down_wait = 0.0;
   }
+  if (now_s - next.changed_at >= limits.try_hold_s) next.trying_up = false;
   const double wait = next.try_down_wait > 0.0 ? next.try_down_wait : limits.try_down_s;
   if (luma < limits.dark_luma_below) {
     next.bright_since = -1.0;
@@ -90,12 +92,20 @@ GainWishState NextGainWish(const GainWishState& state, double now_s, float luma,
     if (next.bright_since < 0.0) next.bright_since = now_s;
     if (now_s - next.bright_since >= limits.bright_s && next.level != GainLevel::kDay) {
       next.try_down_wait = 0.0;
+      if (next.level == GainLevel::kDusk) {
+        next.leave_day_wait =
+            next.trying_up ? std::clamp(2.0 * next.leave_day_wait, limits.leave_day_s, limits.leave_day_max_s)
+                           : limits.leave_day_s;
+      }
       change(-1, false);
     }
     return next;
   }
   next.bright_since = -1.0;
-  if (next.level != GainLevel::kDay && luma >= limits.reserve_above && now_s - next.changed_at >= wait) {
+  if (next.level == GainLevel::kDay && now_s - next.changed_at >= next.leave_day_wait) {
+    change(+1, false);
+    next.trying_up = true;
+  } else if (next.level == GainLevel::kNight && luma >= limits.reserve_above && now_s - next.changed_at >= wait) {
     change(-1, true);
   }
   return next;

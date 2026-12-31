@@ -79,15 +79,55 @@ TEST(GainWish, DarkForLongEnoughGoesUpALevel) {
 }
 
 TEST(GainWish, AShortDarkSpellChangesNothing) {
-  GainWishState state = Feed({}, 100.0, 19, 60.0F);
+  GainWishState state = Feed(On(GainLevel::kDusk, 90.0), 100.0, 19, 60.0F);
   state = Feed(state, 119.0, 2, 140.0F);
   state = Feed(state, 121.0, 19, 60.0F);
-  EXPECT_EQ(state.level, GainLevel::kDay);
+  EXPECT_EQ(state.level, GainLevel::kDusk);
 }
 
-TEST(GainWish, DayStaysAtAnyLight) {
-  EXPECT_EQ(Feed({}, 100.0, 4000, 145.0F).level, GainLevel::kDay);
+TEST(GainWish, DayGoesToDuskAtOnceAndDuskStays) {
+  GainWishState state = NextGainWish({}, 100.0, 145.0F, {});
+  EXPECT_EQ(state.level, GainLevel::kDusk);
+  for (int i = 1; i < 4000; ++i) {
+    state = NextGainWish(state, 100.0 + i, 145.0F, {});
+    ASSERT_EQ(state.level, GainLevel::kDusk) << i << " s";
+  }
+}
+
+TEST(GainWish, DayStaysWhileThePictureIsBurntOut) {
   EXPECT_EQ(Feed({}, 100.0, 4000, 250.0F).level, GainLevel::kDay);
+}
+
+TEST(GainWish, ATryOfDuskThatBurnsOutDoublesTheWait) {
+  GainWishState state = NextGainWish({}, 0.0, 145.0F, {});
+  ASSERT_TRUE(state.trying_up);
+  // Settled at 5, back 5 s later.
+  double at = 1.0;
+  for (const double wait : {600.0, 1200.0, 2400.0, 3600.0, 3600.0}) {
+    state = Feed(state, at, 10, 230.0F);
+    at += 9.0;
+    ASSERT_EQ(state.level, GainLevel::kDay);
+    EXPECT_DOUBLE_EQ(state.changed_at, at);
+    EXPECT_DOUBLE_EQ(state.leave_day_wait, wait);
+    state = Feed(state, at + 1.0, static_cast<int>(wait) - 1, 145.0F);
+    ASSERT_EQ(state.level, GainLevel::kDay);
+    at += wait;
+    state = NextGainWish(state, at, 145.0F, {});
+    ASSERT_EQ(state.level, GainLevel::kDusk);
+    at += 1.0;
+  }
+}
+
+TEST(GainWish, ATryOfDuskThatHeldSetsTheWaitBack) {
+  GainWishState state = On(GainLevel::kDay, 0.0);
+  state.leave_day_wait = 2400.0;
+  state = Feed(state, 1.0, 2400, 145.0F);
+  ASSERT_EQ(state.level, GainLevel::kDusk);
+  state = Feed(state, 2401.0, 60, 145.0F);
+  EXPECT_FALSE(state.trying_up);
+  state = Feed(state, 2461.0, 6, 230.0F);
+  ASSERT_EQ(state.level, GainLevel::kDay);
+  EXPECT_DOUBLE_EQ(state.leave_day_wait, 600.0);
 }
 
 TEST(GainWish, BurntOutGoesDownWithoutTheWait) {
@@ -101,29 +141,29 @@ TEST(GainWish, BurntOutGoesDownWithoutTheWait) {
 }
 
 TEST(GainWish, TriesTheLowerLevelAfterTheWaitWithReserve) {
-  GainWishState state = Feed(On(GainLevel::kDusk, 0.0), 1.0, 599, 145.0F);
-  EXPECT_EQ(state.level, GainLevel::kDusk);
+  GainWishState state = Feed(On(GainLevel::kNight, 0.0), 1.0, 599, 145.0F);
+  EXPECT_EQ(state.level, GainLevel::kNight);
   state = NextGainWish(state, 600.0, 145.0F, {});
-  EXPECT_EQ(state.level, GainLevel::kDay);
+  EXPECT_EQ(state.level, GainLevel::kDusk);
   EXPECT_TRUE(state.trying_down);
 }
 
 TEST(GainWish, NoTryWithoutReserve) {
-  EXPECT_EQ(Feed(On(GainLevel::kDusk, 0.0), 1.0, 4000, 110.0F).level, GainLevel::kDusk);
+  EXPECT_EQ(Feed(On(GainLevel::kNight, 0.0), 1.0, 4000, 110.0F).level, GainLevel::kNight);
 }
 
 TEST(GainWish, ATryThatGoesDarkDoublesTheWait) {
-  GainWishState state = Feed(On(GainLevel::kDusk, 0.0), 1.0, 600, 145.0F);
-  ASSERT_EQ(state.level, GainLevel::kDay);
+  GainWishState state = Feed(On(GainLevel::kNight, 0.0), 1.0, 600, 145.0F);
+  ASSERT_EQ(state.level, GainLevel::kDusk);
   // Dark from 601 on: settled at 605, up again 20 s later.
   state = Feed(state, 601.0, 25, 70.0F);
-  ASSERT_EQ(state.level, GainLevel::kDusk);
+  ASSERT_EQ(state.level, GainLevel::kNight);
   EXPECT_DOUBLE_EQ(state.changed_at, 625.0);
   EXPECT_DOUBLE_EQ(state.try_down_wait, 1200.0);
   state = Feed(state, 626.0, 1199, 145.0F);
-  EXPECT_EQ(state.level, GainLevel::kDusk);
+  EXPECT_EQ(state.level, GainLevel::kNight);
   state = NextGainWish(state, 1825.0, 145.0F, {});
-  EXPECT_EQ(state.level, GainLevel::kDay);
+  EXPECT_EQ(state.level, GainLevel::kDusk);
   state = Feed(state, 1826.0, 25, 70.0F);
   EXPECT_DOUBLE_EQ(state.try_down_wait, 2400.0);
   state = Feed(state, 1851.0, 2400, 145.0F);
