@@ -1,7 +1,7 @@
 # The steps of the setup program of the NX60i (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image.
-catalog: 15
+catalog: 16
 # inputs_assign, blade, summary and an answer of model or driving that changes values restart the OS: the launch ends
 # and whatever runs it starts it again.
 restart: self
@@ -252,7 +252,7 @@ steps:
         help: >-
           Where is the antenna? Measure from halfway between the drive wheels to the center of the antenna.
     symbol: antenna
-  # With the mower jacked up, the inputs checked standing: the wheels, then how they stop. stop_max of silence:
+  # With the mower propped up, the inputs checked standing: the wheels, then how they stop. stop_max of silence:
   # the board stops 1.0 s after it last heard of the host, so the silence gets more.
   - id: wheels
     stage: wheels
@@ -306,7 +306,7 @@ steps:
     confirm: [blade_removed, hand_at_stop]
     note:
       de: Der Mäher kann aufgebockt bleiben. Lass die Messerscheibe danach für die Prüfung am Boden gleich ab.
-      en: The mower can stay jacked up. Leave the blade disc off afterwards for the check on the ground.
+      en: The mower can stay propped up. Leave the blade disc off afterwards for the check on the ground.
     symbol: blade
   # On the ground, 3 m clear: about 2 m straight on and silent, a turn, back until STOP, against a padded obstacle with
   # the front, the only side the bumper is measured to switch from (04.11.). The bounds of standing are those of M8.

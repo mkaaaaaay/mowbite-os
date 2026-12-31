@@ -1,7 +1,7 @@
 # The steps of the setup program of the Tron (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image. mark names parts of robot_shape (geometry.yaml).
-catalog: 14
+catalog: 15
 # hardware, blade and summary restart the OS: mowbite-host restarts the service (host.restart_os).
 restart: host
 steps:
@@ -67,7 +67,7 @@ steps:
         name: Blade disc
         help: Which disc is installed?
     symbol: blade
-  # The owner measurement of firmware tron_mcu does not list (firmware_source none, FP55): jacked up, wheels free,
+  # The owner measurement of firmware tron_mcu does not list (firmware_source none, FP55): propped up, wheels free,
   # blade disc off, a hand at STOP. Bounds as measured at 0.6.36/0.6.34 with room (tron-geraet, Entwurf FP55); every
   # round has to pass. Only shown while the driver blocks the firmware, or with firmware_measure_force.
   - id: fw_link
@@ -340,7 +340,7 @@ steps:
       keys: [robot_width, robot_front, robot_rear, blade_ahead, blade_offset, antenna_x, antenna_y, track]
       at_platform: done
     mark: [outline]
-  # With the mower jacked up, the inputs checked standing: the wheels, then how they stop. stop_max of silence:
+  # With the mower propped up, the inputs checked standing: the wheels, then how they stop. stop_max of silence:
   # the board of the Tron stops 0.15 to 0.28 s after the last setpoint.
   - id: wheels
     stage: wheels
@@ -348,12 +348,10 @@ steps:
     confirm: [raised, hand_at_stop]
     symbol: wheels
     mark: [wheel_left, wheel_right]
-    # Lifted off a jack the Tron latches lift at a few degrees already (tron-geraet, T7.2).
+    # With both front wheels off the ground the Tron latches lift at a few degrees already (tron-geraet, T7.2).
     note:
-      de: Die Tron auf einen Bock unter dem Gehäuse stellen, Räder frei, vorn nicht höher als hinten. Meldet sie
-        Anheben, anders aufbocken.
-      en: Put the Tron on a stand under its body, wheels free, the front no higher than the rear. If it reports
-        lifting, put it up another way.
+      de: Meldet die Tron Anheben, anders aufbocken.
+      en: If the Tron reports lifting, prop it up another way.
   - id: stop_moving
     stage: wheels
     check: stop_moving

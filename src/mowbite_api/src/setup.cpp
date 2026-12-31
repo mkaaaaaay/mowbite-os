@@ -132,7 +132,7 @@ std::vector<ReasonEntry> DriveBlocks() {
                  Both({"Im Dock", "Im Dock dreht der Mäher keine Räder.",
                        "Nimm den Mäher aus dem Dock und bocke ihn auf."},
                       {"On the dock", "The mower turns no wheels on the dock.",
-                       "Take the mower off the dock and jack it up."})),
+                       "Take the mower off the dock and prop it up."})),
           Reason("NO_RTK", "info", "user", "A step on the ground needs an RTK fix: it compares its way with the GNSS",
                  {},
                  Both({"Keine genaue Position",
@@ -215,8 +215,8 @@ std::vector<ReasonEntry> SummaryBlocks() {
 
 // What holds for every check of kind drive.
 std::string DriveRules() {
-  return "Every step that moves the wheels: jacked up (motion.raised) setup.start confirms raised and hand_at_stop, on "
-         "the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every "
+  return "Every step that moves the wheels: propped up (motion.raised) setup.start confirms raised and hand_at_stop, "
+         "on the ground area_clear; the mower is in IDLE, off the charging contacts, without emergency or hold; every "
          "step input of the roles stop, lift and bumper of the list is ok (SAFETY_INPUTS, not to be skipped). The "
          "mower is in the sub state SETUP meanwhile. setup.keep at least every " +
          Num(kSetupKeepTimeout) + " s from the client that started it keeps it going (else RELEASED), setup.abort and "
@@ -281,7 +281,7 @@ const std::vector<SetupName>& SetupStages() {
       {"inputs", "Every safety input by hand", Named("Eingänge", "Inputs")},
       {"position", "Correction data and a fix", Named("Position", "Position")},
       {"dimensions", "The dimensions of the mower", Named("Maße", "Dimensions")},
-      {"wheels", "Wheels and stops with the mower jacked up", Named("Räder aufgebockt", "Wheels off the ground")},
+      {"wheels", "Wheels and stops with the mower propped up", Named("Räder aufgebockt", "Wheels off the ground")},
       {"blade", "The blade and its stops", Named("Messer", "Blade")},
       {"ground", "Driving and stopping on the ground", Named("Fahren am Boden", "Driving on the ground")},
       {"safety", "The summary of the safety checks", Named("Sicherheit", "Safety")},
@@ -482,8 +482,8 @@ const std::vector<SetupCondition>& SetupConditions() {
 
 const std::vector<SetupName>& SetupPoints() {
   static const std::vector<SetupName> points = {
-      {"raised", "The mower is jacked up, its wheels turn freely",
-       Named("Mäher aufgebockt, Räder frei", "Mower jacked up, wheels free")},
+      {"raised", "The rear of the mower is propped up, its drive wheels turn freely",
+       Named("Mäher hinten aufgebockt, Räder frei", "Rear propped up, wheels free")},
       {"hand_at_stop", "A hand is at a STOP button, to press it at any time",
        Named("Hand an der STOP-Taste", "Hand at the STOP button")},
       {"blade_removed", "The blade is taken off", Named("Messer abgenommen", "Blade removed")},
@@ -929,7 +929,7 @@ const std::vector<SetupCheck>& SetupChecks() {
              "Measure again and enter the value; all dimensions count from the middle of the drive axle."}),
        "geometry"},
       {"wheels", "drive", true, false,
-       "The mower jacked up turns its wheels part by part, see wheel_parts: each part drives time s after a run-up of "
+       "The mower propped up turns its wheels part by part, see wheel_parts: each part drives time s after a run-up of "
        "0.5 s, and the odometry has to show it with its sign and speed_min to speed_max times speed. In the part "
        "one_wheel only the right wheel turns, and inputs[] asks which one turns. " + DriveRules(),
        {Speed(), Seconds("time", 1, 3, 2, "Each part drives this long"),
@@ -941,12 +941,14 @@ const std::vector<SetupCheck>& SetupChecks() {
        {{"speed", "m/s", "Speed of the wheels along the part, one value by part with the id of the part",
          Named("Geschwindigkeit", "Speed")}},
        DriveReasons({"WRONG_DIRECTION", "WRONG_WHEEL", "LIMIT", "NOT_SEEN", "NOT_DONE"}),
-       Both({"Räder", "Der Mäher ist aufgebockt und dreht seine Räder langsam vor, zurück und zu beiden Seiten. Zum "
-                      "Schluss dreht nur ein Rad: Gib an, welches.",
+       Both({"Räder", "Den Mäher hinten aufbocken. Die Vorderräder bleiben am Boden. Sichere sie gegen Wegrollen, der "
+                      "Bock darf nicht rutschen. Der Mäher dreht seine Räder langsam vor, zurück und zu beiden Seiten. "
+                      "Zum Schluss dreht nur ein Rad: Gib an, welches.",
              "Dreht ein Rad falsch herum oder das falsche, prüfe die Anschlüsse der Motoren und die Einstellungen der "
              "Plattform."},
-            {"Wheels", "The mower is jacked up and turns its wheels slowly forwards, backwards and to both sides. At "
-                       "the end only one wheel turns: tell which one.",
+            {"Wheels", "Prop up the rear of the mower. Keep the front wheels on the ground. Block them so they can't "
+                       "roll, and make sure the stand can't slip. The mower turns its wheels slowly forwards, "
+                       "backwards and to both sides. At the end only one wheel turns: tell which one.",
              "If a wheel turns the wrong way or the wrong one turns, check the plugs of the motors and the settings of "
              "the platform."})},
       {"stop_moving", "drive", true, false,
@@ -964,7 +966,7 @@ const std::vector<SetupCheck>& SetupChecks() {
              "sofort stehen und stehen bleiben.",
              "Bleiben die Räder nicht stehen, lass den Mäher nicht fahren und prüfe Sensor, Kabel und Platine."},
             {"Stop with turning wheels",
-             "The wheels turn slowly with the mower jacked up. Trigger the sensor shown: the wheels have to stand at "
+             "The wheels turn slowly with the mower propped up. Trigger the sensor shown: the wheels have to stand at "
              "once and stay so.",
              "If the wheels do not stand, don't let the mower drive; check sensor, cable and board."})},
       {"no_command", "drive", true, false,
@@ -1044,7 +1046,7 @@ const std::vector<SetupCheck>& SetupChecks() {
        "for hold s. bumper: at bumper_speed in bumper_direction against a heavy, padded obstacle, the same as "
        "stop for the bumper. No new command after a stop on the ground. A stop or bumper the step saw nothing of "
        "within time asks pressed. Needs an RTK fix (NO_RTK) and, while the lock is closed, every other safety step of "
-       "the list passed (SAFETY_AIR). Not jacked up: mowbite_safety holds it to its bounds on the ground, without "
+       "the list passed (SAFETY_AIR). Not propped up: mowbite_safety holds it to its bounds on the ground, without "
        "pose and fence. " + DriveRules(),
        {Amount("speed", "m/s", 0.05, kSetupGroundSpeed, kSetupGroundSpeed, "Speed of straight and stop"),
         Amount("distance", "m", 1, 2.5, 2, "How far straight goes before the program falls silent"),
@@ -1470,9 +1472,9 @@ Field SetupState() {
                  {Text("reason", "A fixed name in capitals"), Text("message", "English text")})),
        Nullable(Object("motion", "What moves in the step, null for nothing",
                        {Bool("wheels", "The program turns the wheels"), Bool("blade", "The program turns the blade"),
-                        Bool("raised", "The mower is jacked up"),
+                        Bool("raised", "The mower is propped up"),
                         Number("max_speed", "m/s", "The fastest a wheel turns"),
-                        Nullable(Number("max_distance", "m", "The longest way on the ground, null while jacked up")),
+                        Nullable(Number("max_distance", "m", "The longest way on the ground, null while propped up")),
                         Number("max_time", "s", "The longest single move")})),
        Rows("confirm", "Points setup.start has to name in confirm", {Text("id", "Name of the point"), TextsField()}),
        Bool("start", "setup.start begins it"),
@@ -1719,7 +1721,7 @@ EventEntry SetupStepEvent() {
                         "Prüfe, ob der Mäher frei aufgebockt ist und die Motoren angeschlossen sind, und wiederhole "
                         "dann den Schritt."},
                        {"Not starting", "The wheels or the blade didn't turn on the command, or too slowly.",
-                        "Check that the mower is jacked up freely and the motors are connected, then repeat."})),
+                        "Check that the mower is propped up freely and the motors are connected, then repeat."})),
            failed("STARTED_AGAIN", "A wheel or the blade turned while nothing was to turn: after the stop or the "
                   "release",
                   {Part(), Number("speed", "m/s", "The fastest wheel then", false),

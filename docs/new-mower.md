@@ -585,7 +585,7 @@ Step categories:
   it again (Compose on the NX60i); with `restart: host`, it calls `host.restart_os`. Runs only while stationary in
   `IDLE` and never clears an emergency. Fixed wiring tables that need no learning (`xcore_driver`) use `inputs.named`
   (`yf_cover_ui`, `sabo`, `worx`). Tests: `test_nx60i_inputs.py`, `test_xcore_named_inputs.py`.
-- **`wheels` stage (mower jacked up):** `wheels`, `stop_moving`, `no_command`, `silence` (`stop_max` measured from the
+- **`wheels` stage (mower propped up):** `wheels`, `stop_moving`, `no_command`, `silence` (`stop_max` measured from the
   board: Tron stops 0.15 to 0.28 s after the last setpoint, xCore 1.0 s, so 1.5 s), and `driver_end` (offered only while
   at least two driver restarts remain under `DRIVER_RESTARTS`). Unlocks only after stop, lift, and bumper `input` steps
   pass. Commands are capped at 0.1 m/s and 0.4 rad/s; the app that started the step calls `setup.keep` at least every
@@ -593,7 +593,7 @@ Step categories:
   sensor, explain in `note` how to support it.
 - **`blade`:** Run with the blade disc removed: on/off, lease expiry, silence with blade running, stop, lift, and
   bumper. Where pressing the bumper takes both hands (NX60i), leave it out of `parts` here and of `stop_moving`: nobody
-  is at the stop button then, and `bumper` standing and `ground` check it. The mower can stay jacked up from the
+  is at the stop button then, and `bumper` standing and `ground` check it. The mower can stay propped up from the
   `wheels` stage. The first run writes `allow_blade` and restarts the OS. Take time bounds from measurements (Tron: all
   within 1.0 s).
 - **`ground`:** Straight drive, turn, stop, and bumper test on the lawn (`bumper_direction` is the side the bumper

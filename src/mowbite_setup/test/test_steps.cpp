@@ -31,7 +31,7 @@ const char* const kList = R"({
     {"id": "imu", "stage": "inputs", "check": "imu"},
     {"id": "raised", "stage": "inputs", "check": "confirm",
      "confirm": ["raised", {"id": "switch", "texts": {"de": {"name": "Schalter an"}, "en": {"name": "Switch on"}}}],
-     "texts": {"de": {"name": "Aufbocken"}, "en": {"name": "Jack up"}}, "skippable": false},
+     "texts": {"de": {"name": "Aufbocken"}, "en": {"name": "Prop up"}}, "skippable": false},
     {"id": "ntrip", "stage": "position", "check": "done_when", "params": {"condition": "ntrip"}},
     {"id": "fix", "stage": "position", "check": "position"},
     {"id": "length", "stage": "dimensions", "check": "number",
@@ -98,7 +98,7 @@ TEST(Steps, AListOfEveryCheckIsRead) {
   EXPECT_FALSE(raised.skippable);
   EXPECT_TRUE(raised.skip_reasons.empty());
   ASSERT_EQ(raised.confirm.size(), 2u);
-  EXPECT_EQ(raised.confirm[0].texts["en"]["name"], "Mower jacked up, wheels free");
+  EXPECT_EQ(raised.confirm[0].texts["en"]["name"], "Rear propped up, wheels free");
   EXPECT_EQ(raised.confirm[1].texts["de"]["name"], "Schalter an");
 
   const Step& ntrip = *list->Find("ntrip");
