@@ -534,7 +534,7 @@ TEST(AlarmSignals, FromMovedOnTheStationOnlyWhenTheUserWantsIt) {
 TEST(AlarmSignals, TheUserRaisesItInEveryStateWhateverTheSettings) {
   Garden m;
   m.core.SetAlarmSettings(With({{"enabled", false}, {"light", false}}));
-  EXPECT_TRUE(m.core.RaiseAlarm(true, true, m.t, "phone"));
+  EXPECT_TRUE(m.core.RaiseAlarm(true, true, false, m.t, "phone"));
   EXPECT_EQ(m.core.Alarm().state(), AlarmState::kTaken);
   EXPECT_EQ(m.Of("ALARM", "reason"), "RAISED");
   EXPECT_EQ(m.Of("ALARM", "client"), "phone");
@@ -554,7 +554,7 @@ TEST(AlarmSignals, RaisedAgainOnlyTheSignalsBeginAnew) {
   Garden m;
   CarryOff(m);
   const int told = m.Count("ALARM");
-  EXPECT_FALSE(m.core.RaiseAlarm(true, false, m.t));
+  EXPECT_FALSE(m.core.RaiseAlarm(true, false, false, m.t));
   EXPECT_TRUE(m.core.Alarm().siren());
   EXPECT_FALSE(m.core.Alarm().light());
   EXPECT_EQ(m.core.Alarm().Why()["reason"], "OUTSIDE_AREAS");
@@ -581,6 +581,48 @@ TEST(AlarmSignals, ARestartOffTheStationBeginsThemAnew) {
   moved.core.RestoreAlarm({{"state", "moved"}, {"since", 1700000000}});
   moved.Run(5);
   EXPECT_FALSE(moved.core.Alarm().siren());
+}
+
+TEST(AlarmSignals, PhotosGoOnUntilTheAlarmEndsSlowerAfterTenMinutes) {
+  Garden m;
+  CarryOff(m);
+  EXPECT_EQ(m.core.Alarm().photos_every(), 0) << "off without the setting";
+  Garden on;
+  on.core.SetAlarmSettings(With({{"photos", true}, {"photos_seconds", 7}}));
+  on.Stand();
+  EXPECT_EQ(on.core.Alarm().photos_every(), 0);
+  CarryOff(on);
+  EXPECT_EQ(on.core.Alarm().photos_every(), 7);
+  on.Run(AlarmPart::kPhotosFastS - 15);
+  EXPECT_EQ(on.core.Alarm().photos_every(), 7);
+  const uint64_t before = on.core.Alarm().version();
+  on.Run(15);
+  EXPECT_EQ(on.core.Alarm().photos_every(), AlarmPart::kPhotosSlowS);
+  EXPECT_GT(on.core.Alarm().version(), before);
+  on.Run(4000);
+  EXPECT_EQ(on.core.Alarm().photos_every(), AlarmPart::kPhotosSlowS);
+  on.core.ClearAlarm();
+  EXPECT_EQ(on.core.Alarm().photos_every(), 0);
+}
+
+TEST(AlarmSignals, PhotosBeginWhereTheUserWantsThemAndEndWithTheSetting) {
+  const auto lifted = [](const json& change) {
+    Mower m;
+    m.core.SetAlarmSettings(With(change));
+    m.Run(AlarmPart::kDockedS + 2);
+    m.hw.emergency_reason = kEmergencyLift;
+    m.Run(3);
+    return m.core.Alarm().photos_every();
+  };
+  EXPECT_EQ(lifted({{"photos", true}}), 5);
+  EXPECT_EQ(lifted({{"photos", true}, {"photos_from", "taken"}}), 0);
+  Garden m;
+  m.core.RaiseAlarm(false, false, true, m.t);
+  EXPECT_EQ(m.core.Alarm().photos_every(), 5);
+  m.core.SetAlarmSettings(With({{"photos", true}}));
+  EXPECT_EQ(m.core.Alarm().photos_every(), 5);
+  m.core.SetAlarmSettings(With({{"photos", false}}));
+  EXPECT_EQ(m.core.Alarm().photos_every(), 0);
 }
 
 TEST(AlarmSignals, TheEventOfTheCodeNamesWhatAndHowLong) {

@@ -75,9 +75,9 @@ void LogicNode::SaveAlarmIfChanged() {
   PublishAlarm();
 }
 
-// {state, since, reason, distance, limit, watch, paused_until, siren, light, code, code_presses, position}: position
-// {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a pose, else null. Called with the mutex
-// held.
+// {state, since, reason, distance, limit, watch, paused_until, siren, light, photos, code, code_presses, position}:
+// position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a pose, else null. Called with
+// the mutex held.
 json LogicNode::AlarmJsonLocked() const {
   json out = core_.View().Alarm().ToJson();
   out.update(core_.View().Alarm().Why());
@@ -85,6 +85,8 @@ json LogicNode::AlarmJsonLocked() const {
   out["paused_until"] = core_.View().Alarm().PausedUntil();
   out["siren"] = core_.View().Alarm().siren();
   out["light"] = core_.View().Alarm().light();
+  const int photos = core_.View().Alarm().photos_every();
+  out["photos"] = photos > 0 ? json(photos) : json();
   out["code"] = alarm_code_.shown().empty() ? json() : json(alarm_code_.shown());
   out["code_presses"] = alarm_code_.presses();
   out["position"] = nullptr;
@@ -145,7 +147,8 @@ void LogicNode::OnAlarmRaise(const mowbite_msgs::msg::RpcRequest& request) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     raised = core_.Call<&LogicCore::RaiseAlarm>(params.value("siren", true), params.value("light", true),
-                                                MonotonicSeconds(), params.value("client", ""));
+                                                params.value("photos", alarm_settings_.photos), MonotonicSeconds(),
+                                                params.value("client", ""));
   }
   RCLCPP_INFO(get_logger(), "alarm.raise: %s", raised ? "the alarm stands" : "its signals begin anew");
   mowbite_msgs::msg::RpcResponse msg;

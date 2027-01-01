@@ -34,7 +34,8 @@ const char* AlarmWatchName(AlarmWatch watch);
 // and so it does when only the position jumps. kPutDownS at rest inside again forgets that it was moved.
 // none, moved, taken; it stays until alarm.clear or alarm.pause and over a restart (alarm.json of the node).
 // Siren and lights signal from taken, or already from moved, for their seconds; taken begins them anew, and so does a
-// restart off the contacts while it is taken: power held at the mower cuts everything off.
+// restart off the contacts while it is taken: power held at the mower cuts everything off. Photos are taken as long as
+// it stands, after kPhotosFastS at most one round each kPhotosSlowS.
 class AlarmPart {
  public:
   static constexpr double kDockedS = 60;
@@ -49,13 +50,15 @@ class AlarmPart {
   static constexpr double kRollS = 2;
   // s of alarm.pause at most; pause_minutes without a wish.
   static constexpr int kPauseMaxS = 12 * 3600;
+  static constexpr double kPhotosFastS = 600;
+  static constexpr int kPhotosSlowS = 60;
   static constexpr char kFile[] = "alarm.json";
 
   // Every tick of the core.
   void Watch(CoreAccess core, double now_s);
   // alarm.raise of client: taken whatever the settings and the watch, with the signals the user wants. False when it
   // was taken already, then only the signals begin anew.
-  bool RaiseByUser(CoreAccess core, bool siren, bool light, double now_s, const std::string& client);
+  bool RaiseByUser(CoreAccess core, bool siren, bool light, bool photos, double now_s, const std::string& client);
   // alarm.clear of client (empty: none): true when there was an alarm; event ALARM with the reason CLEARED.
   bool Clear(CoreAccess core, const std::string& client);
   // alarm.pause of client: ends an alarm like Clear and watches nothing for so many s, 0: watches again at once.
@@ -71,6 +74,8 @@ class AlarmPart {
   // Whether the speaker of the mower is to sound the siren now, and its lights are to flash.
   bool siren() const { return siren_until_.has_value(); }
   bool light() const { return light_until_.has_value(); }
+  // s between two rounds of photos, 0 while none are taken.
+  int photos_every() const;
   // alarm.json as the node read it: {state, since}, Why and paused_until; anything else leaves none.
   void Restore(const json& saved);
   AlarmWatch watch() const {
@@ -95,8 +100,8 @@ class AlarmPart {
   void Moved(CoreAccess core, const Reason& why, double now_s);
   void Raise(CoreAccess core, AlarmState state, const Reason& why, double now_s);
   void Begin(CoreAccess core, AlarmState state, double now_s);
-  // Siren and lights from now on for their seconds.
-  void Signal(bool siren, bool light, double now_s);
+  // Siren and lights from now on for their seconds, and photos until the alarm ends.
+  void Signal(bool siren, bool light, bool photos, double now_s);
   void EndSignals();
   bool Paused(CoreFacts core, double now_s);
   void WatchDock(CoreAccess core, double now_s);
@@ -135,6 +140,9 @@ class AlarmPart {
   bool moved_unsaid_ = false;
   std::optional<double> siren_until_;
   std::optional<double> light_until_;
+  bool photos_ = false;
+  // The end of the time with a round each photos_seconds.
+  std::optional<double> photos_fast_until_;
   // Taken from before a restart: the signals begin anew once the driver tells where the mower is.
   bool resumes_ = false;
   // The end of the pause: monotonic s, and unix s where the clock was safe or alarm.json had it.

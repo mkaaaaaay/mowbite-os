@@ -34,14 +34,14 @@ const char* AlarmWatchName(AlarmWatch watch) {
 }
 
 void AlarmPart::Watch(CoreAccess core, double now_s) {
-  for (auto* until : {&siren_until_, &light_until_}) {
+  for (auto* until : {&siren_until_, &light_until_, &photos_fast_until_}) {
     if (!*until || now_s < **until) continue;
     until->reset();
     ++version_;
   }
   if (resumes_ && core.hw().telemetry_ok) {
     resumes_ = false;
-    if (!core.DockContact()) Signal(settings_.siren, settings_.light, now_s);
+    if (!core.DockContact()) Signal(settings_.siren, settings_.light, settings_.photos, now_s);
   }
   // What began within the hours goes on after them.
   const bool begun = state_ != AlarmState::kNone || moved_unsaid_;
@@ -209,25 +209,37 @@ void AlarmPart::Raise(CoreAccess core, AlarmState state, const Reason& why, doub
   Begin(core, state, now_s);
   const bool taken = state == AlarmState::kTaken;
   Signal(settings_.siren && (taken || settings_.siren_moved), settings_.light && (taken || settings_.light_moved),
-         now_s);
+         settings_.photos && (taken || settings_.photos_moved), now_s);
   Announce(core, why, "");
 }
 
-void AlarmPart::Signal(bool siren, bool light, double now_s) {
+void AlarmPart::Signal(bool siren, bool light, bool photos, double now_s) {
   if (siren) siren_until_ = now_s + settings_.siren_seconds;
   if (light) light_until_ = now_s + settings_.light_seconds;
-  if (siren || light) ++version_;
+  if (photos) {
+    photos_ = true;
+    photos_fast_until_ = now_s + kPhotosFastS;
+  }
+  if (siren || light || photos) ++version_;
+}
+
+int AlarmPart::photos_every() const {
+  if (!photos_) return 0;
+  return photos_fast_until_ ? settings_.photos_seconds : std::max(settings_.photos_seconds, kPhotosSlowS);
 }
 
 void AlarmPart::EndSignals() {
   siren_until_.reset();
   light_until_.reset();
+  photos_ = false;
+  photos_fast_until_.reset();
   resumes_ = false;
 }
 
-bool AlarmPart::RaiseByUser(CoreAccess core, bool siren, bool light, double now_s, const std::string& client) {
+bool AlarmPart::RaiseByUser(CoreAccess core, bool siren, bool light, bool photos, double now_s,
+                            const std::string& client) {
   EndSignals();
-  Signal(siren, light, now_s);
+  Signal(siren, light, photos, now_s);
   ++version_;
   if (state_ == AlarmState::kTaken) return false;
   Begin(core, AlarmState::kTaken, now_s);
@@ -255,6 +267,7 @@ void AlarmPart::SetSettings(CoreAccess core, const AlarmSettings& settings, cons
   // What was off all along ends nothing: alarm.raise may have begun it.
   if (settings_.siren && !settings.siren) siren_until_.reset();
   if (settings_.light && !settings.light) light_until_.reset();
+  if (settings_.photos && !settings.photos) photos_ = false;
   settings_ = settings;
   if (switched && !settings_.enabled) Clear(core, client);
   ++version_;

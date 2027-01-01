@@ -369,7 +369,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     a.template Args<&L::PauseAlarm>(
         [](const auto& o, double&, double&, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::RaiseAlarm>(
-        [](const auto& o, bool&, bool&, double&, std::string& client) { client = o.HideClient(client); });
+        [](const auto& o, bool&, bool&, bool&, double&, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::TellAlarmCode>(
         [](const auto& o, std::string&, double&, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::SetAlarmSettings>(

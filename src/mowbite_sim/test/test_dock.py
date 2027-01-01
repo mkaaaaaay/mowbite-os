@@ -55,7 +55,8 @@ YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
 PATCH = [(1.0, -0.5), (2.6, -0.5), (2.6, 0.5), (1.0, 0.5)]
 DOCKED = [-1.0, 0.0, 0.0]
 NO_ALARM = {"state": "none", "since": None, "position": None, "reason": None, "distance": None, "limit": None,
-            "watch": "none", "paused_until": None, "siren": False, "light": False, "code": None, "code_presses": 0}
+            "watch": "none", "paused_until": None, "siren": False, "light": False, "photos": None,
+            "code": None, "code_presses": 0}
 
 
 def history():
