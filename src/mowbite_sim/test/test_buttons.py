@@ -20,7 +20,7 @@ from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from sim_common import LATCHED, SimProbe, sim_description, sim_files  # noqa: E402
+from sim_common import LATCHED, SimProbe, sim_description, sim_files, wait_until  # noqa: E402
 
 WORK = tempfile.mkdtemp(prefix="mowbite_buttons_")
 STATE, FLAGS, RX, DATA = sim_files(WORK)
@@ -105,7 +105,7 @@ class TestButtons(unittest.TestCase):
         def buttons():
             answer = p.rpc("alarm.settings.get")
             return answer and "result" in answer and answer["result"]["code_buttons"]
-        self.assertTrue(p.wait(buttons, 30), "no buttons for a code")
+        self.assertTrue(wait_until(buttons, 30), "no buttons for a code")
         self.assertEqual(p.rpc("alarm.code.set", {"code": ["home"]})["error"]["data"]["field"], "code")
         self.assertEqual(p.rpc("alarm.code.set", {"code": CODE})["result"], {"code_set": True})
         self.assertNotIn("code", p.rpc("alarm.settings.get")["result"])
