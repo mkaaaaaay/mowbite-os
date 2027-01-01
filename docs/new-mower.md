@@ -834,6 +834,9 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
   `position` (`front` or `rear`), whose `source` must be its id. Nothing to do for a mower with cameras, but they must
   also give pictures at rest and off the contacts. Measure the time to the first photo from rest and the load of all
   cameras at once.
+- **Modem in an alarm:** While an alarm stands `mowbite_net` asks the host on `mowbite/host/modem` for the modem, 90 s
+  at a time, so that the mower is online before it leaves the WLAN. Nothing to do for a mower whose modem the host runs;
+  mode `off` stays off.
 - **Code of the alarm at the buttons:** Offered where `button_hold_s` is above 0. The buttons node must publish `SHORT`
   of `HOME`, `START`, and `POWER` also in an emergency, or nobody can enter the code on a mower that was lifted. `POWER`
   begins the entry; the code holds it at most three times, so that it never becomes the five presses of the Wi-Fi setup

@@ -1991,6 +1991,9 @@ class FakeCellular:
     def corrections(self, receiving):
         self.calls.append(("corrections", receiving))
 
+    def need(self, seconds):
+        self.calls.append(("need", seconds))
+
     def downloads_allowed(self):
         return self.allowed
 
@@ -2067,6 +2070,16 @@ class CellularTopicsTest(CellularTest):
         self.message(service.CORRECTIONS, {"receiving": "no"})
         self.message(service.CORRECTIONS, b"{")
         self.assertEqual(self.mobile.calls, [("corrections", False)])
+
+    def test_the_os_asks_for_the_modem(self):
+        self.message(service.NEED, {"seconds": 60})
+        self.message(service.NEED, {"seconds": 0})
+        # Kept by the broker it would ask again at every connect.
+        self.message(service.NEED, {"seconds": 60}, retained=True)
+        for bad in (True, "60", None, -1, float("nan"), float("inf")):
+            self.message(service.NEED, {"seconds": bad})
+        self.message(service.NEED, {})
+        self.assertEqual(self.mobile.calls, [("need", 60), ("need", 0)])
 
     def test_sms_through_the_gate(self):
         alarm = {"number": "+491701234567", "kind": "alarm", "text": "Mower taken", "owner": True,

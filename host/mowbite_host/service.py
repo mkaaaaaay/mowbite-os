@@ -50,8 +50,10 @@ CORRECTIONS = "mowbite/host/corrections"
 # From the OS: {number, kind, phase?, text, position?, owner?, id?}, one SMS of an alarm (notify of mowbite_net). What
 # became of it is the event SMS, with that id.
 SMS = "mowbite/host/sms"
+# {"seconds": n}: the OS needs the modem that long, during an alarm.
+NEED = "mowbite/host/modem"
 # What the host listens to besides rpc/request on a mower with a modem.
-CELLULAR_TOPICS = (CORRECTIONS, SMS)
+CELLULAR_TOPICS = (CORRECTIONS, SMS, NEED)
 OFFLINE = json.dumps({"schema": SCHEMA, "online": False})
 TICK_EVERY = 5 * 60.0
 CHECK_EVERY = 6 * 3600.0
@@ -404,6 +406,10 @@ class Host:
             return
         if message.topic == CORRECTIONS and isinstance(data.get("receiving"), bool):
             self.cellular.corrections(data["receiving"])
+        elif message.topic == NEED and not message.retained:
+            seconds = data.get("seconds")
+            if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < float("inf"):
+                self.cellular.need(seconds)
         elif message.topic == SMS and not message.retained:
             # Kept by the broker from earlier it would go out again at every connect.
             try:

@@ -630,6 +630,24 @@ TEST(AlarmSignals, PhotosBeginWhereTheUserWantsThemAndEndWithTheSetting) {
   EXPECT_EQ(m.core.Alarm().photos_every(), 0);
 }
 
+TEST(AlarmSignals, TheModemIsWantedWhileAnAlarmStands) {
+  Garden m;
+  m.Stand();
+  EXPECT_FALSE(m.core.Alarm().mobile());
+  CarryOff(m);
+  EXPECT_TRUE(m.core.Alarm().mobile());
+  m.core.SetAlarmSettings(With({{"mobile", false}}));
+  EXPECT_FALSE(m.core.Alarm().mobile());
+  m.core.SetAlarmSettings(With({{"mobile", true}}));
+  EXPECT_TRUE(m.core.Alarm().mobile());
+  m.core.ClearAlarm();
+  EXPECT_FALSE(m.core.Alarm().mobile());
+
+  Mower restarted;
+  restarted.core.RestoreAlarm({{"state", "moved"}, {"since", 1700000000}});
+  EXPECT_TRUE(restarted.core.Alarm().mobile());
+}
+
 TEST(AlarmSignals, TheEventOfTheCodeNamesWhatAndHowLong) {
   Garden m;
   m.core.TellAlarmCode("code_locked", 300, "button");

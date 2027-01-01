@@ -32,6 +32,8 @@ struct AlarmSettings {
   bool photos = false;
   bool photos_moved = true;
   int photos_seconds = 5;
+  // The modem comes on with the alarm.
+  bool mobile = true;
   // When it watches; never here is always there.
   mowbite_time::QuietTime hours;
 

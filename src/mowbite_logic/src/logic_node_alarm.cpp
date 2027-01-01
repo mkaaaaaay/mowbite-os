@@ -75,9 +75,9 @@ void LogicNode::SaveAlarmIfChanged() {
   PublishAlarm();
 }
 
-// {state, since, reason, distance, limit, watch, paused_until, siren, light, photos, code, code_presses, position}:
-// position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a pose, else null. Called with
-// the mutex held.
+// {state, since, reason, distance, limit, watch, paused_until, siren, light, photos, mobile, code, code_presses,
+// position}: position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a pose, else null.
+// Called with the mutex held.
 json LogicNode::AlarmJsonLocked() const {
   json out = core_.View().Alarm().ToJson();
   out.update(core_.View().Alarm().Why());
@@ -87,6 +87,7 @@ json LogicNode::AlarmJsonLocked() const {
   out["light"] = core_.View().Alarm().light();
   const int photos = core_.View().Alarm().photos_every();
   out["photos"] = photos > 0 ? json(photos) : json();
+  out["mobile"] = core_.View().Alarm().mobile();
   out["code"] = alarm_code_.shown().empty() ? json() : json(alarm_code_.shown());
   out["code_presses"] = alarm_code_.presses();
   out["position"] = nullptr;

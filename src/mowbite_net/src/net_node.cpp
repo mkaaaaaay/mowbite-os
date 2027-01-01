@@ -38,6 +38,7 @@
 #include "mowbite_hold/file_writer.h"
 #include "mowbite_net/counter.h"
 #include "mowbite_net/http.h"
+#include "mowbite_net/modem_ask.h"
 #include "mowbite_net/notifier.h"
 #include "mowbite_net/notify_config.h"
 #include "mowbite_net/openmower.h"
@@ -63,6 +64,7 @@ constexpr size_t kMaxFileBytes = size_t{64} * 1024;
 constexpr size_t kLogSize = 50;
 constexpr size_t kWeatherQueue = 8;
 constexpr char kSmsTopic[] = "mowbite/host/sms";
+constexpr char kModemTopic[] = "mowbite/host/modem";
 // notify.test calls that may wait; more are refused, so that they cannot hold up real pushes.
 constexpr size_t kMaxTests = 4;
 constexpr int kInvalidParams = -32602;
@@ -157,6 +159,7 @@ class NetNode : public rclcpp::Node {
         "host/event", rclcpp::QoS(50), [this](const std_msgs::msg::String& msg) { OnHostEvent(msg.data); });
     alarm_sub_ = create_subscription<std_msgs::msg::String>(
         "logic/alarm", LatchedQos(1), [this](const std_msgs::msg::String& msg) { OnAlarm(msg.data); });
+    alarm_timer_ = create_wall_timer(std::chrono::seconds(5), [this] { AskForModem(); });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState& msg) { OnState(msg); });
     hw_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
@@ -351,7 +354,6 @@ class NetNode : public rclcpp::Node {
     RepeatAlarm(state.mono);
   }
 
-  // logic/alarm {state, since, position}: the position for the SMS of an alarm, and the repeat while it is taken.
   // mowbite/hold of the logic: {"until": unix s} while it holds, empty after.
   void OnHold(const std::string& text) {
     const json hold = json::parse(text, nullptr, false);
@@ -361,6 +363,8 @@ class NetNode : public rclcpp::Node {
                             : 0.0;
   }
 
+  // logic/alarm {state, since, mobile, position}: the position for the SMS of an alarm, the repeat while it is taken,
+  // and the modem of the host.
   void OnAlarm(const std::string& text) {
     const json alarm = json::parse(text, nullptr, false);
     if (!alarm.is_object()) return;
@@ -381,6 +385,23 @@ class NetNode : public rclcpp::Node {
     } else if (!alarm_repeat_at_) {
       alarm_repeat_at_ = MonotonicSeconds() + kAlarmRepeatS;
     }
+    alarm_mobile_ = alarm.value("mobile", json()) == json(true);
+    AskForModemLocked();
+  }
+
+  void AskForModem() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    AskForModemLocked();
+  }
+
+  void AskForModemLocked() {
+    const std::optional<int> seconds = modem_ask_.Next(alarm_mobile_, MonotonicSeconds());
+    if (!seconds) return;
+    mowbite_msgs::msg::MqttPublish msg;
+    msg.topic = kModemTopic;
+    msg.payload = json{{"seconds", *seconds}}.dump();
+    msg.retain = false;
+    publish_pub_->publish(msg);
   }
 
   // The SMS of an alarm that stays taken to the owners, every kAlarmRepeatS.
@@ -917,7 +938,8 @@ class NetNode : public rclcpp::Node {
   Notifier notifier_;
   Notifier sms_notifier_;
 
-  std::mutex mutex_;  // config_, snooze_, log_, outbox_, tests_, count_, quiet_facts_, quiet_wall_, alarm_*
+  std::mutex mutex_;  // config_, snooze_, log_, outbox_, tests_, count_, quiet_facts_, quiet_wall_, alarm_*,
+                      // modem_ask_
   NotifyConfig config_;
   CountState count_;
   int64_t snooze_ = 0;
@@ -931,6 +953,8 @@ class NetNode : public rclcpp::Node {
   // Of logic/alarm: the last position (lat, lon) and, while taken, when its SMS repeats (mono).
   std::optional<std::pair<double, double>> alarm_position_;
   std::optional<double> alarm_repeat_at_;
+  bool alarm_mobile_ = false;
+  ModemAsk modem_ask_;
   std::condition_variable push_wake_;
   std::condition_variable count_wake_;
 
@@ -963,6 +987,7 @@ class NetNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr host_event_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
+  rclcpp::TimerBase::SharedPtr alarm_timer_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hw_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::PartsUse>::SharedPtr parts_sub_;

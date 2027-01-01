@@ -36,6 +36,7 @@ json AlarmSettings::ToJson() const {
           {"photos", photos},
           {"photos_from", From(photos_moved)},
           {"photos_seconds", photos_seconds},
+          {"mobile", mobile},
           {"hours", times}};
 }
 
@@ -71,6 +72,7 @@ bool AlarmSettings::Take(const json& change, std::string* field, std::string* re
   taken.photos = change.value("photos", photos);
   taken.photos_moved = change.value("photos_from", From(photos_moved)) == From(true);
   taken.photos_seconds = change.value("photos_seconds", photos_seconds);
+  taken.mobile = change.value("mobile", mobile);
   *this = taken;
   return true;
 }

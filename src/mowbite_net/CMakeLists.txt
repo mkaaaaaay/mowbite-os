@@ -50,7 +50,8 @@ install(TARGETS mowbite_net_core mowbite_net_component
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_net_test test/test_notify_config.cpp test/test_notifier.cpp test/test_outbox.cpp
-    test/test_weather.cpp test/test_counter.cpp test/test_openmower.cpp)
+    test/test_weather.cpp test/test_counter.cpp test/test_openmower.cpp
+    test/test_modem_ask.cpp)
   target_link_libraries(mowbite_net_test mowbite_net_core)
   add_test(NAME test_net_topics COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/test/test_topics.py)
 endif()

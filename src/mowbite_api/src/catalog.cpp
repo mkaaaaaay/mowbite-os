@@ -912,6 +912,8 @@ std::vector<Field> AlarmSettingsFields(bool answer) {
       Text("photos_from", "As siren_from; moved without", true, {"moved", "taken"}),
       Whole("photos_seconds", "s", 3, 60,
             "Between two photos of a camera in the first 10 min, then at least 60 s. 5 without"),
+      Bool("mobile", "Whether the modem comes on at once with the alarm, whatever the WLAN does, and stays until it "
+                     "ends; with mode off of host.cellular_set it stays off. true without"),
       Object("hours", "When it watches; without a safe clock or, with dark, a datum always",
              {Text("mode", "always; time: from from to to; dark: from sunset to sunrise at the datum of the map", true,
                    {"always", "time", "dark"}),
@@ -1599,6 +1601,7 @@ const std::vector<Method>& Methods() {
                Bool("siren", "Whether the siren is to sound now"),
                Bool("light", "Whether the lights are to flash now"),
                Nullable(Integer("photos", "s between two photos of each camera now, null while none are taken")),
+               Bool("mobile", "Whether the modem is to be on now"),
                Nullable(Text("code",
                              "The code at the buttons now: entering; right, wrong or locked (too many wrong ones) for "
                              "3 s; null without an entry",

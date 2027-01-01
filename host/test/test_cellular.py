@@ -913,6 +913,37 @@ class DataAndModes(Base):
         self.assertIn(["nmcli", "connection", "down", "id", "mowbite-cellular"],
                       [c[0] for c in self.commands])
 
+    def test_an_alarm_brings_the_modem_up_beside_the_wlan(self):
+        self.cell.set(mode="no_wifi", ntrip="wifi")
+        self.pump(200)
+        self.assertEqual(self.cell.get()["state"], "off")
+        self.cell.need(60)
+        self.pump(5)
+        self.assertEqual(self.cell.get()["state"], "data")
+        self.cell.need(60)
+        self.pump(50)
+        self.assertEqual(self.cell.get()["state"], "data")
+        # Nobody asks any more.
+        self.pump(15)
+        self.assertEqual(self.cell.get()["state"], "off")
+        self.cell.need(1e9)
+        self.pump(cellular.NEED_MAX - 10)
+        self.assertEqual(self.cell.get()["state"], "data")
+        self.pump(20)
+        self.assertEqual(self.cell.get()["state"], "off")
+        self.cell.need(60)
+        self.pump(5)
+        self.cell.need(0)
+        self.pump(5)
+        self.assertEqual(self.cell.get()["state"], "off")
+
+    def test_an_alarm_leaves_a_modem_that_is_off_alone(self):
+        self.cell.set(mode="off", ntrip="wifi")
+        self.cell.need(60)
+        self.pump(30)
+        self.assertEqual(self.cell.get()["state"], "off")
+        self.assertFalse(self.cell._powered)
+
     def test_lost_data_is_noticed_and_dialed_again(self):
         self.cell.set(mode="always")
         self.pump(3)

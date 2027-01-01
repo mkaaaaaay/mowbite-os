@@ -76,6 +76,8 @@ class AlarmPart {
   bool light() const { return light_until_.has_value(); }
   // s between two rounds of photos, 0 while none are taken.
   int photos_every() const;
+  // Whether the modem is to be on for the alarm.
+  bool mobile() const { return state_ != AlarmState::kNone && settings_.mobile; }
   // alarm.json as the node read it: {state, since}, Why and paused_until; anything else leaves none.
   void Restore(const json& saved);
   AlarmWatch watch() const {

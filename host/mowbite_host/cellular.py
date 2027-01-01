@@ -36,6 +36,8 @@ NTRIP_BACK_MAX = 3600.0
 WIFI_GONE_FOR = 60.0
 WIFI_BACK_FOR = 120.0
 WIFI_CHECK_EVERY = 10.0
+# How long the OS may ask for the modem at once; it asks anew while an alarm stands.
+NEED_MAX = 120.0
 WATCH_EVERY = 30.0
 # The protection of the interface (rules, IPv6, name) is checked this often while the modem is on.
 GUARD_EVERY = 5.0
@@ -246,6 +248,7 @@ class Cellular:
         self._no_address_wait = DATA_RETRY
         self._wifi_state = (True, self._clock())
         self._wifi_checked = -WIFI_CHECK_EVERY
+        self._needed_until = 0.0
         self._unregistered_since = None
         self._usage = self._load_usage()
         self._usage_saved = 0.0
@@ -382,6 +385,11 @@ class Cellular:
             elif self._stalled_since is None:
                 self._stalled_since = self._clock()
 
+    # The OS needs the modem for so many seconds more (an alarm), whatever the WLAN does; 0 ends it. Mode off stays off.
+    def need(self, seconds):
+        with self._lock:
+            self._needed_until = self._clock() + min(seconds, NEED_MAX)
+
     # An SMS to number (mowbite_net and the gate of alerts.py decide who and how often); it goes out once the modem
     # is registered.
     # done(ok, reason, detail): told once the job ended, from the thread of the service; without ok a
@@ -484,6 +492,8 @@ class Cellular:
         if self._mode == "off":
             return False
         if self._mode == "always" or self._ntrip in ("cellular", "auto"):
+            return True
+        if self._clock() < self._needed_until:
             return True
         up, held = self._wifi()
         if up:
