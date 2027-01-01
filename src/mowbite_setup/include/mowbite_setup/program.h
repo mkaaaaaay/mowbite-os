@@ -154,6 +154,8 @@ struct World {
   bool ntrip = false;
   // The host has nothing left to install.
   bool updated = false;
+  // The user said which wheels are on the mower (wheel_set of robot.geometry).
+  bool wheel_set = false;
   // Keys of robot.geometry the user confirmed.
   std::set<std::string> confirmed;
   // Keys of robot.geometry with the value of the platform.

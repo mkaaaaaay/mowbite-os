@@ -189,6 +189,11 @@ class TestContinue(unittest.TestCase):
         self.assertEqual(((refused or {}).get("error") or {}).get("data", {}).get("reason"), "JOB_OPEN", refused)
         same = self.result("robot.geometry.set", {"version": geometry["version"], "confirm": ["mower_width"]})
         self.assertEqual(same["version"], geometry["version"])
+        # No path depends on the wheels.
+        self.assertEqual(([wheels["id"] for wheels in geometry["wheel_sets"]], geometry["wheel_set"]),
+                         (["old", "new"], None))
+        said = self.result("robot.geometry.set", {"version": geometry["version"], "wheel_set": "new"})
+        self.assertEqual((said["wheel_set"], said["settings"]), ("new", same["settings"]))
         self.stays(15.0)
         # Full: the current ends, 10 s later (charge_lost_time) the announcement.
         since = len(p.events)

@@ -1459,6 +1459,22 @@ TEST(Program, TheStepOfTheUpdatesEndsWhenNothingIsLeftToInstall) {
   EXPECT_EQ(bench.StepState("ntrip")["state"], "ok");
 }
 
+TEST(Program, TheStepOfTheWheelsEndsOnceTheUserSaidWhichOnes) {
+  std::string list = kList;
+  const std::string ntrip = R"("condition": "ntrip")";
+  list.replace(list.find(ntrip), ntrip.size(), R"("condition": "wheel_set")");
+  Bench bench(list.c_str());
+  World world;
+  world.state = "IDLE";
+  bench.program.OnWorld(world);
+  bench.Run(0.1);
+  EXPECT_EQ(bench.StepState("ntrip")["state"], "open");
+  world.wheel_set = true;
+  bench.program.OnWorld(world);
+  bench.Run(0.1);
+  EXPECT_EQ(bench.StepState("ntrip")["state"], "ok");
+}
+
 TEST(Program, StepsTheOsSeesEndByThemselves) {
   Bench bench;
   World world;

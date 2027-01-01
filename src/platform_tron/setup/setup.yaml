@@ -1,7 +1,7 @@
 # The steps of the setup program of the Tron (mowbite_setup, setup.*), in the order the app shows them. A step is one
 # of the checks of x-setup in the interface; params stay within the bounds given there. catalog goes up with every
 # change of the steps or of an image. mark names parts of robot_shape (geometry.yaml).
-catalog: 15
+catalog: 16
 # hardware, blade and summary restart the OS: mowbite-host restarts the service (host.restart_os).
 restart: host
 steps:
@@ -67,6 +67,14 @@ steps:
         name: Blade disc
         help: Which disc is installed?
     symbol: blade
+  # Shown only, both sets have the same dimensions: nobody has to say it.
+  - id: wheel_set
+    stage: device
+    check: done_when
+    params: {condition: wheel_set}
+    skippable: true
+    skip_reasons: [later]
+    symbol: wheels
   # The owner measurement of firmware tron_mcu does not list (firmware_source none, FP55): propped up, wheels free,
   # blade disc off, a hand at STOP. Bounds as measured at 0.6.36/0.6.34 with room (tron-geraet, Entwurf FP55); every
   # round has to pass. Only shown while the driver blocks the firmware, or with firmware_measure_force.

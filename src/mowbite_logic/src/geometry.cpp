@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -290,7 +291,8 @@ GeometryProblem OutsideBody(const std::string& key, double value, double min, do
 }  // namespace
 
 bool Geometry::Entries::operator==(const Entries& other) const {
-  return numbers == other.numbers && outline == other.outline && fixed == other.fixed;
+  return numbers == other.numbers && outline == other.outline && fixed == other.fixed &&
+         wheel_set == other.wheel_set;
 }
 
 Geometry::Geometry(std::string platform, const json& factory) : platform_(std::move(platform)) {
@@ -341,6 +343,19 @@ Geometry::Geometry(std::string platform, const json& factory) : platform_(std::m
       if (auto problem = Check(with)) throw std::invalid_argument("blade_sizes." + id + ": " + problem->message);
     }
   }
+  if (factory.contains(kWheelSets)) {
+    const auto& ids = mowbite_api::WheelSetIds();
+    const json& sets = factory[kWheelSets];
+    if (!sets.is_array()) throw std::invalid_argument(std::string(kWheelSets) + " must be a list");
+    for (const auto& id : sets) {
+      if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+        throw std::invalid_argument(std::string(kWheelSets) + ": " + id.dump() + " is no set of wheels");
+      }
+    }
+    std::copy_if(ids.begin(), ids.end(), std::back_inserter(wheel_sets_), [&sets](const std::string& id) {
+      return std::find(sets.begin(), sets.end(), json(id)) != sets.end();
+    });
+  }
   if (auto problem = Check(factory_)) {
     throw std::invalid_argument("The geometry of the platform: " + problem->message);
   }
@@ -361,6 +376,14 @@ Geometry::Values Geometry::Effective(const Entries& entries) const {
   }
   if (entries.fixed) values.fixed = *entries.fixed;
   return values;
+}
+
+bool Geometry::HasWheelSet(const json& id) const {
+  return std::find(wheel_sets_.begin(), wheel_sets_.end(), id) != wheel_sets_.end();
+}
+
+json Geometry::WheelSetJson() const {
+  return entries_.wheel_set.empty() ? json() : json(entries_.wheel_set);
 }
 
 const std::vector<Point>& Geometry::PointsOf(const Values& values, const std::string& key) {
@@ -560,6 +583,13 @@ bool Geometry::Load(const std::string& text, std::string* why) {
   std::map<std::string, double> own_entries;
   std::map<std::string, double> own_confirmed;
   std::string left_out;
+  if (parsed.contains(kWheelSet)) {
+    if (HasWheelSet(parsed[kWheelSet])) {
+      entries.wheel_set = parsed[kWheelSet].get<std::string>();
+    } else {
+      left_out = std::string(kWheelSet) + " is none of this platform";
+    }
+  }
   const json own = parsed.value("by_platform", json::object());
   for (const char* part : {"entries", "confirmed"}) {
     if (!own.is_object() || !own.contains(part) || !own[part].is_object()) continue;
@@ -622,6 +652,7 @@ std::string Geometry::Text() const {
   if (!own.empty()) file["by_platform"] = std::move(own);
   if (!calibration_applied_.is_null()) file["calibration_applied"] = calibration_applied_;
   if (entries_.fixed) file[kCalibrationFixed] = *entries_.fixed;
+  if (!entries_.wheel_set.empty()) file[kWheelSet] = entries_.wheel_set;
   return file.dump(2) + "\n";
 }
 
@@ -670,6 +701,10 @@ json Geometry::Get() const {
   json sizes = json::array();
   for (const auto& [id, width] : blade_sizes_) sizes.push_back({{"id", id}, {"value", width}});
   out["blade_sizes"] = std::move(sizes);
+  json sets = json::array();
+  for (const auto& id : wheel_sets_) sets.push_back({{"id", id}});
+  out[kWheelSets] = std::move(sets);
+  out[kWheelSet] = WheelSetJson();
   return out;
 }
 
@@ -706,6 +741,7 @@ json Geometry::Params() const {
   out["at_platform"] = std::move(at_platform);
   out["calibration_applied"] = calibration_applied_;
   out[kCalibrationFixed] = now_.fixed;
+  out[kWheelSet] = WheelSetJson();
   return out;
 }
 
@@ -780,13 +816,13 @@ GeometryChange Geometry::Set(const json& request, double now) {
   };
   const std::string usage =
       "Expected {\"version\": N, \"settings\": {key: value}, \"reset\": [key], \"confirm\": [key], "
-      "\"calibration_fixed\": [key]}";
+      "\"calibration_fixed\": [key], \"wheel_set\": id}";
   if (!request.is_object() || !request.contains("version") || !request["version"].is_number_integer()) {
     return refuse(Problem("INVALID_REQUEST", "version", usage));
   }
   for (const auto& item : request.items()) {
     if (item.key() != "version" && item.key() != "settings" && item.key() != "reset" && item.key() != "confirm" &&
-        item.key() != kCalibrationFixed) {
+        item.key() != kCalibrationFixed && item.key() != kWheelSet) {
       return refuse(Problem("INVALID_REQUEST", item.key(), item.key() + " is no field of the request. " + usage));
     }
   }
@@ -806,7 +842,8 @@ GeometryChange Geometry::Set(const json& request, double now) {
     return refuse(Problem("INVALID_REQUEST", "", usage));
   }
   const bool fixes = request.contains(kCalibrationFixed);
-  if (settings.empty() && reset.empty() && confirm.empty() && !fixes) {
+  const bool wheels = request.contains(kWheelSet);
+  if (settings.empty() && reset.empty() && confirm.empty() && !fixes && !wheels) {
     return refuse(Problem("INVALID_REQUEST", "", "Nothing to change. " + usage));
   }
 
@@ -836,6 +873,11 @@ GeometryChange Geometry::Set(const json& request, double now) {
     if (name == kCalibrationFixed) {
       if (fixes) return refuse(Problem("INVALID_REQUEST", name, name + " is both set and reset"));
       entries.fixed.reset();
+      continue;
+    }
+    if (name == kWheelSet) {
+      if (wheels) return refuse(Problem("INVALID_REQUEST", name, name + " is both set and reset"));
+      entries.wheel_set.clear();
       continue;
     }
     const GeometryKey* key = settable(name, &problem);
@@ -884,6 +926,13 @@ GeometryChange Geometry::Set(const json& request, double now) {
     entries.fixed = ParseFixed(request[kCalibrationFixed], &why);
     if (!entries.fixed) return refuse(Problem("INVALID_VALUE", kCalibrationFixed, why));
   }
+  if (wheels) {
+    const json& id = request[kWheelSet];
+    if (!HasWheelSet(id)) {
+      return refuse(Problem("INVALID_VALUE", kWheelSet, id.dump() + " is no set of wheels of this platform"));
+    }
+    entries.wheel_set = id.get<std::string>();
+  }
 
   const Values values = Effective(entries);
   if (auto wrong = Check(values, blade ? Rules::kAll : Rules::kKeptBlade)) return refuse(*wrong);
@@ -899,6 +948,7 @@ GeometryChange Geometry::Set(const json& request, double now) {
     if (differs) change.changed.push_back(key.name);
   }
   if (values.fixed != now_.fixed) change.changed.push_back(kCalibrationFixed);
+  if (entries.wheel_set != entries_.wheel_set) change.changed.push_back(kWheelSet);
   entries_ = std::move(entries);
   now_ = values;
   change.stored = true;

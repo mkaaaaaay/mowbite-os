@@ -234,6 +234,9 @@ class SetupProgram(unittest.TestCase):
             asked = {key for step in steps if step["check"] == "geometry"
                      for key in step.get("params", {}).get("keys", [])}
             self.assertLessEqual(asked & by_platform, settable, platform)
+            # A step that asks for the wheels goes with a platform that names some.
+            if any(step.get("params", {}).get("condition") == "wheel_set" for step in steps):
+                self.assertIn("wheel_sets", geometry, platform)
 
     def test_the_loosest_tilt_limit_stays_below_the_one_of_the_driver(self):
         """An IMU may sit up to 5 deg askew: mowbite_safety stops the mower first with that much added."""

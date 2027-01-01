@@ -437,6 +437,12 @@ class TestSetup(unittest.TestCase):
             time.sleep(0.5)
             self.assertEqual(self.probe.step(step)["state"], "open")
             self.probe.updated_pub.publish(Bool(data=True))
+        elif condition == "wheel_set":
+            for wheels in (None, "new"):
+                self.assertEqual(self.probe.step(step)["state"], "open")
+                text = json.dumps({"node": "/mowbite_geometry", "params": {"version": 3, "wheel_set": wheels}})
+                self.probe.params_pub.publish(String(data=text))
+                time.sleep(0.5)
         elif condition == "station":
             self.probe.map_pub.publish(MapStatus(docking_stations=1))
             time.sleep(0.5)

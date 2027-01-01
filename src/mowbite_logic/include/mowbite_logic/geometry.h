@@ -43,6 +43,9 @@ using Point = std::array<double, 2>;
 
 // The list of robot.geometry next to the keys: the calibrated keys the calibration drive leaves as they are.
 constexpr const char* kCalibrationFixed = "calibration_fixed";
+// The set of wheels the user says is on the mower, next to the keys too, and the sets of the platform's file.
+constexpr const char* kWheelSet = "wheel_set";
+constexpr const char* kWheelSets = "wheel_sets";
 // The list of the platform's file: the keys with by_platform the user can set on it.
 constexpr const char* kSettable = "settable";
 
@@ -91,13 +94,15 @@ class Geometry {
   // The platform's values: {"robot_width": 0.47, ...} with every number key of GeometryKeys(), and optionally
   // "robot_outline" and "dock_footprint": [[x, y], ...], and "robot_shape": [{"id", "kind", "points": [[x, y], ...],
   // "closed"}] within the limits of the interface, "calibration_fixed": [key] of calibrated keys, and "settable": [key]
-  // of keys with by_platform, "blade_sizes": {id: m} with ids of BladeSizeIds() (mowbite_api). Throws
-  // std::invalid_argument naming the problem if a number is missing, is none or the values break a rule.
+  // of keys with by_platform, "blade_sizes": {id: m} with ids of BladeSizeIds() (mowbite_api), "wheel_sets": [id]
+  // with ids of WheelSetIds(). Throws std::invalid_argument naming the problem if a number is missing, is none or
+  // the values break a rule.
   Geometry(std::string platform, const json& factory);
 
   // The file written from Text(): {"version": N, "entries": {key: value}, "confirmed": {key: unix s},
-  // "calibration_applied": {...}, "calibration_fixed": [key]}. False with the reason in why if it is no JSON object,
-  // has a key that is unknown or not settable, or its values break a rule; then nothing changes.
+  // "calibration_applied": {...}, "calibration_fixed": [key], "wheel_set": id}. False with the reason in why if it is
+  // no JSON object, has a key that is unknown or not settable, or its values break a rule; then nothing changes. A
+  // wheel_set the platform does not name counts as none.
   // "by_platform": {"entries", "confirmed"} holds the same of the keys this platform lets the user set, apart from the
   // others so that an older version reads the file. They are left out, with the reason in why, where the platform does
   // not let the user set one any more or the file breaks a rule only with them. A calibration_applied that is no object
@@ -124,22 +129,24 @@ class Geometry {
   std::pair<double, double> Range(const GeometryKey& key) const;
 
   // robot.geometry.get: {"settings": {key: {value, default, stored, type, unit, min, max, settable, confirmed}},
-  // "version", "platform", "calibration_fixed": {value, default, stored}, "blade_sizes": [{id, value}]}. confirmed:
-  // unix s the user confirmed the value of a settable key, null before.
+  // "version", "platform", "calibration_fixed": {value, default, stored}, "blade_sizes": [{id, value}],
+  // "wheel_sets": [{id}], "wheel_set": id or null}. confirmed: unix s the user confirmed the value of a settable key,
+  // null before.
   json Get() const;
   // The "params" of the bridge/params entry: every key as it counts now (a list [] without one), version, and
   // stored: the keys the user entered, confirmed: those the user confirmed, calibration_applied (null without one),
-  // calibration_fixed, at_platform: the settable number keys that have the value of the platform, and "limits":
-  // {key: [min, max]} of the keys whose range lies around the value of the platform.
+  // calibration_fixed, wheel_set (null without one), at_platform: the settable number keys that have the value
+  // of the platform, and "limits": {key: [min, max]} of the keys whose range lies around the value of the platform.
   // Without robot_shape, which is for the app alone.
   json Params() const;
 
   // robot.geometry.set: {"version": N, "settings": {key: value}, "reset": [key], "confirm": [key],
-  // "calibration_fixed": [key]}. All or nothing: a version that is not the current one, a key that is unknown or not
-  // settable, a value of the wrong kind or one that breaks a rule changes nothing. Out-of-range values are refused,
-  // not cut to the bound. A key set or named in confirm counts as confirmed by the user at now (unix s), a key reset
-  // no longer. calibration_fixed takes the place of the list before, calibrated keys only; reset may name it for the
-  // platform's list. Another list counts as a change of a value.
+  // "calibration_fixed": [key], "wheel_set": id}. All or nothing: a version that is not the current one, a key that is
+  // unknown or not settable, a value of the wrong kind or one that breaks a rule changes nothing. Out-of-range values
+  // are refused, not cut to the bound. A key set or named in confirm counts as confirmed by the user at now (unix s),
+  // a key reset no longer. calibration_fixed takes the place of the list before, calibrated keys only; reset may name
+  // it for the platform's list. Another list counts as a change of a value. So does another wheel_set, one of the
+  // platform's; reset may name it for none.
   GeometryChange Set(const json& request, double now = 0.0);
   // calibration.apply: settings {key: value} of the result result_id as Set at the current version, then
   // calibration_applied {result_id, t, keys, geometry_version (after it), values of the calibrated keys}; settings {}
@@ -186,6 +193,8 @@ class Geometry {
     std::map<std::string, double> numbers;
     std::optional<std::vector<Point>> outline;
     std::optional<std::vector<std::string>> fixed;
+    // Empty: the user did not say.
+    std::string wheel_set;
     bool operator==(const Entries& other) const;
   };
 
@@ -202,6 +211,9 @@ class Geometry {
   static json PointsJson(const std::vector<Point>& points);
   static std::vector<ShapeOver> Outside(const std::vector<ShapePart>& shape, const Values& values);
   json ShapeJson() const;
+  json WheelSetJson() const;
+  // id is one of the platform's sets of wheels.
+  bool HasWheelSet(const json& id) const;
 
   std::string platform_;
   Values factory_;
@@ -211,6 +223,8 @@ class Geometry {
   std::vector<ShapePart> shape_;
   // The platform's alone: the cutting width by id, in the order of BladeSizeIds().
   std::vector<std::pair<std::string, double>> blade_sizes_;
+  // The platform's alone, in the order of WheelSetIds().
+  std::vector<std::string> wheel_sets_;
   Entries entries_;
   // unix s by settable key the user confirmed.
   std::map<std::string, double> confirmed_;

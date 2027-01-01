@@ -422,6 +422,9 @@ const std::vector<SetupCondition>& SetupConditions() {
                                 "checkmark appears once everything is up to date.",
              "The mower has to be in the dock and connected to the internet."})},
        "updates"},
+      {{"wheel_set", "The user said which wheels are on the mower: wheel_set of robot.geometry.get is not null",
+        Both({"Radsatz", "Welche Räder sind montiert?", ""}, {"Wheel set", "Which wheels are installed?", ""})},
+       "wheel_set"},
       {{"ntrip", "Correction data arrives from the caster",
         Both({"Korrekturdaten", "Trage den Zugang zum Korrekturdienst ein. Der Haken erscheint, sobald Korrekturdaten "
                                 "ankommen.",
@@ -512,7 +515,8 @@ const std::vector<SetupName>& SetupSkipReasons() {
 
 const std::vector<std::string>& SetupOpens() {
   static const std::vector<std::string> opens = {"ntrip",     "geometry", "recording",  "dock",
-                                                 "map",       "dock_test", "mow",       "calibration", "updates"};
+                                                 "map",       "dock_test", "mow",       "calibration", "updates",
+                                                 "wheel_set"};
   return opens;
 }
 

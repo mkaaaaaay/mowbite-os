@@ -358,6 +358,8 @@ Optional keys:
 - `blade_sizes`: cutting widths of the discs the mower is sold with, by size (`small`, `large`), where there is more
   than one (Tron: 0.22 and 0.281). The app offers them as a switch for `mower_width` and setup asks for it in a
   `geometry` step of its own (Tron: `disc`). Switching is refused while a mowing job is open (`JOB_OPEN`).
+- `wheel_sets`: the sets of wheels the mower is sold with (`old`, `new`), where they differ (Tron). The user picks one
+  in the app or in a skippable `done_when: wheel_set` step (Tron: `wheel_set`). It changes no dimension.
 - `robot_shape`: visual shape for the app (parts with `kind` from `x-setup.shape_kinds` in
   `src/mowbite_api/api.schema.json`, `points`, `closed`; at most 32 parts, 200 points each, 1000 points total, within
   1.5 m). Display only; every part must fit inside the bounding box or `robot_outline` (`test_config_consistency.py`).

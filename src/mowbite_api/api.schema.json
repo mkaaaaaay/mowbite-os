@@ -699,6 +699,40 @@
             "version": {
               "description": "Goes up with every change; robot.geometry.set needs the one read last",
               "type": "integer"
+            },
+            "wheel_set": {
+              "description": "The id of wheel_sets the user says is on the mower, null while nobody said so. It changes no dimension and opens no step of the setup",
+              "enum": [
+                "old",
+                "new",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wheel_sets": {
+              "description": "The sets of wheels the mower is sold with, [] where the platform names none",
+              "items": {
+                "additionalProperties": false,
+                "description": "One item",
+                "properties": {
+                  "id": {
+                    "description": "Which one",
+                    "enum": [
+                      "old",
+                      "new"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             }
           },
           "required": [
@@ -706,7 +740,9 @@
             "version",
             "platform",
             "calibration_fixed",
-            "blade_sizes"
+            "blade_sizes",
+            "wheel_sets",
+            "wheel_set"
           ],
           "type": "object"
         }
@@ -19010,6 +19046,40 @@
         "version": {
           "description": "Goes up with every change; robot.geometry.set needs the one read last",
           "type": "integer"
+        },
+        "wheel_set": {
+          "description": "The id of wheel_sets the user says is on the mower, null while nobody said so. It changes no dimension and opens no step of the setup",
+          "enum": [
+            "old",
+            "new",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wheel_sets": {
+          "description": "The sets of wheels the mower is sold with, [] where the platform names none",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "id": {
+                "description": "Which one",
+                "enum": [
+                  "old",
+                  "new"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -19017,7 +19087,9 @@
         "version",
         "platform",
         "calibration_fixed",
-        "blade_sizes"
+        "blade_sizes",
+        "wheel_sets",
+        "wheel_set"
       ],
       "type": "object"
     },
@@ -19056,6 +19128,14 @@
         "version": {
           "description": "version of the last robot.geometry.get",
           "type": "integer"
+        },
+        "wheel_set": {
+          "description": "One of wheel_sets of robot.geometry.get (else INVALID_VALUE with key wheel_set); reset may name wheel_set for none",
+          "enum": [
+            "old",
+            "new"
+          ],
+          "type": "string"
         }
       },
       "required": [
@@ -19138,6 +19218,40 @@
         "version": {
           "description": "Goes up with every change; robot.geometry.set needs the one read last",
           "type": "integer"
+        },
+        "wheel_set": {
+          "description": "The id of wheel_sets the user says is on the mower, null while nobody said so. It changes no dimension and opens no step of the setup",
+          "enum": [
+            "old",
+            "new",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wheel_sets": {
+          "description": "The sets of wheels the mower is sold with, [] where the platform names none",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "id": {
+                "description": "Which one",
+                "enum": [
+                  "old",
+                  "new"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -19145,7 +19259,9 @@
         "version",
         "platform",
         "calibration_fixed",
-        "blade_sizes"
+        "blade_sizes",
+        "wheel_sets",
+        "wheel_set"
       ],
       "type": "object"
     },
@@ -21131,6 +21247,7 @@
                   "mow",
                   "calibration",
                   "updates",
+                  "wheel_set",
                   null
                 ],
                 "type": [
@@ -36007,11 +36124,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:154",
+  "$id": "urn:mowbite-os:api:155",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 154,
+  "x-api": 155,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -50079,6 +50196,7 @@
             "type": "text",
             "values": [
               "updates",
+              "wheel_set",
               "ntrip",
               "station",
               "area",
@@ -51924,7 +52042,7 @@
       "area": {
         "description": "The map has an area and allows mowing",
         "open": "recording",
-        "order": 3,
+        "order": 4,
         "texts": {
           "de": {
             "fix": "Fahre einmal ganz um die Fläche herum und speichere sie.",
@@ -51941,7 +52059,7 @@
       "calibration": {
         "description": "The last calibration drive is evaluated, the user took its values or none on purpose (calibration.apply), and they are still set; a new drive or another value opens the step again (OUTDATED)",
         "open": "calibration",
-        "order": 4,
+        "order": 5,
         "texts": {
           "de": {
             "fix": "Eine neue Fahrt oder geänderte Werte öffnen den Schritt wieder. Er kann übersprungen werden.",
@@ -51958,7 +52076,7 @@
       "dock_test": {
         "description": "A docking test ended on the contacts",
         "open": "dock_test",
-        "order": 5,
+        "order": 6,
         "texts": {
           "de": {
             "fix": "Schlägt der Test fehl, nimm das Dock neu auf und wiederhole ihn.",
@@ -51975,7 +52093,7 @@
       "mow": {
         "description": "The mower mowed and came back onto the contacts",
         "open": "mow",
-        "order": 6,
+        "order": 7,
         "texts": {
           "de": {
             "fix": "Bleibt der Mäher stehen, zeigt die App den Grund. Starte danach erneut.",
@@ -51992,7 +52110,7 @@
       "ntrip": {
         "description": "Correction data arrives from the caster",
         "open": "ntrip",
-        "order": 1,
+        "order": 2,
         "texts": {
           "de": {
             "fix": "Prüfe die Zugangsdaten, den Mountpoint und die Internetverbindung des Mähers.",
@@ -52009,7 +52127,7 @@
       "station": {
         "description": "A docking station is in the map, the mower stands on its contacts and its dock camera runs",
         "open": "dock",
-        "order": 2,
+        "order": 3,
         "texts": {
           "de": {
             "fix": "Schiebe den Mäher gerade auf die Kontakte, bis er lädt, und nimm dann das Dock auf. Hat der Mäher eine Dockkamera, muss sie laufen.",
@@ -52037,6 +52155,23 @@
             "fix": "The mower has to be in the dock and connected to the internet.",
             "help": "The mower installs the updates one after the other and restarts meanwhile. The checkmark appears once everything is up to date.",
             "name": "Install updates"
+          }
+        }
+      },
+      "wheel_set": {
+        "description": "The user said which wheels are on the mower: wheel_set of robot.geometry.get is not null",
+        "open": "wheel_set",
+        "order": 1,
+        "texts": {
+          "de": {
+            "fix": "",
+            "help": "Welche Räder sind montiert?",
+            "name": "Radsatz"
+          },
+          "en": {
+            "fix": "",
+            "help": "Which wheels are installed?",
+            "name": "Wheel set"
           }
         }
       }
@@ -52489,7 +52624,8 @@
       "dock_test",
       "mow",
       "calibration",
-      "updates"
+      "updates",
+      "wheel_set"
     ],
     "points": {
       "area_clear": {

@@ -247,6 +247,9 @@ Geometry LogicNode::FactoryGeometry() {
     const double width = declare_parameter("geometry.blade_sizes." + id, 0.0);
     if (width > 0) factory["blade_sizes"][id] = width;
   }
+  // The sets of wheels the mower is sold with.
+  const auto wheels = declare_parameter(std::string("geometry.") + kWheelSets, std::vector<std::string>());
+  if (!wheels.empty()) factory[kWheelSets] = wheels;
   const std::string platform = declare_parameter("geometry.platform", std::string());
   if (platform.empty()) throw std::invalid_argument("platform is missing in the geometry file of the platform");
   return Geometry(platform, factory);

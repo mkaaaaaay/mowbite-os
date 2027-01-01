@@ -93,7 +93,8 @@ TEST(Geometry, ParamsCarryEveryKeyAndTheVersion) {
   EXPECT_FALSE(params.contains("robot_shape"));
   EXPECT_TRUE(params["calibration_applied"].is_null());
   EXPECT_EQ(params["calibration_fixed"], json::array());
-  EXPECT_EQ(params.size(), 24u);
+  EXPECT_TRUE(params["wheel_set"].is_null());
+  EXPECT_EQ(params.size(), 25u);
 }
 
 TEST(Geometry, ThePlatformNamesItsBladeDiscs) {
@@ -106,6 +107,59 @@ TEST(Geometry, ThePlatformNamesItsBladeDiscs) {
   EXPECT_TRUE(geometry.Set(Request(geometry, {{"mower_width", 0.281}})).ok);
   // One robot.geometry.set would refuse is none.
   values["blade_sizes"]["large"] = 0.6;
+  EXPECT_THROW(Geometry("tron", values), std::invalid_argument);
+}
+
+// Which wheels are on the mower: nobody's guess, none of the dimensions, and kept over a restart.
+TEST(Geometry, TheUserSaysWhichWheelsAreOnTheMower) {
+  json values = TronValues();
+  values["wheel_sets"] = {"new", "old"};
+  Geometry geometry("tron", values);
+  EXPECT_EQ(geometry.Get()["wheel_sets"], json::parse(R"([{"id": "old"}, {"id": "new"}])"));
+  EXPECT_TRUE(geometry.Get()["wheel_set"].is_null());
+  EXPECT_FALSE(json::parse(geometry.Text()).contains("wheel_set"));
+  const json before = geometry.Get()["settings"];
+
+  const GeometryChange change = geometry.Set({{"version", 0}, {"wheel_set", "new"}}, 5.0);
+  ASSERT_TRUE(change.ok);
+  EXPECT_TRUE(change.stored);
+  EXPECT_EQ(change.changed, std::vector<std::string>{"wheel_set"});
+  EXPECT_EQ(geometry.version(), 1);
+  EXPECT_EQ(geometry.Get()["wheel_set"], "new");
+  EXPECT_EQ(geometry.Params()["wheel_set"], "new");
+  EXPECT_EQ(geometry.Get()["settings"], before);
+  EXPECT_FALSE(geometry.Set({{"version", 1}, {"wheel_set", "new"}}).stored);
+
+  Geometry again("tron", values);
+  std::string why;
+  ASSERT_TRUE(again.Load(geometry.Text(), &why)) << why;
+  EXPECT_EQ(again.Get()["wheel_set"], "new");
+
+  for (const json& wrong : {json("other"), json(1), json()}) {
+    const GeometryChange refused = geometry.Set({{"version", 1}, {"wheel_set", wrong}});
+    EXPECT_FALSE(refused.ok);
+    EXPECT_EQ(refused.problem.reason, "INVALID_VALUE");
+    EXPECT_EQ(refused.problem.key, "wheel_set");
+  }
+  EXPECT_EQ(geometry.Set({{"version", 1}, {"wheel_set", "old"}, {"reset", {"wheel_set"}}}).problem.reason,
+            "INVALID_REQUEST");
+  EXPECT_EQ(geometry.Get()["wheel_set"], "new");
+  ASSERT_TRUE(geometry.Set({{"version", 1}, {"reset", {"wheel_set"}}}).ok);
+  EXPECT_TRUE(geometry.Get()["wheel_set"].is_null());
+}
+
+// The saved dimensions count on without a set of wheels the platform does not name.
+TEST(Geometry, AWheelSetOfAnotherPlatformCountsAsNone) {
+  Geometry geometry = Tron();
+  EXPECT_EQ(geometry.Get()["wheel_sets"], json::array());
+  EXPECT_EQ(geometry.Set({{"version", 0}, {"wheel_set", "old"}}).problem.reason, "INVALID_VALUE");
+  std::string why;
+  EXPECT_TRUE(geometry.Load(R"({"version": 4, "entries": {"track": 0.4}, "wheel_set": "old"})", &why));
+  EXPECT_NE(why.find("wheel_set"), std::string::npos) << why;
+  EXPECT_TRUE(geometry.Get()["wheel_set"].is_null());
+  EXPECT_DOUBLE_EQ(geometry.Value("track"), 0.4);
+  json values = TronValues();
+  values["wheel_sets"] = {"old", "round"};
   EXPECT_THROW(Geometry("tron", values), std::invalid_argument);
 }
 

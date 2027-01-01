@@ -583,6 +583,7 @@ class SetupNode : public rclcpp::Node {
     std::lock_guard<std::mutex> lock(mutex_);
     geometry_params_ = params;
     world_.calibration = mowbite_api::CalibrationTaken(calibration_result_, geometry_params_);
+    world_.wheel_set = params.contains("wheel_set") && params["wheel_set"].is_string();
     if (params.contains("track") && params["track"].is_number()) {
       track_ = params["track"].get<double>();
       program_->SetTrack(track_);

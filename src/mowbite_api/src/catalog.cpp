@@ -149,7 +149,13 @@ Field GeometryAnswer() {
                       "The blade discs the mower comes with, [] where the platform names none. The one mounted is "
                       "the one with the value of mower_width; with none of them the user entered another width",
                       {Text("id", "Which one", true, BladeSizeIds()),
-                       Number("value", "m", "mower_width with it, for robot.geometry.set")})});
+                       Number("value", "m", "mower_width with it, for robot.geometry.set")}),
+                 Rows("wheel_sets", "The sets of wheels the mower is sold with, [] where the platform names none",
+                      {Text("id", "Which one", true, WheelSetIds())}),
+                 Nullable(Text("wheel_set",
+                               "The id of wheel_sets the user says is on the mower, null while nobody said so. It "
+                               "changes no dimension and opens no step of the setup",
+                               true, WheelSetIds()))});
 }
 
 // calibration_applied of the geometry, applied in calibration.result: the last calibration.apply.
@@ -1519,7 +1525,11 @@ const std::vector<Method>& Methods() {
                List("calibration_fixed",
                     "The new list of calibration_fixed, keys of x-geometry with calibrated only (else INVALID_VALUE "
                     "with key calibration_fixed); reset may name calibration_fixed for the platform's list",
-                    Type::kString, false)}),
+                    Type::kString, false),
+               Text("wheel_set",
+                    "One of wheel_sets of robot.geometry.get (else INVALID_VALUE with key wheel_set); reset may name "
+                    "wheel_set for none",
+                    false, WheelSetIds())}),
        GeometryAnswer(), ""},
       {"system.hold", "mowbite_logic",
        "Holds the mower for an update: granted only in IDLE with nothing on its way and no start of the schedule "
@@ -3145,6 +3155,11 @@ std::optional<double> FitSetting(const std::string& name, double value) {
 
 const std::vector<std::string>& BladeSizeIds() {
   static const std::vector<std::string> ids = {"small", "large"};
+  return ids;
+}
+
+const std::vector<std::string>& WheelSetIds() {
+  static const std::vector<std::string> ids = {"old", "new"};
   return ids;
 }
 

@@ -2362,6 +2362,7 @@ bool Program::Met(const Step& step) const {
   }
   const std::string& condition = step.Word("condition");
   if (condition == "updates") return world_.updated;
+  if (condition == "wheel_set") return world_.wheel_set;
   if (condition == "ntrip") return world_.ntrip;
   if (condition == "station") return world_.docking_stations > 0 && hardware_.dock_contact && world_.dock_camera;
   if (condition == "area") return world_.areas > 0 && world_.mowing_allowed;
