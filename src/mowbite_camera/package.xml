@@ -12,7 +12,10 @@
   <depend>nlohmann-json-dev</depend>
   <depend>mowbite_api</depend>
   <depend>mowbite_bridge</depend>
+  <depend>mowbite_hold</depend>
+  <depend>mowbite_map</depend>
   <depend>mowbite_msgs</depend>
+  <depend>mowbite_obstacles</depend>
   <depend>mowbite_watch</depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>

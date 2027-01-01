@@ -103,6 +103,7 @@ class CameraList {
   CameraState State(const std::string& id) const;
   // The result of camera.list.
   Json List() const;
+  std::vector<CameraEntry> Entries() const;
   // The processes of the listed cameras, each once.
   std::vector<std::string> Processes() const;
   // View -> its RTSP address, for the cameras with webrtc; a camera with detections has its view without boxes too.

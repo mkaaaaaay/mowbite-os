@@ -16,10 +16,13 @@
 #include <mowbite_msgs/msg/rpc_request.hpp>
 #include <mowbite_msgs/msg/rpc_response.hpp>
 #include <mowbite_msgs/msg/robot_state.hpp>
+#include <mowbite_msgs/srv/camera_shot.hpp>
 #include <mowbite_msgs/srv/talk_seat.hpp>
+#include <mutex>
 #include <optional>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
+#include <set>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <stdexcept>
@@ -30,11 +33,13 @@
 #include "mowbite_bridge/event_builder.h"
 #include "mowbite_bridge/json_rpc.h"
 #include "mowbite_bridge/rpc_reply.h"
+#include "mowbite_camera/alarm_photos.h"
 #include "mowbite_camera/camera_service.h"
 #include "mowbite_camera/http_server.h"
 #include "mowbite_camera/stream_config.h"
 #include "mowbite_camera/stream_server.h"
 #include "mowbite_camera/stream_supervisor.h"
+#include "mowbite_hold/file_writer.h"
 #include "mowbite_watch/attach.h"
 
 namespace mowbite_camera {
@@ -54,6 +59,11 @@ constexpr size_t kMaxJpegBytes = 4u << 20;
 constexpr size_t kMaxPendingEvents = 16;
 // The longest body of what the stream server asks: its fields with the query and the user agent of a viewer.
 constexpr size_t kMaxAuthBytes = 4096;
+constexpr char kAlarmFolder[] = "alarm_photos";
+// hw/camera_shot for the photos of an alarm: asked again this long after the last question (s).
+constexpr double kShotGapS = 1.0;
+// A question without an answer is given up after this.
+constexpr std::chrono::seconds kShotWait{5};
 
 rclcpp::QoS LatchedQos(size_t depth) {
   return rclcpp::QoS(rclcpp::KeepLast(depth)).reliable().transient_local();
@@ -109,7 +119,8 @@ CameraEntry ToEntry(const mowbite_msgs::msg::Camera& msg) {
 // The cameras of the platform for the app, in a process of its own: camera.list, camera.stream and camera.unlock
 // through the bridge, CAMERA_CHANGED, and the pictures of camera/<id>/jpeg over HTTP to the viewers that hold a place.
 // The HTTP server has a thread of its own, so a slow viewer never holds up the node. Cameras with webrtc go through a
-// stream server, a child process this node starts, configures and answers when it asks who may watch.
+// stream server, a child process this node starts, configures and answers when it asks who may watch. The photos of an
+// alarm (AlarmPhotos) come from the same picture topics, those of a camera without one from hw/camera_shot.
 class CameraNode : public rclcpp::Node {
  public:
   explicit CameraNode(const rclcpp::NodeOptions& options) : rclcpp::Node("mowbite_camera", options) {
@@ -154,6 +165,24 @@ class CameraNode : public rclcpp::Node {
     supervisor_ = std::make_unique<StreamSupervisor>(media_.get(), SteadySeconds);
     service_->SetWebrtc(supervisor_->reason(), supervisor_->detail());
 
+    AlarmPhotosConfig alarm;
+    if (!data_dir_.empty()) alarm.dir = (std::filesystem::path(data_dir_) / kAlarmFolder).string();
+    photo_writer_ = std::make_unique<mowbite_hold::FileWriter>(
+        AlarmPhotos::DiskWork,
+        [this](const mowbite_hold::FileWriter::Done& done) {
+          const std::lock_guard<std::mutex> lock(done_mutex_);
+          done_.push_back(done);
+        },
+        false);
+    alarm_photos_ = std::make_unique<AlarmPhotos>(
+        alarm,
+        [this](const std::string& text) {
+          RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "%s", text.c_str());
+        },
+        [this](const std::string& path, std::string bytes) { photo_writer_->Submit(path, std::move(bytes)); });
+    alarm_photos_->Load(WallSeconds());
+    shot_client_ = create_client<mowbite_msgs::srv::CameraShot>("hw/camera_shot");
+
     publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
     cameras_sub_ = create_subscription<mowbite_msgs::msg::Camera>(
         "hw/cameras", LatchedQos(16),
@@ -177,6 +206,7 @@ class CameraNode : public rclcpp::Node {
           alarm_state_ = alarm.is_object() && alarm.contains("state") && alarm["state"].is_string()
                              ? alarm["state"].get<std::string>()
                              : "";
+          alarm_photos_->OnAlarm(alarm, WallSeconds());
           OnCellular();
         });
     if (!config.talk_path.empty()) OfferTalk();
@@ -260,13 +290,17 @@ class CameraNode : public rclcpp::Node {
     mowbite_msgs::msg::RpcMethods methods;
     methods.node_id = "mowbite_camera";
     methods.methods = CameraService::Methods();
+    if (!data_dir_.empty()) {
+      const auto& photos = AlarmPhotos::Methods();
+      methods.methods.insert(methods.methods.end(), photos.begin(), photos.end());
+    }
+    methods_ = methods.methods;
     methods_pub_->publish(methods);
   }
 
   void OnRequest(const mowbite_msgs::msg::RpcRequest& request) {
     // A method of another node, which answers it; its params are not parsed here.
-    const auto& methods = CameraService::Methods();
-    if (std::find(methods.begin(), methods.end(), request.method) == methods.end()) return;
+    if (std::find(methods_.begin(), methods_.end(), request.method) == methods_.end()) return;
     Json params = Json::object();
     if (!request.params.empty()) params = Json::parse(request.params, nullptr, false);
     if (params.is_discarded()) {
@@ -278,7 +312,7 @@ class CameraNode : public rclcpp::Node {
       return;
     }
     const std::optional<RpcOutcome> outcome = service_->Call(request.method, params);
-    if (outcome) Answer(request.method, request.id, *outcome);
+    Answer(request.method, request.id, outcome ? *outcome : alarm_photos_->Call(request.method, params));
   }
 
   void Answer(const std::string& method, const std::string& id, const RpcOutcome& outcome) {
@@ -330,14 +364,17 @@ class CameraNode : public rclcpp::Node {
     Answer("camera.unlock", answer.request_id, answer.outcome);
   }
 
+  void Queue(const std::string& type, Json details) {
+    RCLCPP_INFO(get_logger(), "%s: %s", type.c_str(), Dump(details).c_str());
+    if (pending_events_.size() >= kMaxPendingEvents) pending_events_.erase(pending_events_.begin());
+    pending_events_.emplace_back(type, std::move(details));
+  }
+
   // What the service left to do: events for the bridge, connections and sessions to end.
   void Apply() {
     Effects effects = service_->TakeEffects();
-    for (Json& event : effects.events) {
-      RCLCPP_INFO(get_logger(), "Camera changed: %s", Dump(event).c_str());
-      if (pending_events_.size() >= kMaxPendingEvents) pending_events_.erase(pending_events_.begin());
-      pending_events_.push_back(std::move(event));
-    }
+    for (Json& event : effects.events) Queue("CAMERA_CHANGED", std::move(event));
+    for (Json& event : alarm_photos_->TakeEvents()) Queue("ALARM_PHOTOS", std::move(event));
     for (const uint64_t connection : effects.close) {
       server_->Post([this, connection] { server_->Close(connection); });
     }
@@ -357,12 +394,13 @@ class CameraNode : public rclcpp::Node {
 
   void OnFast() {
     SendUnlocks();
+    TakePhotos();
     Apply();
     if (!pending_events_.empty() && publish_pub_->get_subscription_count() > 0) {
-      for (const Json& details : pending_events_) {
+      for (const auto& [type, details] : pending_events_) {
         mowbite_msgs::msg::MqttPublish msg;
         msg.topic = "events/json";
-        msg.payload = Dump(mowbite_bridge::BuildEvent("CAMERA_CHANGED", details, now().seconds()));
+        msg.payload = Dump(mowbite_bridge::BuildEvent(type, details, now().seconds()));
         publish_pub_->publish(msg);
       }
       pending_events_.clear();
@@ -370,10 +408,53 @@ class CameraNode : public rclcpp::Node {
     FollowViewers();
   }
 
-  // A picture topic is subscribed only while a viewer of that view is connected: the camera makes pictures only for
-  // subscribers.
+  // What the writer ended since the last time, and the cameras without a picture topic that are due for a photo.
+  void TakePhotos() {
+    std::vector<mowbite_hold::FileWriter::Done> done;
+    {
+      const std::lock_guard<std::mutex> lock(done_mutex_);
+      done.swap(done_);
+    }
+    for (const auto& file : done) alarm_photos_->OnDisk(file.path, file.ok, file.error);
+    if (!alarm_photos_->Wanted()) return;
+    using Shot = mowbite_msgs::srv::CameraShot;
+    shot_client_->prune_requests_older_than(std::chrono::system_clock::now() - kShotWait);
+    const double now = SteadySeconds();
+    for (const CameraEntry& camera : service_->Cameras()) {
+      const bool front = camera.position == mowbite_msgs::msg::Camera::POSITION_FRONT;
+      if (HasPictures(camera) || (!front && camera.position != mowbite_msgs::msg::Camera::POSITION_REAR) ||
+          !alarm_photos_->Due(camera.id, now) || now < next_shot_[camera.id] || !shot_client_->service_is_ready()) {
+        continue;
+      }
+      next_shot_[camera.id] = now + kShotGapS;
+      auto request = std::make_shared<Shot::Request>();
+      request->before = this->now();
+      request->direction = front ? Shot::Request::DIRECTION_AHEAD : Shot::Request::DIRECTION_BEHIND;
+      shot_client_->async_send_request(request, [this, id = camera.id](rclcpp::Client<Shot>::SharedFuture future) {
+        const auto shot = future.get();
+        if (!shot->ok || shot->source != id) return;
+        alarm_photos_->OnPicture(id, std::string(shot->jpeg.begin(), shot->jpeg.end()), SteadySeconds(),
+                                 WallSeconds());
+      });
+    }
+  }
+
+  static bool HasPictures(const CameraEntry& camera) {
+    return std::find(camera.protocols.begin(), camera.protocols.end(), kMjpeg) != camera.protocols.end();
+  }
+
+  // A picture topic is subscribed only while a viewer of that view is connected or photos of an alarm are taken: the
+  // camera makes pictures only for subscribers.
   void FollowViewers() {
-    const std::vector<std::string> watched = service_->MjpegCameras();
+    std::vector<std::string> watched = service_->MjpegCameras();
+    photo_views_.clear();
+    if (alarm_photos_->Wanted()) {
+      for (const CameraEntry& camera : service_->Cameras()) {
+        if (!HasPictures(camera)) continue;
+        photo_views_.insert(camera.id);
+        if (std::find(watched.begin(), watched.end(), camera.id) == watched.end()) watched.push_back(camera.id);
+      }
+    }
     for (auto it = picture_subs_.begin(); it != picture_subs_.end();) {
       it = std::find(watched.begin(), watched.end(), it->first) == watched.end() ? picture_subs_.erase(it) : ++it;
     }
@@ -383,6 +464,10 @@ class CameraNode : public rclcpp::Node {
           PictureTopic(view), rclcpp::QoS(rclcpp::KeepLast(1)).best_effort(),
           [this, view](const sensor_msgs::msg::CompressedImage::ConstSharedPtr& msg) {
             if (msg->format != "jpeg" || msg->data.empty() || msg->data.size() > kMaxJpegBytes) return;
+            if (photo_views_.count(view) > 0 && alarm_photos_->Due(view, SteadySeconds())) {
+              alarm_photos_->OnPicture(view, std::string(msg->data.begin(), msg->data.end()), SteadySeconds(),
+                                       WallSeconds());
+            }
             server_->Post([this, view, jpeg = std::string(msg->data.begin(), msg->data.end())] {
               server_->Push(view, jpeg);
             });
@@ -392,6 +477,7 @@ class CameraNode : public rclcpp::Node {
 
   void OnSlow() {
     service_->Tick();
+    alarm_photos_->Tick(WallSeconds());
     ReadExitNotes();
     Supervise();
     Apply();
@@ -454,6 +540,16 @@ class CameraNode : public rclcpp::Node {
   std::unique_ptr<HttpServer> server_;
   int auth_listener_ = -1;
   std::unique_ptr<CameraService> service_;
+  std::unique_ptr<AlarmPhotos> alarm_photos_;
+  rclcpp::Client<mowbite_msgs::srv::CameraShot>::SharedPtr shot_client_;
+  // When hw/camera_shot may be asked for a camera again (steady s).
+  std::map<std::string, double> next_shot_;
+  // The picture topics the photos of an alarm come from: each camera once, not its view without boxes as well.
+  std::set<std::string> photo_views_;
+  std::mutex done_mutex_;
+  std::vector<mowbite_hold::FileWriter::Done> done_;
+  // After what its thread reports to, so that it ends first.
+  std::unique_ptr<mowbite_hold::FileWriter> photo_writer_;
   // The stream server: what its configuration file holds, how the node calls its API, where its files are (empty
   // with the reason in runtime_problem_), and the last state logged.
   StreamConfig stream_;
@@ -466,7 +562,9 @@ class CameraNode : public rclcpp::Node {
   KickAgain kick_again_;
   std::atomic<bool> running_{true};
   std::thread thread_;
-  std::vector<Json> pending_events_;
+  // Type and details.
+  std::vector<std::pair<std::string, Json>> pending_events_;
+  std::vector<std::string> methods_;
   // The unlock service of each camera camera.unlock was called for.
   std::map<std::string, rclcpp::Client<std_srvs::srv::Trigger>::SharedPtr> unlock_clients_;
 

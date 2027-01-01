@@ -66,6 +66,8 @@ FIRMWARE_FILES = ("firmware-hold.json", "firmware-proof.json")
 # Photos of emergencies by mowbite_obstacles (EmergencyPhotos): never in a backup, so a way back neither brings old
 # ones back nor takes new ones away.
 EMERGENCY_PHOTOS = "emergency_photos"
+# Those of alarms by mowbite_camera (AlarmPhotos), likewise.
+ALARM_PHOTOS = "alarm_photos"
 BACKUP = "backup-"
 # backup-of-<version>: the data as that version left it, with the same schema.
 LEFT_BY = "of-"
@@ -131,7 +133,7 @@ def image_schema():
 def kept_out(name):
     """Not data: never backed up, never replaced by a way back."""
     return (name in (LOCK_FILE, HOLD_FILE, SCHEMA_FILE, ROLLBACK_NOTE, RESTART_HOLD_FILE, SESSION_FILE,
-                     STOP_CLEAR_MARK_FILE, SAFETY_LOCK_FILE, EMERGENCY_PHOTOS, *FIRMWARE_FILES)
+                     STOP_CLEAR_MARK_FILE, SAFETY_LOCK_FILE, EMERGENCY_PHOTOS, ALARM_PHOTOS, *FIRMWARE_FILES)
             or name.startswith(BACKUP) or name.endswith(TEMP))
 
 

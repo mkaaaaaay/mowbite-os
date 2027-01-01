@@ -383,6 +383,11 @@ bool CameraService::HasCameras() const {
   return !list_.Empty();
 }
 
+std::vector<CameraEntry> CameraService::Cameras() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return list_.Entries();
+}
+
 std::vector<std::string> CameraService::Processes() const {
   const std::lock_guard<std::mutex> lock(mutex_);
   return list_.Processes();

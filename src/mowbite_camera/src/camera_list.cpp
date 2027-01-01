@@ -197,6 +197,12 @@ Json CameraList::List() const {
   return list;
 }
 
+std::vector<CameraEntry> CameraList::Entries() const {
+  std::vector<CameraEntry> entries;
+  for (const Camera& camera : cameras_) entries.push_back(camera.entry);
+  return entries;
+}
+
 std::vector<std::string> CameraList::Processes() const {
   std::vector<std::string> processes;
   for (const Camera& camera : cameras_) {

@@ -151,6 +151,7 @@ class CameraService {
   Effects TakeEffects();
 
   bool HasCameras() const;
+  std::vector<CameraEntry> Cameras() const;
   std::vector<std::string> Processes() const;
   std::map<std::string, std::string> WebrtcSources() const;
   // The views someone watches over mjpeg (ViewOf).

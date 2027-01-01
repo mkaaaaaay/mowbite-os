@@ -829,6 +829,11 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
 - **Lights of the alarm:** `mowbite_light` flashes all its lights red and white while `logic/alarm` asks for it, also
   over the red of an emergency, as lifting the mower raises one. Nothing to do for a mower with `mowbite_light`; without
   it the alarm has no light. Measure what the lights draw for 600 s.
+- **Photos of the alarm:** `mowbite_camera` keeps one of every camera on `hw/cameras` each `photos_seconds` while
+  `logic/alarm` asks for it: from `camera/<id>/jpeg` where the camera has `mjpeg`, else from `hw/camera_shot` of its
+  `position` (`front` or `rear`), whose `source` must be its id. Nothing to do for a mower with cameras, but they must
+  also give pictures at rest and off the contacts. Measure the time to the first photo from rest and the load of all
+  cameras at once.
 - **Code of the alarm at the buttons:** Offered where `button_hold_s` is above 0. The buttons node must publish `SHORT`
   of `HOME`, `START`, and `POWER` also in an emergency, or nobody can enter the code on a mower that was lifted. `POWER`
   begins the entry; the code holds it at most three times, so that it never becomes the five presses of the Wi-Fi setup

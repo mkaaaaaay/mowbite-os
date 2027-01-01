@@ -5,6 +5,8 @@ in MOWBITE_MEDIAMTX a camera with webrtc is served through it, without it that c
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_camera.py
 """
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -25,9 +27,11 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from launch.actions import ExecuteProcess, TimerAction
 from mowbite_msgs.msg import Camera, HardwareStatus, RobotState
+from mowbite_msgs.srv import CameraShot
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import CompressedImage
+from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 sys.path.insert(0, os.path.join(get_package_share_directory("mowbite_bringup"), "launch"))
@@ -61,7 +65,9 @@ LISTED = {"id": "front", "name": "Front camera", "kind": "obstacle", "position":
           "detections": True, "protocols": ["mjpeg"], "available": True}
 # What CAMERA_CHANGED tells of how the camera streams.
 OFFER = {"protocols": ["mjpeg"], "width": 640, "height": 480}
-METHODS = ["camera.list", "camera.stream", "camera.unlock"]
+PHOTO_DIR = os.path.join(DATA_DIR, "alarm_photos")
+METHODS = ["alarm.photos.delete", "alarm.photos.image", "alarm.photos.list", "camera.list", "camera.stream",
+           "camera.unlock"]
 PICTURE_BYTES = 20000
 
 
@@ -183,6 +189,9 @@ class TestCamera(unittest.TestCase):
         cls.state_pub = cls.node.create_publisher(RobotState, "bridge/robot_state", 10)
         cls.status_pub = cls.node.create_publisher(HardwareStatus, "hw/status", 10)
         cls.rest = None
+        cls.alarm_pub = cls.node.create_publisher(
+            String, "logic/alarm", QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                                              durability=DurabilityPolicy.TRANSIENT_LOCAL))
         # The unlock service of the camera, offered by a node of its own that spins.
         cls.unlock_node = rclpy.create_node("camera_unlock_probe")
         cls.unlock_service = None
@@ -309,6 +318,16 @@ class TestCamera(unittest.TestCase):
         msg.reason = reason
         msg.detail = detail
         self.cameras_pub.publish(msg)
+
+    def alarm(self, photos, since=None):
+        """logic/alarm of an alarm since then that wants a photo of each camera each so many seconds."""
+        state = "taken" if photos else "none"
+        self.alarm_pub.publish(String(data=json.dumps({"state": state, "since": since, "photos": photos})))
+
+    def photos(self, **params):
+        answer = self.rpc("alarm.photos.list", params)
+        self.assertIn("result", answer, answer)
+        return answer["result"]
 
     def test_1_the_methods_come_with_the_first_camera(self):
         methods = None
@@ -490,6 +509,47 @@ class TestCamera(unittest.TestCase):
         viewer.wait_pictures(1)
         viewer.close()
 
+    def test_5b_an_alarm_takes_photos_of_the_picture_topic(self):
+        self.assertTrue(self.wait_until(lambda: self.subscribers == 0))
+        self.assertEqual(self.photos()["photos"], [])
+        before = self.mark()
+        since = int(time.time())
+        self.alarm(3, since)
+        self.assertEqual(self.wait_event("ALARM_PHOTOS", before),
+                         {"type": "ALARM_PHOTOS", "what": "begun", "alarm": since, "severity": "info",
+                          "resume": "auto"})
+        self.assertEqual((self.subscribers, self.plain_subscribers), (1, 0))
+        # A viewer of the plain pictures beside it adds no photos.
+        viewer = Viewer(self.rpc("camera.stream", {"id": "front", "detections": False})["result"]["url"])
+        self.assertEqual(viewer.head()[0], 200)
+        viewer.wait_pictures(2)
+        self.assertTrue(self.wait_until(lambda: len(self.photos()["photos"]) >= 3, 15.0))
+        viewer.close()
+        listed = self.photos()
+        self.assertEqual({photo["camera_id"] for photo in listed["photos"]}, {"front"})
+        self.assertEqual([alarm["alarm"] for alarm in listed["alarms"]], [since])
+        taken = sorted(photo["t"] for photo in listed["photos"])
+        self.assertTrue(all(2.5 < b - a < 4.5 for a, b in zip(taken, taken[1:])), taken)
+        photo = listed["photos"][0]
+        whole = self.rpc("alarm.photos.image", {"name": photo["name"]})["result"]
+        data = base64.b64decode(whole["data"])
+        self.assertEqual((len(data), whole["size"]), (photo["bytes"], photo["bytes"]))
+        self.assertEqual(data, picture(int.from_bytes(data[2:6], "big")))
+        self.assertEqual(whole["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(os.stat(os.path.join(PHOTO_DIR, photo["name"])).st_mode & 0o777, 0o600)
+        # The end of the alarm ends them and keeps what is there; the camera rests again.
+        self.alarm(None)
+        self.assertTrue(self.wait_until(lambda: self.subscribers == 0), "the picture topic is still subscribed")
+        kept = len(self.photos()["photos"])
+        time.sleep(3.5)
+        self.assertEqual(len(self.photos()["photos"]), kept)
+        before = self.mark()
+        self.assertEqual(self.rpc("alarm.photos.delete", {"alarm": since})["result"], {"removed": kept})
+        self.assertEqual(self.wait_event("ALARM_PHOTOS", before, what="deleted")["alarm"], since)
+        self.assertTrue(self.wait_until(lambda: not os.listdir(PHOTO_DIR)))
+        refused = self.rpc("alarm.photos.image", {"name": photo["name"]})["error"]["data"]
+        self.assertEqual((refused["event"], refused["reason"]), ("ALARM_PHOTO_REFUSED", "PHOTO_GONE"))
+
     def test_6_a_camera_with_webrtc_goes_through_the_stream_server(self):
         before = self.mark()
         msg = Camera()
@@ -497,13 +557,14 @@ class TestCamera(unittest.TestCase):
         msg.name = "Stereo camera"
         msg.process = "stereo"
         msg.kind = Camera.KIND_STEREO
+        msg.position = Camera.POSITION_REAR
         msg.width = 1280
         msg.height = 720
         msg.protocols = [Camera.PROTOCOL_WEBRTC]
         msg.source = "rtsp://127.0.0.1:18849/stereo"
         msg.available = True
         self.cameras_pub.publish(msg)
-        listed = {"id": "stereo", "name": "Stereo camera", "kind": "stereo", "position": None, "width": 1280,
+        listed = {"id": "stereo", "name": "Stereo camera", "kind": "stereo", "position": "rear", "width": 1280,
                   "height": 720, "detections": False, "protocols": ["webrtc"]}
         if not MEDIAMTX:
             changed = self.wait_event("CAMERA_CHANGED", before, camera_id="stereo", reason="NOT_SET_UP")
@@ -531,6 +592,25 @@ class TestCamera(unittest.TestCase):
         # The token that waits holds one place, so one more viewer fits and no third.
         self.stream()
         self.assertEqual(self.refusal()["reason"], "CAMERA_BUSY")
+
+    def shot(self, request, response):
+        type(self).directions = self.directions | {request.direction}
+        response.ok = request.direction == CameraShot.Request.DIRECTION_BEHIND
+        response.source = "stereo"
+        response.jpeg = picture(7)
+        return response
+
+    def test_6b_an_alarm_asks_the_driver_for_a_camera_without_a_picture_topic(self):
+        type(self).directions = frozenset()
+        service = self.unlock_node.create_service(CameraShot, "hw/camera_shot", self.shot)
+        since = int(time.time())
+        self.alarm(3, since)
+        self.assertTrue(self.wait_until(
+            lambda: {"front", "stereo"} == {photo["camera_id"] for photo in self.photos(alarm=since)["photos"]}, 15.0))
+        self.assertEqual(self.directions, {"behind"})
+        self.alarm(None)
+        self.unlock_node.destroy_service(service)
+        self.assertGreaterEqual(self.rpc("alarm.photos.delete")["result"]["removed"], 2)
 
     def test_7_a_node_that_cannot_start_ends_with_code_1(self):
         for port, said in ((MJPEG_PORT, "cannot listen for viewers"), (70000, "mjpeg_port is 0 to 65535")):
