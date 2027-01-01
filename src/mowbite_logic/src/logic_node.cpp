@@ -332,6 +332,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
           blade_height_min_mm_ = msg->blade_height_min_mm;
           blade_height_max_mm_ = msg->blade_height_max_mm;
           rain_sensor_ = msg->rain_sensor;
+          has_buttons_ = msg->button_hold_s > 0;
           TellRainWithoutSensor();
           obstacle_mode_max_ = msg->obstacle_mode_max;
           ApplyObstacleModeLocked();
@@ -627,13 +628,21 @@ void LogicNode::OnButton(const mowbite_msgs::msg::ButtonEvent& msg) {
 void LogicNode::OnMowerButton(Button button, Press press) {
   std::string name;
   CommandOutcome outcome;
+  bool taken;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    name = core_.View().ButtonCommand(button, press);
+    taken = AlarmTakesPress(button, press);
+    name = taken ? "" : core_.View().ButtonCommand(button, press);
     core_.Call<&LogicCore::OnTouched>();
-    if (name.empty()) return;
-    outcome = core_.Call<&LogicCore::Command>(name, json{{"client", kButtonClient}}, NodeProblemLocked(name));
+    if (!name.empty()) {
+      outcome = core_.Call<&LogicCore::Command>(name, json{{"client", kButtonClient}}, NodeProblemLocked(name));
+    }
   }
+  if (taken) {
+    PublishAlarm();
+    Step();
+  }
+  if (name.empty()) return;
   if (outcome.accepted) {
     RCLCPP_INFO(get_logger(), "Button %d press %d: %s", static_cast<int>(button), static_cast<int>(press),
                 name.c_str());
@@ -1323,8 +1332,11 @@ void LogicNode::StartWriter() {
   if (data_dir_.empty()) return;
   writer_ = std::make_unique<mowbite_hold::FileWriter>(
       [this](const std::string& path, const std::string& text, std::string* error) {
-        return path == session_path_ || path == restart_hold_path_ ? mowbite_hold::WriteRecordFile(path, text, error)
-                                                                   : WriteFileSafely(path, text, error);
+        if (path == session_path_ || path == restart_hold_path_) {
+          return mowbite_hold::WriteRecordFile(path, text, error);
+        }
+        return path == alarm_code_path_ ? mowbite_hold::WriteFileOwnerOnly(path, text, error)
+                                        : WriteFileSafely(path, text, error);
       },
       [this](const mowbite_hold::FileWriter::Done& done) { OnWritten(done); });
 }
@@ -1339,6 +1351,7 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   if (done.path == dock_learner_path_) dock_learner_failed_ = !done.ok;
   if (done.path == alarm_path_) alarm_failed_ = !done.ok;
   if (done.path == alarm_settings_path_) alarm_settings_failed_ = !done.ok;
+  if (done.path == alarm_code_path_) alarm_code_failed_ = !done.ok;
   if (done.path == new_defaults_path_) new_defaults_failed_ = !done.ok;
   if (!done.ok && (done.path == session_path_ || done.path == restart_hold_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Restart hold: %s", done.error.c_str());
@@ -1348,7 +1361,8 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "History of docking: %s", done.error.c_str());
   } else if (!done.ok && done.path == dock_learner_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Learned values of docking: %s", done.error.c_str());
-  } else if (!done.ok && (done.path == alarm_path_ || done.path == alarm_settings_path_)) {
+  } else if (!done.ok && (done.path == alarm_path_ || done.path == alarm_settings_path_ ||
+                           done.path == alarm_code_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Alarm: %s", done.error.c_str());
   } else if (!done.ok && done.path == new_defaults_path_) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "New defaults: %s", done.error.c_str());
@@ -1519,6 +1533,8 @@ void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
       {"settings.notice.confirm", {&LogicNode::OnSettingsNoticeConfirm, true}},
       {"alarm.get", {&LogicNode::OnAlarmGet, false}},
       {"alarm.clear", {&LogicNode::OnAlarmClear, true}},
+      {"alarm.raise", {&LogicNode::OnAlarmRaise, true}},
+      {"alarm.code.set", {&LogicNode::OnAlarmCodeSet, true}},
       {"alarm.pause", {&LogicNode::OnAlarmPause, true}},
       {"alarm.settings.get", {&LogicNode::OnAlarmSettingsGet, false}},
       {"alarm.settings.set", {&LogicNode::OnAlarmSettingsSet, true}},

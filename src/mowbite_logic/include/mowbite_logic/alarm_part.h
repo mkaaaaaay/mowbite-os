@@ -33,6 +33,8 @@ const char* AlarmWatchName(AlarmWatch watch);
 // and twice the accuracy outside of the areas. Lifted, turned over or carried about within the garden it stays quiet,
 // and so it does when only the position jumps. kPutDownS at rest inside again forgets that it was moved.
 // none, moved, taken; it stays until alarm.clear or alarm.pause and over a restart (alarm.json of the node).
+// Siren and lights signal from taken, or already from moved, for their seconds; taken begins them anew, and so does a
+// restart off the contacts while it is taken: power held at the mower cuts everything off.
 class AlarmPart {
  public:
   static constexpr double kDockedS = 60;
@@ -51,18 +53,24 @@ class AlarmPart {
 
   // Every tick of the core.
   void Watch(CoreAccess core, double now_s);
+  // alarm.raise of client: taken whatever the settings and the watch, with the signals the user wants. False when it
+  // was taken already, then only the signals begin anew.
+  bool RaiseByUser(CoreAccess core, bool siren, bool light, double now_s, const std::string& client);
   // alarm.clear of client (empty: none): true when there was an alarm; event ALARM with the reason CLEARED.
   bool Clear(CoreAccess core, const std::string& client);
   // alarm.pause of client: ends an alarm like Clear and watches nothing for so many s, 0: watches again at once.
   void Pause(CoreAccess core, double seconds, double now_s, const std::string& client);
   // The settings as the node read them at the start.
   void RestoreSettings(const AlarmSettings& settings) { settings_ = settings; }
+  // Event ALARM_SETTINGS of the code at the buttons: code_set, code_removed, or code_locked for seconds.
+  void TellCode(CoreAccess core, const std::string& what, double seconds, const std::string& client);
   // alarm.settings.set of client, told by ALARM_SETTINGS; switched off it ends an alarm like Clear.
   void SetSettings(CoreAccess core, const AlarmSettings& settings, const std::string& client);
   // Whether it is within the hours of the settings.
   void SetWithinHours(bool within) { within_hours_ = within; }
-  // Whether the speaker of the mower is to sound the siren now: siren_seconds from taken.
+  // Whether the speaker of the mower is to sound the siren now, and its lights are to flash.
   bool siren() const { return siren_until_.has_value(); }
+  bool light() const { return light_until_.has_value(); }
   // alarm.json as the node read it: {state, since}, Why and paused_until; anything else leaves none.
   void Restore(const json& saved);
   AlarmWatch watch() const {
@@ -86,6 +94,10 @@ class AlarmPart {
  private:
   void Moved(CoreAccess core, const Reason& why, double now_s);
   void Raise(CoreAccess core, AlarmState state, const Reason& why, double now_s);
+  void Begin(CoreAccess core, AlarmState state, double now_s);
+  // Siren and lights from now on for their seconds.
+  void Signal(bool siren, bool light, double now_s);
+  void EndSignals();
   bool Paused(CoreFacts core, double now_s);
   void WatchDock(CoreAccess core, double now_s);
   void WatchGarden(CoreAccess core, double now_s, bool idle);
@@ -122,6 +134,9 @@ class AlarmPart {
   // Moved on the station without dock_lift.
   bool moved_unsaid_ = false;
   std::optional<double> siren_until_;
+  std::optional<double> light_until_;
+  // Taken from before a restart: the signals begin anew once the driver tells where the mower is.
+  bool resumes_ = false;
   // The end of the pause: monotonic s, and unix s where the clock was safe or alarm.json had it.
   std::optional<double> paused_until_;
   std::optional<int64_t> paused_wall_;

@@ -41,6 +41,7 @@ add_library(mowbite_logic_core STATIC src/reasons.cpp src/logic_core.cpp src/are
   src/logic_ahead.cpp
   src/logic_obstacle.cpp src/logic_sensors.cpp
   src/station_keep_out.cpp src/logic_manual.cpp src/docking_history.cpp src/logic_alarm.cpp src/alarm_settings.cpp
+  src/alarm_code.cpp
   src/dock_learner.cpp src/inactive_area.cpp src/new_defaults.cpp)
 target_include_directories(mowbite_logic_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -78,7 +79,7 @@ if(BUILD_TESTING)
     test/test_logic_restart.cpp test/test_logic_effects.cpp test/test_direct_route.cpp test/test_logic_run.cpp
     test/test_marker_dock.cpp test/test_logic_marker.cpp test/test_logic_marker_guide.cpp test/test_logic_obstacle.cpp
     test/test_logic_drive_on.cpp test/test_station_keep_out.cpp test/test_logic_manual.cpp
-    test/test_docking_history.cpp test/test_alarm.cpp test/test_alarm_garden.cpp test/test_dock_learner.cpp
+    test/test_docking_history.cpp test/test_alarm.cpp test/test_alarm_garden.cpp test/test_alarm_code.cpp test/test_dock_learner.cpp
     test/test_inactive_area.cpp
     test/test_new_defaults.cpp test/test_logic_continue.cpp
     test/test_logic_unattended.cpp

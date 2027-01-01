@@ -23,6 +23,11 @@ struct AlarmSettings {
   int pause_minutes = 60;
   bool siren = false;
   int siren_seconds = 60;
+  // Siren and lights from moved on, else from taken.
+  bool siren_moved = false;
+  bool light = true;
+  bool light_moved = false;
+  int light_seconds = 600;
   // When it watches; never here is always there.
   mowbite_time::QuietTime hours;
 

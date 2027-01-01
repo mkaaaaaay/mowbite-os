@@ -34,9 +34,14 @@ const char* AlarmWatchName(AlarmWatch watch) {
 }
 
 void AlarmPart::Watch(CoreAccess core, double now_s) {
-  if (siren_until_ && now_s >= *siren_until_) {
-    siren_until_.reset();
+  for (auto* until : {&siren_until_, &light_until_}) {
+    if (!*until || now_s < **until) continue;
+    until->reset();
     ++version_;
+  }
+  if (resumes_ && core.hw().telemetry_ok) {
+    resumes_ = false;
+    if (!core.DockContact()) Signal(settings_.siren, settings_.light, now_s);
   }
   // What began within the hours goes on after them.
   const bool begun = state_ != AlarmState::kNone || moved_unsaid_;
@@ -190,26 +195,51 @@ bool AlarmPart::Taken(CoreFacts core, Reason* why) const {
   return false;
 }
 
-void AlarmPart::Raise(CoreAccess core, AlarmState state, const Reason& why, double now_s) {
+void AlarmPart::Begin(CoreAccess core, AlarmState state, double now_s) {
   // since stays the start of the alarm, also when moved turns into taken.
-  const bool begins = state_ == AlarmState::kNone;
-  state_ = state;
-  if (begins) {
+  if (state_ == AlarmState::kNone) {
     since_.reset();
     if (core.clock_safe()) since_ = static_cast<int64_t>(std::floor(core.clock_offset() + now_s));
   }
-  if (state == AlarmState::kTaken) {
-    moved_unsaid_ = false;
-    if (settings_.siren) siren_until_ = now_s + settings_.siren_seconds;
-  }
+  state_ = state;
+  if (state == AlarmState::kTaken) moved_unsaid_ = false;
+}
+
+void AlarmPart::Raise(CoreAccess core, AlarmState state, const Reason& why, double now_s) {
+  Begin(core, state, now_s);
+  const bool taken = state == AlarmState::kTaken;
+  Signal(settings_.siren && (taken || settings_.siren_moved), settings_.light && (taken || settings_.light_moved),
+         now_s);
   Announce(core, why, "");
+}
+
+void AlarmPart::Signal(bool siren, bool light, double now_s) {
+  if (siren) siren_until_ = now_s + settings_.siren_seconds;
+  if (light) light_until_ = now_s + settings_.light_seconds;
+  if (siren || light) ++version_;
+}
+
+void AlarmPart::EndSignals() {
+  siren_until_.reset();
+  light_until_.reset();
+  resumes_ = false;
+}
+
+bool AlarmPart::RaiseByUser(CoreAccess core, bool siren, bool light, double now_s, const std::string& client) {
+  EndSignals();
+  Signal(siren, light, now_s);
+  ++version_;
+  if (state_ == AlarmState::kTaken) return false;
+  Begin(core, AlarmState::kTaken, now_s);
+  Announce(core, Reason("RAISED", "The user raised the alarm"), client);
+  return true;
 }
 
 bool AlarmPart::Clear(CoreAccess core, const std::string& client) {
   if (state_ == AlarmState::kNone) return false;
   state_ = AlarmState::kNone;
   since_.reset();
-  siren_until_.reset();
+  EndSignals();
   Announce(core, Reason("CLEARED", "The alarm was cleared"), client);
   return true;
 }
@@ -222,12 +252,20 @@ void AlarmPart::SetSettings(CoreAccess core, const AlarmSettings& settings, cons
     if (value != before[key]) changed.push_back(key);
   }
   const bool switched = settings.enabled != settings_.enabled;
+  // What was off all along ends nothing: alarm.raise may have begun it.
+  if (settings_.siren && !settings.siren) siren_until_.reset();
+  if (settings_.light && !settings.light) light_until_.reset();
   settings_ = settings;
-  if (!settings_.enabled) Clear(core, client);
-  if (!settings_.siren) siren_until_.reset();
+  if (switched && !settings_.enabled) Clear(core, client);
   ++version_;
   if (changed.empty()) return;
   Tell(core, {{"what", !switched ? "changed" : settings_.enabled ? "on" : "off"}, {"changed", changed}}, client);
+}
+
+void AlarmPart::TellCode(CoreAccess core, const std::string& what, double seconds, const std::string& client) {
+  json details = {{"what", what}};
+  if (seconds > 0) details["seconds"] = static_cast<int64_t>(seconds);
+  Tell(core, std::move(details), client);
 }
 
 void AlarmPart::Tell(CoreAccess core, json details, const std::string& client) {
@@ -325,6 +363,7 @@ void AlarmPart::Restore(const json& saved) {
     state_ = AlarmState::kMoved;
   } else if (name == "taken") {
     state_ = AlarmState::kTaken;
+    resumes_ = true;
   } else {
     return;
   }

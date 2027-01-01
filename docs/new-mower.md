@@ -238,7 +238,8 @@ only with fresh corrections from the expected source, otherwise `RTK_FLOAT`.
   --steps T8`).
 - **Home, start, and power buttons:** Publish `SHORT` and `HELD` on `hw/button`, emitting `HELD` once at `button_hold_s`
   (shared with `hw/capabilities` from a single platform setting). Multiple nodes may publish to `hw/button`. The logic
-  ignores buttons during `SETUP` and any emergency, and ignores all buttons except `START` held while charging. Where
+  ignores buttons during `SETUP` and any emergency, and ignores all buttons except `START` held while charging; the code
+  of the alarm (below) goes before that. Where
   releasing `POWER` after a long hold cuts hardware power (Tron: 3 s hold), `HELD` fires at `button_hold_s` before power
   is cut; persist any critical state at that point.
 - **Onboard sound (`hw/sound/*`):** A board with its own speaker that plays stored audio files advertises `sound: files`
@@ -821,9 +822,17 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
   both drive wheels. In the garden it only counts as carried off once it was lifted or its wheels turned for 2 s at
   5 rpm or more. Measure that the board tells all three while its motors are off, also when someone pushes the mower. A
   mower without lift sensors is then only noticed by its wheels.
-- **Siren of the alarm:** `mowbite_sound` repeats the 1.2 s sound of the situation `SIREN` at full volume while
-  `logic/alarm` asks for it, with either `output`. Measure how loud it is a few metres away and that the speaker and its
-  amplifier stand 600 s of it.
+- **Siren of the alarm:** `mowbite_sound` repeats the sound of the situation `SIREN` (an upload, or the tone of
+  `sound.siren_tone`) at full volume while `logic/alarm` asks for it, with either `output`. Where the board keeps the
+  sounds (`os_sounds: false`) there is no tone to choose. Measure how loud it is a few metres away and that the speaker
+  and its amplifier stand 600 s of it.
+- **Lights of the alarm:** `mowbite_light` flashes all its lights red and white while `logic/alarm` asks for it, also
+  over the red of an emergency, as lifting the mower raises one. Nothing to do for a mower with `mowbite_light`; without
+  it the alarm has no light. Measure what the lights draw for 600 s.
+- **Code of the alarm at the buttons:** Offered where `button_hold_s` is above 0. The buttons node must publish `SHORT`
+  of `HOME`, `START`, and `POWER` also in an emergency, or nobody can enter the code on a mower that was lifted. `POWER`
+  begins the entry; the code holds it at most three times, so that it never becomes the five presses of the Wi-Fi setup
+  gesture.
 - **Wi-Fi repeater:** A second Wi-Fi interface repeats the home network, configured in `/usr/lib/mowbite/hotspot.conf`
   (`unit`, `iface`, `uplink_wifi`; optional `hot_c`, 40 to 100 °C, default 70; requires a thermal zone). The host
   configures the firewall (`nftables.py`), and the platform unit enforces:

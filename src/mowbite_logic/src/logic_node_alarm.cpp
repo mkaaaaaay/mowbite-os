@@ -31,6 +31,7 @@ void LogicNode::SetUpAlarm() {
 // The alarm from before the restart; a file that cannot be read leaves none.
 void LogicNode::RestoreAlarm() {
   LoadAlarmSettings();
+  LoadAlarmCode();
   if (data_dir_.empty()) return;
   alarm_path_ = data_dir_ + "/" + AlarmPart::kFile;
   std::string text;
@@ -52,7 +53,14 @@ void LogicNode::RestoreAlarm() {
 // settings too. Without the mutex.
 void LogicNode::SaveAlarmIfChanged() {
   if (alarm_settings_failed_.exchange(false)) SaveAlarmSettings();
+  if (alarm_code_failed_.exchange(false)) SaveAlarmCode();
   std::string text;
+  bool shown = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    shown = alarm_code_.Tick(MonotonicSeconds());
+  }
+  if (shown) PublishAlarm();
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const AlarmPart& alarm = core_.View().Alarm();
@@ -67,14 +75,18 @@ void LogicNode::SaveAlarmIfChanged() {
   PublishAlarm();
 }
 
-// {state, since, reason, distance, limit, watch, paused_until, siren, position}: position {lat, lon, accuracy m, t
-// unix s of the pose} only with an alarm, a datum and a pose, else null. Called with the mutex held.
+// {state, since, reason, distance, limit, watch, paused_until, siren, light, code, code_presses, position}: position
+// {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a pose, else null. Called with the mutex
+// held.
 json LogicNode::AlarmJsonLocked() const {
   json out = core_.View().Alarm().ToJson();
   out.update(core_.View().Alarm().Why());
   out["watch"] = AlarmWatchName(core_.View().Alarm().watch());
   out["paused_until"] = core_.View().Alarm().PausedUntil();
   out["siren"] = core_.View().Alarm().siren();
+  out["light"] = core_.View().Alarm().light();
+  out["code"] = alarm_code_.shown().empty() ? json() : json(alarm_code_.shown());
+  out["code_presses"] = alarm_code_.presses();
   out["position"] = nullptr;
   if (core_.View().Alarm().state() == AlarmState::kNone || !frame_ || !alarm_fix_) return out;
   const mowbite_gnss::Geodetic where = frame_->ToGeodetic(alarm_fix_->x, alarm_fix_->y, 0.0);
@@ -124,6 +136,119 @@ void LogicNode::OnAlarmClear(const mowbite_msgs::msg::RpcRequest& request) {
   msg.id = request.id;
   rpc_response_pub_->publish(msg);
   Step();
+}
+
+void LogicNode::OnAlarmRaise(const mowbite_msgs::msg::RpcRequest& request) {
+  json params;
+  if (!ReadMethodParams(request, &params)) return;
+  bool raised;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    raised = core_.Call<&LogicCore::RaiseAlarm>(params.value("siren", true), params.value("light", true),
+                                                MonotonicSeconds(), params.value("client", ""));
+  }
+  RCLCPP_INFO(get_logger(), "alarm.raise: %s", raised ? "the alarm stands" : "its signals begin anew");
+  mowbite_msgs::msg::RpcResponse msg;
+  msg.result = json{{"raised", raised}}.dump();
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
+  Step();
+}
+
+bool LogicNode::AlarmTakesPress(Button button, Press press) {
+  const double now = MonotonicSeconds();
+  const bool rests = core_.View().Rests();
+  switch (alarm_code_.Press(button, press, rests, now)) {
+    case CodePress::kNone:
+      break;
+    case CodePress::kRight:
+      RCLCPP_INFO(get_logger(), "The code at the buttons pauses the alarm");
+      core_.Call<&LogicCore::PauseAlarm>(alarm_settings_.pause_minutes * 60.0, now, kButtonClient);
+      return true;
+    case CodePress::kLocked:
+      RCLCPP_WARN(get_logger(), "Too many wrong codes at the buttons, none is taken for %.0f s", alarm_code_.lock_s());
+      core_.Call<&LogicCore::TellAlarmCode>("code_locked", alarm_code_.lock_s(), kButtonClient);
+      return true;
+    case CodePress::kTaken:
+    case CodePress::kWrong:
+      return true;
+  }
+  // At rest every command of these buttons but the pause sets the mower moving.
+  if (!rests || !alarm_code_.set() || core_.View().Alarm().state() == AlarmState::kNone) return false;
+  const std::string name = core_.View().ButtonCommand(button, press);
+  return !name.empty() && name != "mowing.pause";
+}
+
+// All or nothing. The code is in no answer, event or line of the log.
+void LogicNode::OnAlarmCodeSet(const mowbite_msgs::msg::RpcRequest& request) {
+  using mowbite_msgs::msg::RpcError;
+  json params;
+  if (!ReadMethodParams(request, &params)) return;
+  const auto names = params["code"].get<std::vector<std::string>>();
+  mowbite_msgs::msg::RpcResponse msg;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (core_.View().HoldUntil() > 0) {
+      PublishHoldRefusal(request.id, "The code changes after it");
+      return;
+    }
+    const bool had = alarm_code_.set();
+    const bool buttons = has_buttons_ || names.empty();
+    if (!buttons || !alarm_code_.Set(names)) {
+      PublishRpcError(request.id, RpcError::ERROR_INVALID_PARAMS,
+                      buttons ? "code: 4 to 10 of code_buttons, power at most three times, or [] for none"
+                              : "code: the mower has no buttons",
+                      json{{"field", "code"}, {"reason", buttons ? "value" : "no_buttons"}}.dump());
+      return;
+    }
+    if (had || alarm_code_.set()) {
+      core_.Call<&LogicCore::TellAlarmCode>(alarm_code_.set() ? "code_set" : "code_removed", 0.0,
+                                            params.value("client", ""));
+    }
+    msg.result = json{{"code_set", alarm_code_.set()}}.dump();
+  }
+  SaveAlarmCode();
+  msg.id = request.id;
+  rpc_response_pub_->publish(msg);
+  Step();
+}
+
+void LogicNode::LoadAlarmCode() {
+  if (data_dir_.empty()) return;
+  alarm_code_path_ = data_dir_ + "/" + AlarmCode::kFile;
+  std::string text;
+  std::string error;
+  const mowbite_hold::FileRead read = mowbite_hold::ReadSmallFile(alarm_code_path_, 4096, &text, &error);
+  if (read == mowbite_hold::FileRead::kMissing) return;
+  const json saved = json::parse(text, nullptr, false);
+  std::vector<std::string> names;
+  bool ok = read == mowbite_hold::FileRead::kText && saved.is_object() && saved.contains("code") &&
+            saved["code"].is_array();
+  for (size_t i = 0; ok && i < saved["code"].size(); ++i) {
+    ok = saved["code"][i].is_string();
+    if (ok) names.push_back(saved["code"][i].get<std::string>());
+  }
+  if (!ok || !alarm_code_.Set(names)) {
+    RCLCPP_ERROR(get_logger(), "%s is not valid, the alarm has no code", alarm_code_path_.c_str());
+  }
+}
+
+// In the writer thread. Without the mutex.
+void LogicNode::SaveAlarmCode() {
+  if (alarm_code_path_.empty() || !writer_) return;
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    text = json{{"code", alarm_code_.names()}}.dump() + "\n";
+  }
+  writer_->Submit(alarm_code_path_, std::move(text));
+}
+
+json LogicNode::AlarmSettingsAnswerLocked() const {
+  json out = alarm_settings_.ToJson();
+  out["code_set"] = alarm_code_.set();
+  out["code_buttons"] = has_buttons_ ? json(mowbite_api::AlarmCodeButtons()) : json::array();
+  return out;
 }
 
 void LogicNode::OnAlarmPause(const mowbite_msgs::msg::RpcRequest& request) {
@@ -187,7 +312,7 @@ void LogicNode::OnAlarmSettingsGet(const mowbite_msgs::msg::RpcRequest& request)
   mowbite_msgs::msg::RpcResponse msg;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    msg.result = alarm_settings_.ToJson().dump();
+    msg.result = AlarmSettingsAnswerLocked().dump();
   }
   msg.id = request.id;
   rpc_response_pub_->publish(msg);
@@ -217,7 +342,7 @@ void LogicNode::OnAlarmSettingsSet(const mowbite_msgs::msg::RpcRequest& request)
     core_.Call<&LogicCore::SetAlarmSettings>(changed.ToJson(), params.value("client", ""));
     alarm_clock_.Update(changed.hours);
     SetAlarmHours(alarm_clock_.state());
-    msg.result = changed.ToJson().dump();
+    msg.result = AlarmSettingsAnswerLocked().dump();
   }
   SaveAlarmSettings();
   RCLCPP_INFO(get_logger(), "alarm.settings.set: %s", msg.result.c_str());

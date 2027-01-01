@@ -55,7 +55,7 @@ YARD = [(-0.5, -2.0), (4.0, -2.0), (4.0, 2.0), (-0.5, 2.0)]
 PATCH = [(1.0, -0.5), (2.6, -0.5), (2.6, 0.5), (1.0, 0.5)]
 DOCKED = [-1.0, 0.0, 0.0]
 NO_ALARM = {"state": "none", "since": None, "position": None, "reason": None, "distance": None, "limit": None,
-            "watch": "none", "paused_until": None, "siren": False}
+            "watch": "none", "paused_until": None, "siren": False, "light": False, "code": None, "code_presses": 0}
 
 
 def history():
@@ -546,7 +546,8 @@ class TestDock(Base):
         change = {"hours": {"mode": "always"}, "siren": True, "siren_seconds": 10}
         answer = p.rpc("alarm.settings.set", change)["result"]
         self.assertEqual((answer["siren"], answer["hours"]["mode"]), (True, "always"))
-        self.assertTrue(p.wait(lambda: json.load(open(os.path.join(DATA, "params", "alarm.json"))) == answer, 5))
+        saved = {k: v for k, v in answer.items() if k not in ("code_set", "code_buttons")}
+        self.assertTrue(p.wait(lambda: json.load(open(os.path.join(DATA, "params", "alarm.json"))) == saved, 5))
         self.assertTrue(wait_until(lambda: p.rpc("alarm.get")["result"]["watch"] == "dock", 65, poll=1))
 
     def test_12_an_alarm_when_the_mower_is_carried_off(self):

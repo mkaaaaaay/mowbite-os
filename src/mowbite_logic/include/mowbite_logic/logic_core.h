@@ -131,6 +131,12 @@ class LogicCore {
   // alarm.clear of client (true when there was one).
   void RestoreAlarm(const json& saved);
   bool ClearAlarm(const std::string& client = "");
+  // alarm.raise of a client at now_s (monotonic), with the signals it wants; false when it was taken already.
+  bool RaiseAlarm(bool siren, bool light, double now_s, const std::string& client = "");
+  // The code of the alarm at the buttons, which the node holds: an event ALARM_SETTINGS (AlarmPart::TellCode).
+  void TellAlarmCode(const std::string& what, double seconds, const std::string& client = "");
+  // Whether the mower stands at rest: idle without anything on its way, or mowing paused.
+  bool Rests() const;
   // alarm.pause for seconds, of a client at now_s (monotonic).
   void PauseAlarm(double seconds, double now_s, const std::string& client = "");
   // The saved settings of the alarm, at the start.

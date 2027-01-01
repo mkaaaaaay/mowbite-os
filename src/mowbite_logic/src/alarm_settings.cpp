@@ -9,6 +9,10 @@ namespace {
 constexpr char kAlways[] = "always";
 constexpr char kNever[] = "never";
 
+const char* From(bool moved) {
+  return moved ? "moved" : "taken";
+}
+
 }  // namespace
 
 json AlarmSettings::ToJson() const {
@@ -25,6 +29,10 @@ json AlarmSettings::ToJson() const {
           {"pause_minutes", pause_minutes},
           {"siren", siren},
           {"siren_seconds", siren_seconds},
+          {"siren_from", From(siren_moved)},
+          {"light", light},
+          {"light_from", From(light_moved)},
+          {"light_seconds", light_seconds},
           {"hours", times}};
 }
 
@@ -53,6 +61,10 @@ bool AlarmSettings::Take(const json& change, std::string* field, std::string* re
   taken.pause_minutes = change.value("pause_minutes", pause_minutes);
   taken.siren = change.value("siren", siren);
   taken.siren_seconds = change.value("siren_seconds", siren_seconds);
+  taken.siren_moved = change.value("siren_from", From(siren_moved)) == From(true);
+  taken.light = change.value("light", light);
+  taken.light_moved = change.value("light_from", From(light_moved)) == From(true);
+  taken.light_seconds = change.value("light_seconds", light_seconds);
   *this = taken;
   return true;
 }

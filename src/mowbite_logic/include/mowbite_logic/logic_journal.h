@@ -302,7 +302,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::RemoteCommand, &L::RestoreHomeOnly, &L::OnDockPoseStarted, &L::SetDockContactX,
       &L::SetFirmwareHold, &L::NextAheadStep, &L::OnAheadWay, &L::OnAroundStage, &L::OnTurnWaits,
       &L::OnBladeAreas, &L::SetBlade, &L::PauseAlarm,
-      &L::RestoreAlarmSettings, &L::SetAlarmSettings, &L::SetAlarmHours);
+      &L::RestoreAlarmSettings, &L::SetAlarmSettings, &L::SetAlarmHours, &L::RaiseAlarm,
+      &L::TellAlarmCode);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};
@@ -367,6 +368,10 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
     a.template Args<&L::ClearAlarm>([](const auto& o, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::PauseAlarm>(
         [](const auto& o, double&, double&, std::string& client) { client = o.HideClient(client); });
+    a.template Args<&L::RaiseAlarm>(
+        [](const auto& o, bool&, bool&, double&, std::string& client) { client = o.HideClient(client); });
+    a.template Args<&L::TellAlarmCode>(
+        [](const auto& o, std::string&, double&, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::SetAlarmSettings>(
         [](const auto& o, mowbite_logic::json&, std::string& client) { client = o.HideClient(client); });
     a.template Args<&L::SetHold>([](const auto& o, int64_t& until) {

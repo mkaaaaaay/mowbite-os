@@ -399,6 +399,18 @@ bool LogicCore::ClearAlarm(const std::string& client) {
   return alarm_.Clear(CoreAccess(*this), client);
 }
 
+bool LogicCore::RaiseAlarm(bool siren, bool light, double now_s, const std::string& client) {
+  return alarm_.RaiseByUser(CoreAccess(*this), siren, light, now_s, client);
+}
+
+void LogicCore::TellAlarmCode(const std::string& what, double seconds, const std::string& client) {
+  alarm_.TellCode(CoreAccess(*this), what, seconds, client);
+}
+
+bool LogicCore::Rests() const {
+  return state_ == State::kIdle ? Busy().empty() : state_ == State::kMowing && mowing_.pause() != 0;
+}
+
 void LogicCore::PauseAlarm(double seconds, double now_s, const std::string& client) {
   alarm_.Pause(CoreAccess(*this), seconds, now_s, client);
 }

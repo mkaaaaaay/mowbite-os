@@ -81,6 +81,7 @@
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <tuple>
+#include "mowbite_logic/alarm_code.h"
 #include "mowbite_logic/geometry.h"
 #include "mowbite_logic/inactive_area.h"
 #include "mowbite_logic/logic_config.h"
@@ -288,9 +289,18 @@ class LogicNode : public rclcpp::Node {
   void OnAlarmGet(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmClear(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmPause(const mowbite_msgs::msg::RpcRequest& request);
+  void OnAlarmRaise(const mowbite_msgs::msg::RpcRequest& request);
+  void OnAlarmCodeSet(const mowbite_msgs::msg::RpcRequest& request);
+  // A press that belongs to the code of the alarm, or would start something while one stands that a code can end.
+  // Called with the mutex held.
+  bool AlarmTakesPress(Button button, Press press);
   void OnAlarmSettingsGet(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmSettingsSet(const mowbite_msgs::msg::RpcRequest& request);
+  // The settings with code_set and code_buttons. Called with the mutex held.
+  json AlarmSettingsAnswerLocked() const;
   void LoadAlarmSettings();
+  void LoadAlarmCode();
+  void SaveAlarmCode();
   void SaveAlarmSettings();
   void SetAlarmHours(const mowbite_time::QuietState& state);
   static bool Ours(const mowbite_api::Command& command);
@@ -570,6 +580,11 @@ class LogicNode : public rclcpp::Node {
   AlarmSettings alarm_settings_;
   std::string alarm_settings_path_;
   std::atomic<bool> alarm_settings_failed_{false};
+  // The code at the buttons and alarm_code.json, and whether the mower has such buttons.
+  AlarmCode alarm_code_;
+  std::string alarm_code_path_;
+  std::atomic<bool> alarm_code_failed_{false};
+  bool has_buttons_ = false;
   std::unique_ptr<mowbite_time::QuietSource> alarm_hours_;
   mowbite_time::QuietClock alarm_clock_;
   bool alarm_within_hours_ = true;

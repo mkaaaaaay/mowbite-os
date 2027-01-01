@@ -1,6 +1,7 @@
 """The buttons of the mower in the simulation, sent on hw/button beside the driver: START held starts mowing, START
 short pauses, START held goes on, POWER held pauses, HOME short ends mowing and goes home; each step tells the client
-button, and a press of a button the logic does not take (HOME held) changes nothing.
+button, and a press of a button the logic does not take (HOME held) changes nothing. Before that the code of the alarm
+at the same buttons: it ends and pauses an alarm, and no press of it starts anything.
 
 Run in a sourced workspace: launch_test /ws/src/mowbite_sim/test/test_buttons.py
 """
@@ -33,8 +34,14 @@ GARDEN = {
 }
 
 
+CODE = ["home", "start", "power", "home"]
+CONFIG = os.path.join(WORK, "buttons.yaml")
+with open(CONFIG, "w") as f:
+    f.write("tron_mcu:\n  ros__parameters:\n    button_hold_s: 3.0\n")
+
+
 def generate_test_description():
-    return sim_description(WORK, 18839)
+    return sim_description(WORK, 18839, extra_config=CONFIG)
 
 
 class Probe(SimProbe):
@@ -60,6 +67,14 @@ class Probe(SimProbe):
         msg.press = press
         self.button_pub.publish(msg)
 
+    def enter(self, code):
+        """Power, then the code, each pressed shortly."""
+        buttons = {"home": ButtonEvent.BUTTON_HOME, "start": ButtonEvent.BUTTON_START,
+                   "power": ButtonEvent.BUTTON_POWER}
+        for name in ["power", *code]:
+            self.press(buttons[name], ButtonEvent.PRESS_SHORT)
+            time.sleep(0.3)
+
 
 class TestButtons(unittest.TestCase):
     @classmethod
@@ -82,6 +97,44 @@ class TestButtons(unittest.TestCase):
         self.assertIsNotNone(event, seen)
         self.assertTrue(any(e.get("client") == "button" for e in p.events[since:]), seen)
         return event
+
+    def test_00_the_code_at_the_buttons_ends_the_alarm_and_starts_nothing(self):
+        p = self.probe
+        self.assertTrue(p.wait(lambda: p.robot is not None and p.robot.current_state == "IDLE", 30))
+
+        def buttons():
+            answer = p.rpc("alarm.settings.get")
+            return answer and "result" in answer and answer["result"]["code_buttons"]
+        self.assertTrue(p.wait(buttons, 30), "no buttons for a code")
+        self.assertEqual(p.rpc("alarm.code.set", {"code": ["home"]})["error"]["data"]["field"], "code")
+        self.assertEqual(p.rpc("alarm.code.set", {"code": CODE})["result"], {"code_set": True})
+        self.assertNotIn("code", p.rpc("alarm.settings.get")["result"])
+
+        since = len(p.events)
+        self.assertEqual(p.rpc("alarm.raise", {"siren": False, "client": "test"})["result"], {"raised": True})
+        self.assertIsNotNone(p.event(since, "ALARM", 10, state="taken", reason="RAISED"))
+        alarm = p.rpc("alarm.get")["result"]
+        self.assertEqual((alarm["state"], alarm["siren"], alarm["light"]), ("taken", False, True))
+
+        # While it stands HOME and START set nothing moving, nor does a wrong code end it.
+        p.press(ButtonEvent.BUTTON_START, ButtonEvent.PRESS_HELD)
+        p.enter(["home"] * 4)
+        self.assertEqual(p.rpc("alarm.get")["result"]["code"], "wrong")
+        time.sleep(3.5)
+        alarm = p.rpc("alarm.get")["result"]
+        self.assertEqual((alarm["state"], alarm["code"]), ("taken", None))
+
+        p.enter(CODE)
+        self.assertIsNotNone(p.event(since, "ALARM", 10, state="none"))
+        self.assertIsNotNone(p.event(since, "ALARM_SETTINGS", 10, what="paused", client="button"))
+        alarm = p.rpc("alarm.get")["result"]
+        self.assertEqual((alarm["state"], alarm["light"], alarm["code"]), ("none", False, "right"))
+        self.assertEqual([e for e in p.events[since:] if e["type"] in ("STATE", "START_REFUSED")], [])
+        self.assertEqual(p.robot.current_state, "IDLE")
+        # Without a code the buttons are the old ones again.
+        self.assertEqual(p.rpc("alarm.code.set", {"code": []})["result"], {"code_set": False})
+        self.assertIsNotNone(p.event(since, "ALARM_SETTINGS", 10, what="code_removed"))
+        time.sleep(3.5)
 
     def test_01_the_buttons_start_pause_go_on_and_go_home(self):
         p = self.probe

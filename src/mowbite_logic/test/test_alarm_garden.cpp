@@ -487,6 +487,111 @@ TEST(AlarmSettings, TheSirenSoundsFromTakenForItsTime) {
   EXPECT_TRUE(m.Alarmed());
 }
 
+// Carried out of the areas until it is taken.
+void CarryOff(Garden& m) {
+  m.Stand();
+  m.Lift(true);
+  m.At(Outside(5));
+  m.Run(12);
+  ASSERT_EQ(m.core.Alarm().state(), AlarmState::kTaken);
+}
+
+TEST(AlarmSignals, TheLightsFlashFromTakenForTheirTimeUnlessSwitchedOff) {
+  Garden m;
+  CarryOff(m);
+  EXPECT_TRUE(m.core.Alarm().light());
+  EXPECT_FALSE(m.core.Alarm().siren());
+  m.Run(AlarmSettings().light_seconds - 15);
+  EXPECT_TRUE(m.core.Alarm().light());
+  m.Run(15);
+  EXPECT_FALSE(m.core.Alarm().light());
+  EXPECT_TRUE(m.Alarmed());
+  Garden off;
+  off.core.SetAlarmSettings(With({{"light", false}}));
+  CarryOff(off);
+  EXPECT_FALSE(off.core.Alarm().light());
+  Garden cleared;
+  CarryOff(cleared);
+  cleared.core.ClearAlarm();
+  EXPECT_FALSE(cleared.core.Alarm().light());
+}
+
+TEST(AlarmSignals, FromMovedOnTheStationOnlyWhenTheUserWantsIt) {
+  const auto lifted = [](const json& change) {
+    Mower m;
+    m.core.SetAlarmSettings(With(change));
+    m.Run(AlarmPart::kDockedS + 2);
+    m.hw.emergency_reason = kEmergencyLift;
+    m.Run(3);
+    EXPECT_EQ(m.core.Alarm().state(), AlarmState::kMoved);
+    return std::pair(m.core.Alarm().siren(), m.core.Alarm().light());
+  };
+  EXPECT_EQ(lifted({{"siren", true}}), std::pair(false, false));
+  EXPECT_EQ(lifted({{"siren", true}, {"siren_from", "moved"}}), std::pair(true, false));
+  EXPECT_EQ(lifted({{"siren_from", "moved"}, {"light_from", "moved"}}), std::pair(false, true));
+}
+
+TEST(AlarmSignals, TheUserRaisesItInEveryStateWhateverTheSettings) {
+  Garden m;
+  m.core.SetAlarmSettings(With({{"enabled", false}, {"light", false}}));
+  EXPECT_TRUE(m.core.RaiseAlarm(true, true, m.t, "phone"));
+  EXPECT_EQ(m.core.Alarm().state(), AlarmState::kTaken);
+  EXPECT_EQ(m.Of("ALARM", "reason"), "RAISED");
+  EXPECT_EQ(m.Of("ALARM", "client"), "phone");
+  EXPECT_TRUE(m.core.Alarm().siren() && m.core.Alarm().light());
+  m.Run(3);
+  EXPECT_TRUE(m.core.Alarm().siren());
+  // Another setting leaves its signals alone.
+  m.core.SetAlarmSettings(With({{"enabled", false}, {"light", false}, {"siren_seconds", 30}}));
+  m.Run(1);
+  EXPECT_EQ(m.core.Alarm().state(), AlarmState::kTaken);
+  EXPECT_TRUE(m.core.Alarm().siren() && m.core.Alarm().light());
+  EXPECT_TRUE(m.core.ClearAlarm());
+  EXPECT_FALSE(m.core.Alarm().siren() || m.core.Alarm().light());
+}
+
+TEST(AlarmSignals, RaisedAgainOnlyTheSignalsBeginAnew) {
+  Garden m;
+  CarryOff(m);
+  const int told = m.Count("ALARM");
+  EXPECT_FALSE(m.core.RaiseAlarm(true, false, m.t));
+  EXPECT_TRUE(m.core.Alarm().siren());
+  EXPECT_FALSE(m.core.Alarm().light());
+  EXPECT_EQ(m.core.Alarm().Why()["reason"], "OUTSIDE_AREAS");
+  m.Run(1);
+  EXPECT_EQ(m.Count("ALARM"), told);
+}
+
+TEST(AlarmSignals, ARestartOffTheStationBeginsThemAnew) {
+  const json taken = {{"state", "taken"}, {"since", 1700000000}, {"reason", "OUTSIDE_AREAS"}};
+  Garden off;
+  off.core.SetAlarmSettings(With({{"siren", true}}));
+  off.core.RestoreAlarm(taken);
+  EXPECT_FALSE(off.core.Alarm().siren());
+  off.Run(1);
+  EXPECT_TRUE(off.core.Alarm().siren() && off.core.Alarm().light());
+  // Back on the station nobody needs them, and moved has none.
+  Mower docked;
+  docked.core.SetAlarmSettings(With({{"siren", true}}));
+  docked.core.RestoreAlarm(taken);
+  docked.Run(5);
+  EXPECT_FALSE(docked.core.Alarm().siren() || docked.core.Alarm().light());
+  Garden moved;
+  moved.core.SetAlarmSettings(With({{"siren", true}, {"siren_from", "moved"}}));
+  moved.core.RestoreAlarm({{"state", "moved"}, {"since", 1700000000}});
+  moved.Run(5);
+  EXPECT_FALSE(moved.core.Alarm().siren());
+}
+
+TEST(AlarmSignals, TheEventOfTheCodeNamesWhatAndHowLong) {
+  Garden m;
+  m.core.TellAlarmCode("code_locked", 300, "button");
+  m.Run(1);
+  EXPECT_EQ(m.Of("ALARM_SETTINGS", "what"), "code_locked");
+  EXPECT_EQ(m.Of("ALARM_SETTINGS", "seconds"), 300);
+  EXPECT_EQ(m.Of("ALARM_SETTINGS", "client"), "button");
+}
+
 TEST(AlarmSettings, TheSirenEndsWithTheAlarmOrItsSetting) {
   const std::vector<std::function<void(Garden&)>> ends = {
       [](Garden& m) { m.core.ClearAlarm(); }, [](Garden& m) { m.core.PauseAlarm(600, m.t); },
