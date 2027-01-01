@@ -965,7 +965,8 @@ Field SoundQuiet(bool answer) {
 std::vector<Field> AlarmSettingsAnswer() {
   std::vector<Field> fields = AlarmSettingsFields(true);
   fields.push_back(Bool("code_set", "Whether there is a code (alarm.code.set); the code itself is never told"));
-  fields.push_back(List("code_buttons", "The buttons of this mower for a code, [] without such buttons", Type::kString));
+  fields.push_back(
+      List("code_buttons", "The buttons of this mower for a code, [] without such buttons", Type::kString));
   return fields;
 }
 
@@ -2121,8 +2122,8 @@ const std::vector<Method>& Methods() {
        NotifyAnswer(), ""},
       {"notify.test", "mowbite_net",
        "Sends a test push to the topic, the phones and the chat of Telegram, or to one address; with channel telegram "
-       "to the chat alone; with channel sms a test SMS to the numbers, or to one, in their quiet time too. Goes in the box of a confirmation as well, since an address or number is "
-       "personal",
+       "to the chat alone; with channel sms a test SMS to the numbers, or to one, in their quiet time too. Goes "
+       "in the box of a confirmation as well, since an address or number is personal",
        Object("params", "None for all pushes",
               {Text("channel", "push without", false, {"push", "sms", "telegram"}),
                Text("address", "push: one UnifiedPush address of pushes", false),
@@ -2139,8 +2140,8 @@ const std::vector<Method>& Methods() {
        "A phone's UnifiedPush address; past " + std::to_string(kNotifyMaxPushes) +
            " the oldest goes. With key the phone gets the reports of an alarm: a push {kind: alarm_report, v: 1, box}, "
            "box in base64: 12 bytes nonce, then AES-256-GCM with its tag of 16 bytes at the end, under the key, over "
-           "JSON {alarm, t, state, name, api, lang, position {lat, lon, accuracy, t} or null, picture {url, key, bytes} "
-           "or null}; url has a JPEG sealed the same way under that key, for 3 h on ntfy.sh",
+           "JSON {alarm, t, state, name, api, lang, position {lat, lon, accuracy, t} or null, picture {url, key, "
+           "bytes} or null}; url has a JPEG sealed the same way under that key, for 3 h on ntfy.sh",
        Object("params", "The address",
               {Text("address", "https URL, at most 1000 characters"), ReportKey()}),
        NotifyAnswer(), ""},

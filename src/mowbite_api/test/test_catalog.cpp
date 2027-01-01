@@ -743,11 +743,11 @@ TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
       "schedule.get", "schedule.leftovers", "schedule.log", "schedule.set", "sensors.history", "sensors.list",
       "settings.notice.confirm", "setup.abort", "setup.export", "setup.firmware.export", "setup.get", "setup.image",
       "setup.platforms", "setup.ports", "sound.delete", "sound.list", "sound.login_tone", "sound.play",
-      "sound.set_quiet", "sound.siren_tone", "sound.speaker", "sound.stop", "sound.test", "sound.upload", "sound.volume", "stats.get",
-      "stats.part_done", "stats.part_due", "stats.stops", "stats.stops.delete", "system.api", "system.hold",
-      "system.info", "system.stats", "talk.start", "talk.stop", "undocking.abort", "update.abort", "update.check",
-      "update.news", "update.rollback", "update.set_auto", "update.set_channel", "update.start",
-      "update.start_all", "update.status",
+      "sound.set_quiet", "sound.siren_tone", "sound.speaker", "sound.stop", "sound.test", "sound.upload",
+      "sound.volume", "stats.get", "stats.part_done", "stats.part_due", "stats.stops", "stats.stops.delete",
+      "system.api", "system.hold", "system.info", "system.stats", "talk.start", "talk.stop",
+      "undocking.abort", "update.abort", "update.check", "update.news", "update.rollback", "update.set_auto",
+      "update.set_channel", "update.start", "update.start_all", "update.status",
       "vision.obstacles.clear", "vision.obstacles.image", "vision.obstacles.label", "vision.obstacles.list",
   };
   int closed = 0;

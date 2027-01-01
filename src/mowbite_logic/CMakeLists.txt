@@ -79,8 +79,8 @@ if(BUILD_TESTING)
     test/test_logic_restart.cpp test/test_logic_effects.cpp test/test_direct_route.cpp test/test_logic_run.cpp
     test/test_marker_dock.cpp test/test_logic_marker.cpp test/test_logic_marker_guide.cpp test/test_logic_obstacle.cpp
     test/test_logic_drive_on.cpp test/test_station_keep_out.cpp test/test_logic_manual.cpp
-    test/test_docking_history.cpp test/test_alarm.cpp test/test_alarm_garden.cpp test/test_alarm_code.cpp test/test_dock_learner.cpp
-    test/test_inactive_area.cpp
+    test/test_docking_history.cpp test/test_alarm.cpp test/test_alarm_garden.cpp test/test_alarm_code.cpp
+    test/test_dock_learner.cpp test/test_inactive_area.cpp
     test/test_new_defaults.cpp test/test_logic_continue.cpp
     test/test_logic_unattended.cpp
     test/test_logic_remote.cpp test/test_logic_leave.cpp test/test_blade_load.cpp TIMEOUT 300)
