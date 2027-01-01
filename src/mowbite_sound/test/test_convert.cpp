@@ -4,7 +4,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <set>
+#include <vector>
 
+#include "mowbite_api/catalog.h"
 #include "mowbite_sound/convert.h"
 #include "mowbite_sound/wav.h"
 #include "temp_dir.h"
@@ -137,6 +140,27 @@ TEST(Wav, TheSirenIsLoudAndGoesOnWithoutAClick) {
   // The sample before the first of the next time is as far below zero as the one after it is above.
   EXPECT_EQ(siren->samples.front(), 0);
   EXPECT_NEAR(siren->samples.back(), -siren->samples[1], 50);
+}
+
+TEST(Wav, EveryToneOfTheSirenIsLoudAnotherOneAndGoesOnWithoutAClick) {
+  std::set<std::vector<int16_t>> tones;
+  for (const auto& name : mowbite_api::SirenTones()) {
+    const Wav tone = SirenTone(name);
+    EXPECT_GE(tone.Seconds(), kMinSeconds) << name;
+    int peak = 0;
+    for (const int16_t sample : tone.samples) peak = std::max(peak, std::abs(static_cast<int>(sample)));
+    EXPECT_GT(peak, 29000) << name;
+    EXPECT_EQ(tone.samples.front(), 0) << name;
+    // The step back to its start is no larger than the largest one within it.
+    int step = 0;
+    for (size_t i = 1; i < tone.samples.size(); ++i) {
+      step = std::max(step, std::abs(tone.samples[i] - tone.samples[i - 1]));
+    }
+    EXPECT_LE(std::abs(static_cast<int>(tone.samples.back())), step) << name;
+    tones.insert(tone.samples);
+  }
+  EXPECT_EQ(tones.size(), mowbite_api::SirenTones().size());
+  EXPECT_EQ(SirenTone("").samples, SirenTone(mowbite_api::SirenTones().front()).samples);
 }
 
 TEST(Wav, TheSoundOfTheOsIsShortAndSoft) {

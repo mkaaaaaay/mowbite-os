@@ -32,8 +32,12 @@ struct Wav {
 // The tone of an alarm without a file that can be played: three short beeps.
 Wav AlarmTone();
 
-// The sound the OS makes itself for a situation the vendor has no announcement for, nullopt for the others.
-std::optional<Wav> OsSound(const std::string& situation);
+// One round of a tone of SirenTones() (mowbite_api), played again and again; the first one for any other name.
+Wav SirenTone(const std::string& tone);
+
+// The sound the OS makes itself for a situation the vendor has no announcement for, nullopt for the others; siren_tone
+// is the one of SIREN.
+std::optional<Wav> OsSound(const std::string& situation, const std::string& siren_tone = "");
 
 // A RIFF WAVE file of 16-bit PCM, one channel.
 std::string EncodeWav(const Wav& wav);

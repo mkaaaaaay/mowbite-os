@@ -1064,10 +1064,40 @@ TEST(SoundUpload, TheSoundOfTheOsPlaysWhereTheVendorHasNoneAndComesBackAfterAnUp
   EXPECT_EQ(ReadAll(f.dir.path + "/os/BACKWARDS_START.wav"), wav);
 }
 
+TEST(SoundUpload, TheUserChoosesTheToneOfTheSiren) {
+  UploadFixture f;
+  ASSERT_EQ(f.service->MakeOsSounds(), "");
+  const auto tone = [](SoundService& service) { return service.Call("sound.list", {}, 0)->result["siren_tone"]; };
+  EXPECT_EQ(tone(*f.service), "siren");
+  const Json before = f.List("SIREN");
+  const auto answer = f.service->Call("sound.siren_tone", {{"tone", "horn"}}, 0);
+  ASSERT_TRUE(answer && answer->ok);
+  EXPECT_EQ(answer->result["siren_tone"], "horn");
+  const Json after = f.List("SIREN");
+  EXPECT_NE(after["sha256"], before["sha256"]);
+  EXPECT_DOUBLE_EQ(after["seconds"].get<double>(), answer->result["seconds"].get<double>());
+  // The same after a restart; another name changes nothing, nor does one while an update holds the mower.
+  SoundService again(f.config, &f.sink);
+  EXPECT_EQ(again.Load(), "");
+  ASSERT_EQ(again.MakeOsSounds(), "");
+  EXPECT_EQ(tone(again), "horn");
+  EXPECT_EQ(again.Call("sound.siren_tone", {{"tone", "loud"}}, 0)->code, mowbite_bridge::kInvalidParams);
+  again.SetHold(1);
+  EXPECT_FALSE(again.Call("sound.siren_tone", {{"tone", "beeps"}}, 0)->ok);
+  EXPECT_EQ(tone(again), "horn");
+  // An own sound goes before it until it is deleted.
+  ASSERT_TRUE(f.Upload("SIREN", Sound(2)).ok);
+  EXPECT_EQ(f.List("SIREN")["source"], "upload");
+  ASSERT_TRUE(f.service->Call("sound.delete", {{"situation", "SIREN"}}, 0)->ok);
+  EXPECT_EQ(f.List("SIREN")["sha256"], after["sha256"]);
+}
+
 TEST(SoundUpload, AMowerThatNeverMeetsTheSituationsHasNoSoundOfTheOs) {
   UploadFixture f;
   f.config.os_sounds = false;
   SoundService service(f.config, &f.sink);
+  EXPECT_EQ(service.Call("sound.list", {}, 0)->result["siren_tone"], Json());
+  EXPECT_EQ(service.Call("sound.siren_tone", {{"tone", "horn"}}, 0)->data["reason"], "NO_FILE");
   EXPECT_EQ(service.MakeOsSounds(), "");
   EXPECT_FALSE(fs::exists(f.dir.path + "/os"));
   EXPECT_EQ(service.Call("sound.play", {{"situation", "BACKWARDS_START"}}, 0)->data["reason"], "NO_FILE");

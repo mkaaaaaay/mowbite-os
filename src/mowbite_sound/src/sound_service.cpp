@@ -30,6 +30,8 @@ constexpr char kRefused[] = "SOUND_REFUSED";
 constexpr char kUploadFolder[] = "upload";
 constexpr char kOsFolder[] = "os";
 constexpr char kTestMethod[] = "sound.test";
+constexpr char kSirenMethod[] = "sound.siren_tone";
+constexpr char kSiren[] = "SIREN";
 constexpr char kSpeakerMethod[] = "sound.speaker";
 constexpr char kLoginToneMethod[] = "sound.login_tone";
 // Parts of kMaxPartBytes that hold the largest MP3.
@@ -182,6 +184,11 @@ bool IsSituation(const std::string& name) {
   return std::any_of(all.begin(), all.end(), [&](const auto& situation) { return situation.name == name; });
 }
 
+bool IsSirenTone(const Json& tone) {
+  const auto& all = mowbite_api::SirenTones();
+  return tone.is_string() && std::find(all.begin(), all.end(), tone.get<std::string>()) != all.end();
+}
+
 std::string SoundPath(const std::string& dir, const std::string& situation, const char* extension) {
   return dir + "/" + situation + extension;
 }
@@ -252,7 +259,8 @@ UploadResult FinishUpload(const UploadJob& job, const Convert& convert) {
 }
 
 SoundService::SoundService(SoundConfig config, Sink* sink)
-    : config_(std::move(config)), sink_(sink), volume_(config_.volume), talk_(config_.talk) {
+    : config_(std::move(config)), sink_(sink), volume_(config_.volume), talk_(config_.talk),
+      siren_tone_(mowbite_api::SirenTones().front()) {
   for (const auto& method : Methods()) {
     if (config_.ask_speaker || (method != kTestMethod && method != kSpeakerMethod && method != kLoginToneMethod)) {
       offered_.push_back(method);
@@ -269,6 +277,7 @@ std::string SoundService::Load() {
   speaker_.reset();
   board_quiet_ = false;
   quiet_ = SoundQuiet{};
+  siren_tone_ = mowbite_api::SirenTones().front();
   const std::string problem = LoadStore();
   std::error_code error;
   if (!problem.empty()) {
@@ -333,6 +342,8 @@ std::string SoundService::LoadStore() {
   }
   const Json board_quiet = parsed.value("board_quiet", Json(false));
   if (!board_quiet.is_boolean()) return path + ": board_quiet is true or false";
+  const Json tone = parsed.value("siren_tone", Json(mowbite_api::SirenTones().front()));
+  if (!IsSirenTone(tone)) return path + ": siren_tone is not known";
   SoundQuiet quiet;
   if (parsed.contains("quiet")) {
     mowbite_time::QuietProblem problem;
@@ -347,6 +358,7 @@ std::string SoundService::LoadStore() {
   speaker_ = speaker;
   board_quiet_ = board_quiet.get<bool>();
   quiet_ = quiet;
+  siren_tone_ = tone.get<std::string>();
   return "";
 }
 
@@ -363,18 +375,38 @@ std::string SoundService::MakeOsSounds() {
   fs::create_directories(dir, made);
   std::string problems;
   for (const auto& situation : mowbite_api::SoundSituations()) {
-    const std::optional<Wav> wav = OsSound(situation.name);
+    const std::optional<Wav> wav = OsSound(situation.name, siren_tone_);
     if (!wav) continue;
-    const std::string bytes = EncodeWav(*wav);
-    std::string error;
-    if (!mowbite_hold::WriteFileAtomic(SoundPath(dir, situation.name, ".wav"), bytes, &error)) {
-      problems += (problems.empty() ? "" : "; ") + situation.name + ": " + error;
-      continue;
-    }
-    os_[situation.name] = {"os", "", static_cast<int64_t>(bytes.size()), mowbite_map::Sha256Hex(bytes),
-                           wav->Seconds()};
+    const std::string error = MakeOsSound(situation.name, *wav);
+    if (!error.empty()) problems += (problems.empty() ? "" : "; ") + situation.name + ": " + error;
   }
   return problems;
+}
+
+std::string SoundService::MakeOsSound(const std::string& situation, const Wav& wav) {
+  const std::string bytes = EncodeWav(wav);
+  std::string error;
+  if (!mowbite_hold::WriteFileAtomic(SoundPath(OsDir(), situation, ".wav"), bytes, &error)) return error;
+  os_[situation] = {"os", "", static_cast<int64_t>(bytes.size()), mowbite_map::Sha256Hex(bytes), wav.Seconds()};
+  return "";
+}
+
+RpcOutcome SoundService::SetSirenTone(const Json& params) {
+  const Json tone = params.is_object() ? params.value("tone", Json()) : Json();
+  if (!IsSirenTone(tone)) return Invalid("params are {\"tone\": a tone of the OS for SIREN}");
+  if (!config_.os_sounds) return Refuse("NO_FILE", "The siren is the tone of the board of this mower");
+  if (hold_until_ > 0) return RefuseInHold("The siren changes");
+  const std::string before = siren_tone_;
+  siren_tone_ = tone.get<std::string>();
+  const Wav wav = SirenTone(siren_tone_);
+  std::string error = Save();
+  if (error.empty()) error = MakeOsSound(kSiren, wav);
+  if (!error.empty()) {
+    siren_tone_ = before;
+    Save();
+    return Internal(error);
+  }
+  return Ok(Json{{"siren_tone", siren_tone_}, {"seconds", wav.Seconds()}});
 }
 
 std::string SoundService::Save() {
@@ -384,7 +416,7 @@ std::string SoundService::Save() {
   for (const auto& [name, file] : uploads_) uploads[name] = ToJson(file);
   Json store = {{"schema", kStoreSchema}, {"volume", volume_}, {"talk", talk_},
                 {"situations", situations}, {"uploads", uploads},
-                {"quiet", QuietToJson(quiet_)}};
+                {"quiet", QuietToJson(quiet_)}, {"siren_tone", siren_tone_}};
   if (speaker_) store["speaker"] = SpeakerText(speaker_);
   if (board_quiet_) store["board_quiet"] = true;
   std::string error;
@@ -395,7 +427,7 @@ std::string SoundService::Save() {
 const std::vector<std::string>& SoundService::Methods() {
   static const std::vector<std::string> methods = {"sound.list",   "sound.play",      "sound.stop",
                                                    "sound.volume", "sound.upload",    "sound.delete",
-                                                   "sound.set_quiet", kTestMethod, kSpeakerMethod,
+                                                   "sound.set_quiet", kSirenMethod, kTestMethod, kSpeakerMethod,
                                                    kLoginToneMethod};
   return methods;
 }
@@ -412,6 +444,7 @@ std::optional<RpcOutcome> SoundService::Call(const std::string& method, const Js
   if (method == "sound.upload") return ReceivePart(params, now);
   if (method == "sound.delete") return Delete(params);
   if (method == "sound.set_quiet") return SetQuiet(params);
+  if (method == kSirenMethod) return SetSirenTone(params);
   return std::nullopt;
 }
 
@@ -673,6 +706,7 @@ RpcOutcome SoundService::List() const {
   }
   Json result{{"situations", situations},
               {"volume", volume_},
+              {"siren_tone", config_.os_sounds ? Json(siren_tone_) : Json()},
               {"speaker", config_.ask_speaker ? Json(SpeakerText(speaker_)) : Json()},
               {"board_sounds", BoardSounds()},
               {"quiet", QuietToJson(quiet_)}};

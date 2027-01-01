@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "mowbite_bridge/rpc_outcome.h"
+#include "mowbite_sound/wav.h"
 #include "mowbite_time/quiet.h"
 
 namespace mowbite_sound {
@@ -273,6 +274,9 @@ class SoundService {
   RpcOutcome Stop();
   RpcOutcome Volume(const Json& params);
   RpcOutcome SetQuiet(const Json& params);
+  RpcOutcome SetSirenTone(const Json& params);
+  // <dir>/os/<situation>.wav and its entry in os_; "" or why not.
+  std::string MakeOsSound(const std::string& situation, const Wav& wav);
   RpcOutcome Test();
   RpcOutcome LoginTone(const Json& params);
   RpcOutcome SetSpeaker(const Json& params);
@@ -298,6 +302,8 @@ class SoundService {
   // The board holds the definitions that keep its firmware quiet, as its driver told last; stored.
   bool board_quiet_ = false;
   SoundQuiet quiet_;
+  // One of SirenTones() (mowbite_api).
+  std::string siren_tone_;
   mowbite_time::QuietClock quiet_clock_;
   int64_t hold_until_ = 0;
   Emergency driver_;

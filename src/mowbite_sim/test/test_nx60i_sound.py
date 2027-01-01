@@ -44,7 +44,7 @@ DATUM = (52.0, 9.0, 80.0)
 # The board's folder of the OS's sounds (BoardSoundConfig.dir of xcore_driver).
 BOARD_DIR = "/mb/"
 SOUND_METHODS = ("sound.list", "sound.play", "sound.stop", "sound.volume", "sound.upload", "sound.delete",
-                 "sound.set_quiet", "sound.test", "sound.speaker", "sound.login_tone")
+                 "sound.set_quiet", "sound.test", "sound.speaker", "sound.login_tone", "sound.siren_tone")
 
 write_json(FLAGS, {"gps_fix": "fix"})
 

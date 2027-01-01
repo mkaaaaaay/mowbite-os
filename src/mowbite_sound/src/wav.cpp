@@ -63,27 +63,54 @@ Wav BackwardsTone() {
   return wav;
 }
 
-// Up and down between two pitches, its end at its start: played again and again one sound.
-Wav SirenTone() {
-  constexpr uint32_t kRate = 16000;
-  constexpr double kSeconds = 1.2, kLow = 1200.0, kHigh = 2800.0, kLevel = 30000.0;
-  const auto length = static_cast<uint32_t>(kSeconds * kRate);
+constexpr uint32_t kSirenRate = 16000;
+constexpr double kSirenLevel = 30000.0;
+
+// seconds of a tone whose pitch and share of kSirenLevel follow the time (s), its phase going on over every change. A
+// share over 1 is cut off at it, which sounds rough and loud.
+template <typename Pitch, typename Level>
+Wav Tone(double seconds, Pitch pitch, Level level) {
+  const auto length = static_cast<uint32_t>(seconds * kSirenRate);
   Wav wav;
-  wav.rate = kRate;
+  wav.rate = kSirenRate;
   double phase = 0;
   for (uint32_t i = 0; i < length; ++i) {
-    wav.samples.push_back(static_cast<int16_t>(kLevel * std::sin(phase)));
-    const double share = 0.5 - 0.5 * std::cos(2.0 * M_PI * i / length);
-    phase += 2.0 * M_PI * (kLow + (kHigh - kLow) * share) / kRate;
+    const double t = static_cast<double>(i) / kSirenRate;
+    wav.samples.push_back(static_cast<int16_t>(kSirenLevel * std::clamp(level(t) * std::sin(phase), -1.0, 1.0)));
+    phase += 2.0 * M_PI * pitch(t) / kSirenRate;
   }
   return wav;
 }
 
+// 1 from begin to end, faded over 5 ms at both.
+double Between(double t, double begin, double end) {
+  return std::clamp(std::min(t - begin, end - t) / 0.005, 0.0, 1.0);
+}
+
 }  // namespace
 
-std::optional<Wav> OsSound(const std::string& situation) {
+Wav SirenTone(const std::string& tone) {
+  if (tone == "two_tone") {
+    return Tone(1.0, [](double t) { return t < 0.5 ? 2400.0 : 1800.0; }, [](double) { return 1.0; });
+  }
+  if (tone == "beeps") {
+    return Tone(0.5, [](double) { return 2800.0; }, [](double t) {
+      return Between(t, 0.0, 0.1) + Between(t, 0.15, 0.25);
+    });
+  }
+  if (tone == "horn") {
+    return Tone(1.2, [](double) { return 500.0; }, [](double t) { return 4.0 * Between(t, 0.0, 0.8); });
+  }
+  // Up and down between two pitches, its end at its start: played again and again one sound.
+  constexpr double kSeconds = 1.2, kLow = 1200.0, kHigh = 2800.0;
+  return Tone(kSeconds, [](double t) {
+    return kLow + (kHigh - kLow) * (0.5 - 0.5 * std::cos(2.0 * M_PI * t / kSeconds));
+  }, [](double) { return 1.0; });
+}
+
+std::optional<Wav> OsSound(const std::string& situation, const std::string& siren_tone) {
   if (situation == "BACKWARDS_START") return BackwardsTone();
-  if (situation == "SIREN") return SirenTone();
+  if (situation == "SIREN") return SirenTone(siren_tone);
   return std::nullopt;
 }
 
