@@ -510,6 +510,11 @@ TEST(AlarmSignals, TheLightsFlashFromTakenForTheirTimeUnlessSwitchedOff) {
   off.core.SetAlarmSettings(With({{"light", false}}));
   CarryOff(off);
   EXPECT_FALSE(off.core.Alarm().light());
+  Garden later;
+  CarryOff(later);
+  later.core.SetAlarmSettings(With({{"light", false}}));
+  EXPECT_FALSE(later.core.Alarm().light());
+  EXPECT_TRUE(later.Alarmed());
   Garden cleared;
   CarryOff(cleared);
   cleared.core.ClearAlarm();
