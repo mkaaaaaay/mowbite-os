@@ -1,5 +1,6 @@
 """Helpers of the tests of mowbite-host and mowbite-update: keys and signatures, a free port, a private mosquitto."""
 import os
+import random
 import socket
 import subprocess
 import time
@@ -24,10 +25,16 @@ def sign(path, key, namespace):
                    capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
 
 
+# Below the ports the kernel hands to connections: one of those could be taken again before the test uses it.
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    while True:
+        port = random.randrange(10000, 32000)
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
 
 
 # A mosquitto on 127.0.0.1:port with its configuration in folder, once it takes connections.

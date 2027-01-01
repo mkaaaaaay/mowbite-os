@@ -784,14 +784,15 @@ class BrokerBase(Base):
         self.process = subprocess.Popen(["mosquitto", "-c", self.paths.mosquitto_conf], stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL)
         self.run.process = self.process
-        deadline = time.time() + 5
+        deadline = time.time() + 15
         import socket
-        while time.time() < deadline:
+        while time.time() < deadline and self.process.poll() is None:
             try:
                 socket.create_connection(("127.0.0.1", self.outer), 0.2).close()
                 return
             except OSError:
                 time.sleep(0.05)
+        self.fail(f"the broker does not run: exit code {self.process.poll()}")
 
     def connect(self, port, user=None, password=None, client_id=None, subscribe=()):
         got = []
