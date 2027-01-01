@@ -1723,13 +1723,13 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
         {},
         {{"de",
           {"Foto nicht mehr da",
-           "Der Mäher hat dieses Foto nicht mehr. Er behält nur die neuesten Notaus-Fotos für eine begrenzte Zeit, "
-           "und mit dem Ausschalten der Notaus-Fotos löscht er alle.",
+           "Der Mäher hat dieses Foto nicht mehr. Er behält Fotos nur für eine begrenzte Zeit und löscht die ältesten, "
+           "wenn der Platz dafür voll ist.",
            "Nichts zu tun."}},
          {"en",
           {"Photo gone",
-           "The mower no longer has this photo. It keeps only the latest emergency photos for a limited time, and "
-           "switching emergency photos off deletes them all.",
+           "The mower no longer has this photo. It only keeps photos for a limited time and deletes the oldest ones "
+           "when their space is full.",
            "Nothing to do."}}}}},
       {"PLANNER_DATA",
        {"The planner of the bundle keeps its files in another version than the OS installed reads",

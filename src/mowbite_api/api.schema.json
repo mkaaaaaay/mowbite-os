@@ -39861,12 +39861,12 @@
         "texts": {
           "de": {
             "fix": "Nichts zu tun.",
-            "help": "Der Mäher hat dieses Foto nicht mehr. Er behält nur die neuesten Notaus-Fotos für eine begrenzte Zeit, und mit dem Ausschalten der Notaus-Fotos löscht er alle.",
+            "help": "Der Mäher hat dieses Foto nicht mehr. Er behält Fotos nur für eine begrenzte Zeit und löscht die ältesten, wenn der Platz dafür voll ist.",
             "name": "Foto nicht mehr da"
           },
           "en": {
             "fix": "Nothing to do.",
-            "help": "The mower no longer has this photo. It keeps only the latest emergency photos for a limited time, and switching emergency photos off deletes them all.",
+            "help": "The mower no longer has this photo. It only keeps photos for a limited time and deletes the oldest ones when their space is full.",
             "name": "Photo gone"
           }
         }
@@ -42266,12 +42266,12 @@
         "texts": {
           "de": {
             "fix": "Nichts zu tun.",
-            "help": "Der Mäher hat dieses Foto nicht mehr. Er behält nur die neuesten Notaus-Fotos für eine begrenzte Zeit, und mit dem Ausschalten der Notaus-Fotos löscht er alle.",
+            "help": "Der Mäher hat dieses Foto nicht mehr. Er behält Fotos nur für eine begrenzte Zeit und löscht die ältesten, wenn der Platz dafür voll ist.",
             "name": "Foto nicht mehr da"
           },
           "en": {
             "fix": "Nothing to do.",
-            "help": "The mower no longer has this photo. It keeps only the latest emergency photos for a limited time, and switching emergency photos off deletes them all.",
+            "help": "The mower no longer has this photo. It only keeps photos for a limited time and deletes the oldest ones when their space is full.",
             "name": "Photo gone"
           }
         }
