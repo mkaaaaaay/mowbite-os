@@ -14,7 +14,8 @@ import time
 import unittest
 
 import rclpy
-from mowbite_msgs.msg import ButtonEvent, MapStatus, MqttPublish, RobotPose, RobotState
+from mowbite_msgs.msg import (ButtonEvent, MapStatus, MqttPublish, RobotPose, RobotState, RpcError, RpcRequest,
+                              RpcResponse)
 from mowbite_msgs.srv import ReplaceMap, SetPose
 from std_msgs.msg import String
 
@@ -33,15 +34,11 @@ GARDEN = {
     "docking_stations": [],
 }
 
-
 CODE = ["home", "start", "power", "home"]
-CONFIG = os.path.join(WORK, "buttons.yaml")
-with open(CONFIG, "w") as f:
-    f.write("tron_mcu:\n  ros__parameters:\n    button_hold_s: 3.0\n")
 
 
 def generate_test_description():
-    return sim_description(WORK, 18839, extra_config=CONFIG)
+    return sim_description(WORK, 18839)
 
 
 class Probe(SimProbe):
@@ -57,6 +54,9 @@ class Probe(SimProbe):
         self.replace_map = self.node.create_client(ReplaceMap, "map/replace")
         self.set_pose = self.node.create_client(SetPose, "localization/set_pose")
         self.action_pub = self.node.create_publisher(String, "bridge/action", 10)
+        self.rpc_pub = self.node.create_publisher(RpcRequest, "bridge/rpc/request", 10)
+        self.node.create_subscription(RpcResponse, "bridge/rpc/response", self._response, 10)
+        self.node.create_subscription(RpcError, "bridge/rpc/error", self._error, 10)
         self.button_pub = self.node.create_publisher(ButtonEvent, "hw/button", 10)
         self.start()
 
