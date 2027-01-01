@@ -36,6 +36,7 @@
 #include "mowbite_camera/alarm_photos.h"
 #include "mowbite_camera/camera_service.h"
 #include "mowbite_camera/http_server.h"
+#include "mowbite_camera/report_picture.h"
 #include "mowbite_camera/stream_config.h"
 #include "mowbite_camera/stream_server.h"
 #include "mowbite_camera/stream_supervisor.h"
@@ -120,7 +121,8 @@ CameraEntry ToEntry(const mowbite_msgs::msg::Camera& msg) {
 // through the bridge, CAMERA_CHANGED, and the pictures of camera/<id>/jpeg over HTTP to the viewers that hold a place.
 // The HTTP server has a thread of its own, so a slow viewer never holds up the node. Cameras with webrtc go through a
 // stream server, a child process this node starts, configures and answers when it asks who may watch. The photos of an
-// alarm (AlarmPhotos) come from the same picture topics, those of a camera without one from hw/camera_shot.
+// alarm (AlarmPhotos) come from the same picture topics, those of a camera without one from hw/camera_shot; for its
+// reports the newest of them go side by side to camera/alarm_report.
 class CameraNode : public rclcpp::Node {
  public:
   explicit CameraNode(const rclcpp::NodeOptions& options) : rclcpp::Node("mowbite_camera", options) {
@@ -182,6 +184,7 @@ class CameraNode : public rclcpp::Node {
         [this](const std::string& path, std::string bytes) { photo_writer_->Submit(path, std::move(bytes)); });
     alarm_photos_->Load(WallSeconds());
     shot_client_ = create_client<mowbite_msgs::srv::CameraShot>("hw/camera_shot");
+    report_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>("camera/alarm_report", 1);
 
     publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
     cameras_sub_ = create_subscription<mowbite_msgs::msg::Camera>(
@@ -207,6 +210,7 @@ class CameraNode : public rclcpp::Node {
                              ? alarm["state"].get<std::string>()
                              : "";
           alarm_photos_->OnAlarm(alarm, WallSeconds());
+          report_pictures_.OnAlarm(alarm);
           OnCellular();
         });
     if (!config.talk_path.empty()) OfferTalk();
@@ -395,6 +399,7 @@ class CameraNode : public rclcpp::Node {
   void OnFast() {
     SendUnlocks();
     TakePhotos();
+    TellReport();
     Apply();
     if (!pending_events_.empty() && publish_pub_->get_subscription_count() > 0) {
       for (const auto& [type, details] : pending_events_) {
@@ -433,10 +438,35 @@ class CameraNode : public rclcpp::Node {
       shot_client_->async_send_request(request, [this, id = camera.id](rclcpp::Client<Shot>::SharedFuture future) {
         const auto shot = future.get();
         if (!shot->ok || shot->source != id) return;
-        alarm_photos_->OnPicture(id, std::string(shot->jpeg.begin(), shot->jpeg.end()), SteadySeconds(),
-                                 WallSeconds());
+        OnAlarmPicture(id, std::string(shot->jpeg.begin(), shot->jpeg.end()));
       });
     }
+  }
+
+  void OnAlarmPicture(const std::string& camera_id, std::string jpeg) {
+    report_pictures_.OnPicture(camera_id, jpeg, SteadySeconds());
+    alarm_photos_->OnPicture(camera_id, std::move(jpeg), SteadySeconds(), WallSeconds());
+  }
+
+  // The picture of the next report of an alarm, once it is due.
+  void TellReport() {
+    std::vector<std::string> cameras;
+    for (const CameraEntry& camera : service_->Cameras()) {
+      if (camera.available) cameras.push_back(camera.id);
+    }
+    const std::vector<std::string> jpegs = report_pictures_.Take(cameras, SteadySeconds());
+    if (jpegs.empty()) return;
+    std::string error;
+    const std::optional<std::string> picture = SideBySide(jpegs, &error);
+    if (!picture) {
+      RCLCPP_WARN(get_logger(), "No picture for the report of the alarm: %s", error.c_str());
+      return;
+    }
+    sensor_msgs::msg::CompressedImage msg;
+    msg.header.stamp = now();
+    msg.format = "jpeg";
+    msg.data.assign(picture->begin(), picture->end());
+    report_pub_->publish(msg);
   }
 
   static bool HasPictures(const CameraEntry& camera) {
@@ -465,8 +495,7 @@ class CameraNode : public rclcpp::Node {
           [this, view](const sensor_msgs::msg::CompressedImage::ConstSharedPtr& msg) {
             if (msg->format != "jpeg" || msg->data.empty() || msg->data.size() > kMaxJpegBytes) return;
             if (photo_views_.count(view) > 0 && alarm_photos_->Due(view, SteadySeconds())) {
-              alarm_photos_->OnPicture(view, std::string(msg->data.begin(), msg->data.end()), SteadySeconds(),
-                                       WallSeconds());
+              OnAlarmPicture(view, std::string(msg->data.begin(), msg->data.end()));
             }
             server_->Post([this, view, jpeg = std::string(msg->data.begin(), msg->data.end())] {
               server_->Push(view, jpeg);
@@ -541,6 +570,8 @@ class CameraNode : public rclcpp::Node {
   int auth_listener_ = -1;
   std::unique_ptr<CameraService> service_;
   std::unique_ptr<AlarmPhotos> alarm_photos_;
+  ReportPictures report_pictures_;
+  rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr report_pub_;
   rclcpp::Client<mowbite_msgs::srv::CameraShot>::SharedPtr shot_client_;
   // When hw/camera_shot may be asked for a camera again (steady s).
   std::map<std::string, double> next_shot_;

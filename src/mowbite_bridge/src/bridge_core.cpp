@@ -456,6 +456,11 @@ Json BridgeCore::Withheld(Json answer) {
     answer["push_count"] = answer["pushes"].is_array() ? answer["pushes"].size() : 0;
     answer.erase("pushes");
   }
+  answer.erase("sealed");
+  if (answer.contains("telegram")) {
+    answer["has_telegram"] = !answer["telegram"].is_null();
+    answer.erase("telegram");
+  }
   if (answer.contains("sms")) {
     answer["sms_count"] = answer["sms"].is_array() ? answer["sms"].size() : 0;
     answer.erase("sms");

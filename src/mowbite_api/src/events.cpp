@@ -1326,6 +1326,9 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
       {"NOT_ALLOWED", {"Outside of the areas the mower may drive in", {}}},
       {"ALARM", {"The alarm of a moved or taken mower stands; alarm.clear ends it", {}}},
       {"BACK", {"The MowBite Updater took openmower.back and switches back to OpenMower", {}}},
+      {"TELEGRAM_TOKEN", {"Telegram does not know this token of a bot", {}}},
+      {"TELEGRAM_OFFLINE", {"No answer from Telegram", {}}},
+      {"TELEGRAM_BUSY", {"Another program reads the messages of this bot", {}}},
       {"ESIM_FAILED", {"The eSIM refused a step of host.esim_*, or it failed", {}}},
       {"MODEM_FAILED", {"The modem did not answer, or not as expected", {}}},
       {"SMS_COOLDOWN",
@@ -3650,6 +3653,30 @@ std::vector<ReasonEntry> CameraRefusals() {
   return reasons;
 }
 
+std::vector<ReasonEntry> TelegramRefusals() {
+  return {WithTexts(R("TELEGRAM_TOKEN", "info", "user"),
+                    {{"de",
+                      {"Bot nicht gefunden", "Telegram kennt diesen Schlüssel nicht.",
+                       "Kopiere den Schlüssel noch einmal aus der Nachricht von BotFather."}},
+                     {"en",
+                      {"Bot not found", "Telegram doesn't know this token.",
+                       "Copy the token from BotFather's message again."}}}),
+          WithTexts(R("TELEGRAM_OFFLINE", "info", "user"),
+                    {{"de",
+                      {"Telegram nicht erreichbar", "Der Mäher hat von Telegram keine Antwort bekommen.",
+                       "Prüfe, ob der Mäher ins Internet kommt, und versuche es dann noch einmal."}},
+                     {"en",
+                      {"Can't reach Telegram", "The mower got no answer from Telegram.",
+                       "Check that the mower is online, then try again."}}}),
+          WithTexts(R("TELEGRAM_BUSY", "info", "user"),
+                    {{"de",
+                      {"Bot wird schon benutzt", "Ein anderes Programm benutzt diesen Bot bereits.",
+                       "Lege bei BotFather einen eigenen Bot für den Mäher an."}},
+                     {"en",
+                      {"Bot already in use", "Another program is already using this bot.",
+                       "Create a separate bot for the mower with BotFather."}}})};
+}
+
 std::vector<ReasonEntry> OpenMowerRefusals() {
   return {WithTexts(R("UPDATER", "info", "user"),
                     {{"de",
@@ -4204,6 +4231,9 @@ const std::vector<EventEntry>& Refusals() {
             "info", "user"),
       Event("CAMERA_UNLOCK_REFUSED", "answer", "camera.unlock was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always CAMERA_UNLOCK_REFUSED", true)}), CameraUnlockRefusals(), "info", "user"),
+      Event("TELEGRAM_REFUSED", "answer",
+            "notify.telegram_begin was refused: the data of its -32600, never an event",
+            Rated(true, {Text("event", "Always TELEGRAM_REFUSED", true)}), TelegramRefusals(), "info", "user"),
       Event("OPENMOWER_REFUSED", "answer", "openmower.back was refused: the data of its -32600, never an event",
             Rated(true, {Text("event", "Always OPENMOWER_REFUSED", true)}), OpenMowerRefusals(), "info", "user"),
       Event("UPDATE_REFUSED", "host",

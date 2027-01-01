@@ -34,13 +34,14 @@ const char* AlarmWatchName(AlarmWatch watch) {
 }
 
 void AlarmPart::Watch(CoreAccess core, double now_s) {
-  for (auto* until : {&siren_until_, &light_until_, &photos_fast_until_}) {
+  for (auto* until : {&siren_until_, &light_until_, &photos_fast_until_, &report_fast_until_}) {
     if (!*until || now_s < **until) continue;
     until->reset();
     ++version_;
   }
   if (resumes_ && core.hw().telemetry_ok) {
     resumes_ = false;
+    report_fast_until_ = now_s + kReportFastS;
     if (!core.DockContact()) Signal(settings_.siren, settings_.light, settings_.photos, now_s);
   }
   // What began within the hours goes on after them.
@@ -202,6 +203,7 @@ void AlarmPart::Begin(CoreAccess core, AlarmState state, double now_s) {
     if (core.clock_safe()) since_ = static_cast<int64_t>(std::floor(core.clock_offset() + now_s));
   }
   state_ = state;
+  report_fast_until_ = now_s + kReportFastS;
   if (state == AlarmState::kTaken) moved_unsaid_ = false;
 }
 
@@ -226,6 +228,16 @@ void AlarmPart::Signal(bool siren, bool light, bool photos, double now_s) {
 int AlarmPart::photos_every() const {
   if (!photos_) return 0;
   return photos_fast_until_ ? settings_.photos_seconds : std::max(settings_.photos_seconds, kPhotosSlowS);
+}
+
+json AlarmPart::Report() const {
+  const bool position = state_ == AlarmState::kTaken && settings_.report_position;
+  const bool photos = photos_ && settings_.report_photos;
+  if (!position && !photos) return nullptr;
+  const int wanted = settings_.report_minutes * 60;
+  return {{"seconds", report_fast_until_ ? wanted : std::max(wanted, kReportSlowS)},
+          {"position", position},
+          {"photos", photos}};
 }
 
 void AlarmPart::EndSignals() {

@@ -245,6 +245,33 @@
             "null"
           ]
         },
+        "report": {
+          "additionalProperties": false,
+          "description": "The reports that go out now, null without any",
+          "properties": {
+            "photos": {
+              "description": "With a picture of the cameras",
+              "type": "boolean"
+            },
+            "position": {
+              "description": "With the position",
+              "type": "boolean"
+            },
+            "seconds": {
+              "description": "s between two of them",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "seconds",
+            "position",
+            "photos"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "since": {
           "description": "When it began, null without a safe clock then and with none",
           "type": [
@@ -288,6 +315,7 @@
         "light",
         "photos",
         "mobile",
+        "report",
         "code",
         "code_presses",
         "position"
@@ -737,6 +765,21 @@
           "type": "integer",
           "x-unit": "s"
         },
+        "report_minutes": {
+          "description": "Between two reports of an alarm in its first hour, then at least 30 min. They go to the phones with a key (notify.push_add) and to the chat of notify.telegram_begin. 5 without",
+          "maximum": 60.0,
+          "minimum": 1.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "report_photos": {
+          "description": "Whether the reports carry a picture of all cameras while they take photos; it shows whoever is there. Sealed for the phones, readable for Telegram. false without",
+          "type": "boolean"
+        },
+        "report_position": {
+          "description": "Whether the reports tell where the mower is while it is taken. true without",
+          "type": "boolean"
+        },
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
           "type": "boolean"
@@ -775,6 +818,9 @@
         "photos_from",
         "photos_seconds",
         "mobile",
+        "report_minutes",
+        "report_position",
+        "report_photos",
         "hours",
         "code_set",
         "code_buttons"
@@ -895,6 +941,21 @@
           "minimum": 3.0,
           "type": "integer",
           "x-unit": "s"
+        },
+        "report_minutes": {
+          "description": "Between two reports of an alarm in its first hour, then at least 30 min. They go to the phones with a key (notify.push_add) and to the chat of notify.telegram_begin. 5 without",
+          "maximum": 60.0,
+          "minimum": 1.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "report_photos": {
+          "description": "Whether the reports carry a picture of all cameras while they take photos; it shows whoever is there. Sealed for the phones, readable for Telegram. false without",
+          "type": "boolean"
+        },
+        "report_position": {
+          "description": "Whether the reports tell where the mower is while it is taken. true without",
+          "type": "boolean"
         },
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
@@ -1043,6 +1104,21 @@
           "type": "integer",
           "x-unit": "s"
         },
+        "report_minutes": {
+          "description": "Between two reports of an alarm in its first hour, then at least 30 min. They go to the phones with a key (notify.push_add) and to the chat of notify.telegram_begin. 5 without",
+          "maximum": 60.0,
+          "minimum": 1.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "report_photos": {
+          "description": "Whether the reports carry a picture of all cameras while they take photos; it shows whoever is there. Sealed for the phones, readable for Telegram. false without",
+          "type": "boolean"
+        },
+        "report_position": {
+          "description": "Whether the reports tell where the mower is while it is taken. true without",
+          "type": "boolean"
+        },
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
           "type": "boolean"
@@ -1081,6 +1157,9 @@
         "photos_from",
         "photos_seconds",
         "mobile",
+        "report_minutes",
+        "report_position",
+        "report_photos",
         "hours",
         "code_set",
         "code_buttons"
@@ -17241,6 +17320,14 @@
           "description": "Always 1",
           "type": "integer"
         },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "server": {
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
@@ -17315,6 +17402,40 @@
           "description": "Saved before: without, nothing is sent",
           "type": "boolean"
         },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "topic": {
           "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
           "pattern": "^[A-Za-z0-9_-]{0,64}$",
@@ -17338,6 +17459,8 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sealed",
+        "telegram",
         "sms",
         "snooze",
         "stored"
@@ -17424,6 +17547,11 @@
         "address": {
           "description": "https URL, at most 1000 characters",
           "type": "string"
+        },
+        "key": {
+          "description": "32 random bytes in base64, made by the phone for the reports of an alarm alone; an address already there gets it, without it the one of before stays. It never comes back",
+          "pattern": "^[A-Za-z0-9+/]{43}=$",
+          "type": "string"
         }
       },
       "required": [
@@ -17488,6 +17616,14 @@
         "schema": {
           "description": "Always 1",
           "type": "integer"
+        },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
         },
         "server": {
           "description": "ntfy server, http(s)://host[:port][/path]",
@@ -17563,6 +17699,40 @@
           "description": "Saved before: without, nothing is sent",
           "type": "boolean"
         },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "topic": {
           "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
           "pattern": "^[A-Za-z0-9_-]{0,64}$",
@@ -17586,6 +17756,8 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sealed",
+        "telegram",
         "sms",
         "snooze",
         "stored"
@@ -17664,6 +17836,14 @@
           "description": "Always 1",
           "type": "integer"
         },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "server": {
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
@@ -17738,6 +17918,40 @@
           "description": "Saved before: without, nothing is sent",
           "type": "boolean"
         },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "topic": {
           "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
           "pattern": "^[A-Za-z0-9_-]{0,64}$",
@@ -17761,6 +17975,8 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sealed",
+        "telegram",
         "sms",
         "snooze",
         "stored"
@@ -17896,6 +18112,14 @@
           "description": "Always 1",
           "type": "integer"
         },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "server": {
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
@@ -17970,6 +18194,40 @@
           "description": "Saved before: without, nothing is sent",
           "type": "boolean"
         },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "topic": {
           "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
           "pattern": "^[A-Za-z0-9_-]{0,64}$",
@@ -17993,6 +18251,8 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sealed",
+        "telegram",
         "sms",
         "snooze",
         "stored"
@@ -18111,6 +18371,14 @@
           "description": "Always 1",
           "type": "integer"
         },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "server": {
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
@@ -18185,6 +18453,40 @@
           "description": "Saved before: without, nothing is sent",
           "type": "boolean"
         },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "topic": {
           "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
           "pattern": "^[A-Za-z0-9_-]{0,64}$",
@@ -18208,6 +18510,8 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sealed",
+        "telegram",
         "sms",
         "snooze",
         "stored"
@@ -18286,6 +18590,14 @@
           "description": "Always 1",
           "type": "integer"
         },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "server": {
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
@@ -18360,6 +18672,40 @@
           "description": "Saved before: without, nothing is sent",
           "type": "boolean"
         },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "topic": {
           "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
           "pattern": "^[A-Za-z0-9_-]{0,64}$",
@@ -18383,6 +18729,8 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sealed",
+        "telegram",
         "sms",
         "snooze",
         "stored"
@@ -18464,6 +18812,14 @@
           "description": "Always 1",
           "type": "integer"
         },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "server": {
           "description": "ntfy server, http(s)://host[:port][/path]",
           "type": "string"
@@ -18538,6 +18894,40 @@
           "description": "Saved before: without, nothing is sent",
           "type": "boolean"
         },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "topic": {
           "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
           "pattern": "^[A-Za-z0-9_-]{0,64}$",
@@ -18561,6 +18951,254 @@
         "emergency_wait",
         "has_token",
         "pushes",
+        "sealed",
+        "telegram",
+        "sms",
+        "snooze",
+        "stored"
+      ],
+      "type": "object"
+    },
+    "notify.telegram_begin.params": {
+      "additionalProperties": false,
+      "description": "The params of notify.telegram_begin: The bot",
+      "properties": {
+        "token": {
+          "description": "The token BotFather gave; the stored one without. It never comes back",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "notify.telegram_begin.result": {
+      "additionalProperties": false,
+      "description": "The result of notify.telegram_begin: What the user opens",
+      "properties": {
+        "bot": {
+          "description": "Its name at Telegram, without @",
+          "type": "string"
+        },
+        "link": {
+          "description": "https://t.me/<bot>?start=<code>",
+          "type": "string"
+        },
+        "until": {
+          "description": "How long the mower waits for it",
+          "type": "integer",
+          "x-unit": "unix s"
+        }
+      },
+      "required": [
+        "bot",
+        "link",
+        "until"
+      ],
+      "type": "object"
+    },
+    "notify.telegram_remove.params": {
+      "description": "The params of notify.telegram_remove: None",
+      "type": "object"
+    },
+    "notify.telegram_remove.result": {
+      "additionalProperties": false,
+      "description": "The result of notify.telegram_remove: The settings of the pushes",
+      "properties": {
+        "emergency_wait": {
+          "description": "How long an emergency lasts before it is told",
+          "maximum": 600.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
+        "enabled": {
+          "description": "false: nothing is sent, the rest stays",
+          "type": "boolean"
+        },
+        "events": {
+          "description": "The events that send a push: emergency, alarm, dock_failed, undock_failed, nav_error, spinup, standstill, refused, done, rain, battery, dark, maintenance, schedule_skipped, data_limit",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "has_token": {
+          "description": "A token for the ntfy server is stored; the token itself never comes back",
+          "type": "boolean"
+        },
+        "lang": {
+          "description": "Language of the texts",
+          "enum": [
+            "de",
+            "en"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Name of the mower in the texts, at most 40 characters; empty: the mower",
+          "type": "string"
+        },
+        "pushes": {
+          "description": "UnifiedPush addresses of the phones, oldest first; past 10 the oldest goes",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "remind": {
+          "description": "Between reminders of a problem that stays; 0 for none",
+          "maximum": 1440.0,
+          "minimum": 0.0,
+          "type": "integer",
+          "x-unit": "min"
+        },
+        "schema": {
+          "description": "Always 1",
+          "type": "integer"
+        },
+        "sealed": {
+          "description": "Those of pushes with a key, which get the reports of an alarm",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "server": {
+          "description": "ntfy server, http(s)://host[:port][/path]",
+          "type": "string"
+        },
+        "sms": {
+          "description": "Numbers that get SMS through the modem of the host, at most 5, in the order they came",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "events": {
+                "description": "The events that send an SMS, keys as in events",
+                "items": {
+                  "description": "One item",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "name": {
+                "description": "Who it is, at most 40 characters",
+                "type": "string"
+              },
+              "number": {
+                "description": "+ and the country code, 7 to 15 digits; a number already there gets these settings",
+                "pattern": "^\\+[1-9][0-9]{6,14}$",
+                "type": "string"
+              },
+              "owner": {
+                "description": "Gets the position of an alarm (numbers and a link to a map); false without",
+                "type": "boolean"
+              },
+              "quiet": {
+                "additionalProperties": false,
+                "description": "No SMS from to to, but of emergency, alarm; null for never",
+                "properties": {
+                  "from": {
+                    "description": "HH:MM in the time zone of the schedule",
+                    "type": "string"
+                  },
+                  "to": {
+                    "description": "HH:MM, not the same as from; before from: over midnight",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "number",
+              "name",
+              "events",
+              "quiet",
+              "owner"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "snooze": {
+          "description": "Reminders snoozed until then, 0 for not",
+          "type": "integer",
+          "x-unit": "unix s"
+        },
+        "stored": {
+          "description": "Saved before: without, nothing is sent",
+          "type": "boolean"
+        },
+        "telegram": {
+          "additionalProperties": false,
+          "description": "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+          "properties": {
+            "bot": {
+              "description": "Its name at Telegram, without @",
+              "type": "string"
+            },
+            "chat": {
+              "description": "Who it writes to, as the chat is called; null until someone opened the link",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "until": {
+              "description": "While it waits for the link to be opened: how long, else null",
+              "type": [
+                "integer",
+                "null"
+              ],
+              "x-unit": "unix s"
+            }
+          },
+          "required": [
+            "bot",
+            "chat",
+            "until"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "topic": {
+          "description": "ntfy topic, [A-Za-z0-9_-]{1,64}; empty for none",
+          "pattern": "^[A-Za-z0-9_-]{0,64}$",
+          "type": "string"
+        },
+        "url": {
+          "description": "Address of MowBite for the button in the message; empty for none",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "enabled",
+        "server",
+        "topic",
+        "lang",
+        "name",
+        "url",
+        "events",
+        "remind",
+        "emergency_wait",
+        "has_token",
+        "pushes",
+        "sealed",
+        "telegram",
         "sms",
         "snooze",
         "stored"
@@ -18579,7 +19217,8 @@
           "description": "push without",
           "enum": [
             "push",
-            "sms"
+            "sms",
+            "telegram"
           ],
           "type": "string"
         },
@@ -18596,7 +19235,7 @@
       "description": "The result of notify.test: How it went",
       "properties": {
         "result": {
-          "description": "sent: to at least one (sms: handed to the host; notify.log and the event SMS tell the outcome); no_target: no topic and no phone, or no number",
+          "description": "sent: to at least one (sms: handed to the host; notify.log and the event SMS tell the outcome); no_target: no topic, no phone and no chat, or no number",
           "enum": [
             "sent",
             "failed",
@@ -38330,7 +38969,7 @@
       "result": "#/$defs/mowing.start.result"
     },
     "notify.get": {
-      "description": "The settings of the pushes; of the token only whether there is one. Outside the box of a confirmation once the login has a password, topic, pushes and sms are held back: has_topic, push_count and sms_count instead",
+      "description": "The settings of the pushes; of the token only whether there is one. Outside the box of a confirmation once the login has a password, topic, pushes, sealed, telegram and sms are held back: has_topic, push_count, has_telegram and sms_count instead",
       "home_only": false,
       "node": "mowbite_net",
       "offered": "",
@@ -38346,7 +38985,7 @@
       "result": "#/$defs/notify.log.result"
     },
     "notify.push_add": {
-      "description": "A phone's UnifiedPush address; past 10 the oldest goes",
+      "description": "A phone's UnifiedPush address; past 10 the oldest goes. With key the phone gets the reports of an alarm: a push {kind: alarm_report, v: 1, box}, box in base64: 12 bytes nonce, then AES-256-GCM with its tag of 16 bytes at the end, under the key, over JSON {alarm, t, state, name, api, lang, position {lat, lon, accuracy, t} or null, picture {url, key, bytes} or null}; url has a JPEG sealed the same way under that key, for 3 h on ntfy.sh",
       "home_only": false,
       "node": "mowbite_net",
       "offered": "",
@@ -38393,8 +39032,24 @@
       "params": "#/$defs/notify.snooze.params",
       "result": "#/$defs/notify.snooze.result"
     },
+    "notify.telegram_begin": {
+      "description": "Sets a bot of Telegram up, which the user made with BotFather: the answer has a link that opens its chat on a phone; whoever presses Start there gets the pushes of events and the reports of an alarm, and the chat of before no more. Refusal TELEGRAM_REFUSED",
+      "home_only": false,
+      "node": "mowbite_net",
+      "offered": "",
+      "params": "#/$defs/notify.telegram_begin.params",
+      "result": "#/$defs/notify.telegram_begin.result"
+    },
+    "notify.telegram_remove": {
+      "description": "Forgets the bot, its token and the chat",
+      "home_only": false,
+      "node": "mowbite_net",
+      "offered": "",
+      "params": "#/$defs/notify.telegram_remove.params",
+      "result": "#/$defs/notify.telegram_remove.result"
+    },
     "notify.test": {
-      "description": "Sends a test push to the topic and the phones, or to one address; with channel sms a test SMS to the numbers, or to one, in their quiet time too. Goes in the box of a confirmation as well, since an address or number is personal",
+      "description": "Sends a test push to the topic, the phones and the chat of Telegram, or to one address; with channel telegram to the chat alone; with channel sms a test SMS to the numbers, or to one, in their quiet time too. Goes in the box of a confirmation as well, since an address or number is personal",
       "home_only": false,
       "node": "mowbite_net",
       "offered": "",
@@ -48033,6 +48688,65 @@
             "fix": "Check the speaker in Settings › Mower › Sounds.",
             "help": "No speaker is confirmed for this mower.",
             "name": "No speaker"
+          }
+        }
+      }
+    },
+    "TELEGRAM_REFUSED": {
+      "TELEGRAM_BUSY": {
+        "class": "cause",
+        "description": "Another program reads the messages of this bot",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Lege bei BotFather einen eigenen Bot für den Mäher an.",
+            "help": "Ein anderes Programm benutzt diesen Bot bereits.",
+            "name": "Bot wird schon benutzt"
+          },
+          "en": {
+            "fix": "Create a separate bot for the mower with BotFather.",
+            "help": "Another program is already using this bot.",
+            "name": "Bot already in use"
+          }
+        }
+      },
+      "TELEGRAM_OFFLINE": {
+        "class": "cause",
+        "description": "No answer from Telegram",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Prüfe, ob der Mäher ins Internet kommt, und versuche es dann noch einmal.",
+            "help": "Der Mäher hat von Telegram keine Antwort bekommen.",
+            "name": "Telegram nicht erreichbar"
+          },
+          "en": {
+            "fix": "Check that the mower is online, then try again.",
+            "help": "The mower got no answer from Telegram.",
+            "name": "Can't reach Telegram"
+          }
+        }
+      },
+      "TELEGRAM_TOKEN": {
+        "class": "cause",
+        "description": "Telegram does not know this token of a bot",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Kopiere den Schlüssel noch einmal aus der Nachricht von BotFather.",
+            "help": "Telegram kennt diesen Schlüssel nicht.",
+            "name": "Bot nicht gefunden"
+          },
+          "en": {
+            "fix": "Copy the token from BotFather's message again.",
+            "help": "Telegram doesn't know this token.",
+            "name": "Bot not found"
           }
         }
       }

@@ -34,6 +34,10 @@ struct AlarmSettings {
   int photos_seconds = 5;
   // The modem comes on with the alarm.
   bool mobile = true;
+  // The reports of an alarm: min between two, with the position while it is taken, with a picture of the cameras.
+  int report_minutes = 5;
+  bool report_position = true;
+  bool report_photos = false;
   // When it watches; never here is always there.
   mowbite_time::QuietTime hours;
 

@@ -52,6 +52,9 @@ class AlarmPart {
   static constexpr int kPauseMaxS = 12 * 3600;
   static constexpr double kPhotosFastS = 600;
   static constexpr int kPhotosSlowS = 60;
+  // The reports are as often as the user wants for so long, then at most every kReportSlowS.
+  static constexpr double kReportFastS = 3600;
+  static constexpr int kReportSlowS = 1800;
   static constexpr char kFile[] = "alarm.json";
 
   // Every tick of the core.
@@ -76,6 +79,8 @@ class AlarmPart {
   bool light() const { return light_until_.has_value(); }
   // s between two rounds of photos, 0 while none are taken.
   int photos_every() const;
+  // {seconds, position, photos} of the reports that go out now, null without any.
+  json Report() const;
   // Whether the modem is to be on for the alarm.
   bool mobile() const { return state_ != AlarmState::kNone && settings_.mobile; }
   // alarm.json as the node read it: {state, since}, Why and paused_until; anything else leaves none.
@@ -145,6 +150,8 @@ class AlarmPart {
   bool photos_ = false;
   // The end of the time with a round each photos_seconds.
   std::optional<double> photos_fast_until_;
+  // The end of the time with a report each report_minutes, from the last change of the alarm on.
+  std::optional<double> report_fast_until_;
   // Taken from before a restart: the signals begin anew once the driver tells where the mower is.
   bool resumes_ = false;
   // The end of the pause: monotonic s, and unix s where the clock was safe or alarm.json had it.

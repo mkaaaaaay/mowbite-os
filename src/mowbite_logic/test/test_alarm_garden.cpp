@@ -648,6 +648,42 @@ TEST(AlarmSignals, TheModemIsWantedWhileAnAlarmStands) {
   EXPECT_TRUE(restarted.core.Alarm().mobile());
 }
 
+TEST(AlarmSignals, ReportsTellThePositionWhileTakenAndThePicturesWhilePhotosAreTaken) {
+  Garden m;
+  m.Stand();
+  EXPECT_TRUE(m.core.Alarm().Report().is_null());
+  CarryOff(m);
+  EXPECT_EQ(m.core.Alarm().Report(), (json{{"seconds", 300}, {"position", true}, {"photos", false}}));
+  m.core.SetAlarmSettings(With({{"report_minutes", 2}, {"report_position", false}, {"report_photos", true}}));
+  EXPECT_TRUE(m.core.Alarm().Report().is_null()) << "no photos are taken";
+  m.core.ClearAlarm();
+  m.core.RaiseAlarm(false, false, true, m.t);
+  EXPECT_EQ(m.core.Alarm().Report(), (json{{"seconds", 120}, {"position", false}, {"photos", true}}));
+  m.core.ClearAlarm();
+  EXPECT_TRUE(m.core.Alarm().Report().is_null());
+
+  Mower lifted;
+  lifted.core.SetAlarmSettings(With({{"photos", true}, {"report_photos", true}}));
+  lifted.Run(AlarmPart::kDockedS + 2);
+  lifted.hw.emergency_reason = kEmergencyLift;
+  lifted.Run(3);
+  EXPECT_EQ(lifted.core.Alarm().Report(), (json{{"seconds", 300}, {"position", false}, {"photos", true}}));
+}
+
+TEST(AlarmSignals, ReportsAreFewerAfterAnHour) {
+  Garden m;
+  m.core.SetAlarmSettings(With({{"report_minutes", 1}}));
+  m.core.RaiseAlarm(false, false, false, m.t);
+  m.Run(AlarmPart::kReportFastS - 5);
+  EXPECT_EQ(m.core.Alarm().Report()["seconds"], 60);
+  const uint64_t before = m.core.Alarm().version();
+  m.Run(10);
+  EXPECT_EQ(m.core.Alarm().Report()["seconds"], AlarmPart::kReportSlowS);
+  EXPECT_GT(m.core.Alarm().version(), before);
+  m.core.SetAlarmSettings(With({{"report_minutes", 60}}));
+  EXPECT_EQ(m.core.Alarm().Report()["seconds"], 3600);
+}
+
 TEST(AlarmSignals, TheEventOfTheCodeNamesWhatAndHowLong) {
   Garden m;
   m.core.TellAlarmCode("code_locked", 300, "button");

@@ -1520,7 +1520,8 @@ TEST_F(Core, NotifyAnswersOutsideTheBoxHoldBackTopicAndPhones) {
   core_.OnMqtt("mowbite/auth/status", kLoginSet, true);
   core_.Take();
   const std::string full = R"({"enabled":true,"topic":"secret-topic","pushes":["https://push/a","https://push/b"],
-      "sms":[{"number":"+490000000001","name":"A"}],"snooze":0})";
+      "sms":[{"number":"+490000000001","name":"A"}],"snooze":0,
+      "sealed":["https://push/a"],"telegram":{"bot":"secret_bot","chat":"Owner","until":null}})";
   core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"notify.get","id":"o"})", false);
   std::string id = core_.Take().requests.at(0).id;
   core_.OnRpcResponse(id, full);
@@ -1533,7 +1534,10 @@ TEST_F(Core, NotifyAnswersOutsideTheBoxHoldBackTopicAndPhones) {
   EXPECT_EQ(outside["push_count"], 2);
   EXPECT_FALSE(outside.contains("sms"));
   EXPECT_EQ(outside["sms_count"], 1);
-  EXPECT_EQ(out.mqtt[0].payload.find("secret-topic"), std::string::npos);
+  EXPECT_EQ(outside["has_telegram"], true);
+  EXPECT_FALSE(outside.contains("telegram") || outside.contains("sealed"));
+  EXPECT_EQ(out.mqtt[0].payload.find("secret"), std::string::npos);
+  EXPECT_EQ(out.mqtt[0].payload.find("https://push"), std::string::npos);
   EXPECT_EQ(out.mqtt[0].payload.find("+490000000001"), std::string::npos);
   // Without an id as well.
   core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"notify.get"})", false);

@@ -493,6 +493,14 @@ std::vector<Field> NotifySettings(bool required) {
                 required)};
 }
 
+Field ReportKey() {
+  Field key = Text("key", "32 random bytes in base64, made by the phone for the reports of an alarm alone; an address "
+                          "already there gets it, without it the one of before stays. It never comes back",
+                   false);
+  key.pattern = "^[A-Za-z0-9+/]{43}=$";
+  return key;
+}
+
 // A number of the SMS; in notify.sms_add only number and events are needed.
 std::vector<Field> SmsFields(bool answer) {
   std::string keys;
@@ -519,6 +527,12 @@ Field NotifyAnswer() {
   fields.push_back(List("pushes", "UnifiedPush addresses of the phones, oldest first; past " +
                                       std::to_string(kNotifyMaxPushes) + " the oldest goes",
                         Type::kString));
+  fields.push_back(List("sealed", "Those of pushes with a key, which get the reports of an alarm", Type::kString));
+  fields.push_back(Nullable(Object(
+      "telegram", "The bot of the user that sends the pushes and the reports of an alarm to a chat; null without one",
+      {Text("bot", "Its name at Telegram, without @"),
+       Nullable(Text("chat", "Who it writes to, as the chat is called; null until someone opened the link")),
+       Nullable(UnixTime("until", "While it waits for the link to be opened: how long, else null"))})));
   fields.push_back(Rows("sms", "Numbers that get SMS through the modem of the host, at most " +
                                   std::to_string(kNotifyMaxSms) + ", in the order they came",
                          SmsFields(true)));
@@ -914,6 +928,12 @@ std::vector<Field> AlarmSettingsFields(bool answer) {
             "Between two photos of a camera in the first 10 min, then at least 60 s. 5 without"),
       Bool("mobile", "Whether the modem comes on at once with the alarm, whatever the WLAN does, and stays until it "
                      "ends; with mode off of host.cellular_set it stays off. true without"),
+      Whole("report_minutes", "min", 1, 60,
+            "Between two reports of an alarm in its first hour, then at least 30 min. They go to the phones with a key "
+            "(notify.push_add) and to the chat of notify.telegram_begin. 5 without"),
+      Bool("report_position", "Whether the reports tell where the mower is while it is taken. true without"),
+      Bool("report_photos", "Whether the reports carry a picture of all cameras while they take photos; it shows "
+                            "whoever is there. Sealed for the phones, readable for Telegram. false without"),
       Object("hours", "When it watches; without a safe clock or, with dark, a datum always",
              {Text("mode", "always; time: from from to to; dark: from sunset to sunrise at the datum of the map", true,
                    {"always", "time", "dark"}),
@@ -1602,6 +1622,9 @@ const std::vector<Method>& Methods() {
                Bool("light", "Whether the lights are to flash now"),
                Nullable(Integer("photos", "s between two photos of each camera now, null while none are taken")),
                Bool("mobile", "Whether the modem is to be on now"),
+               Nullable(Object("report", "The reports that go out now, null without any",
+                               {Integer("seconds", "s between two of them"), Bool("position", "With the position"),
+                                Bool("photos", "With a picture of the cameras")})),
                Nullable(Text("code",
                              "The code at the buttons now: entering; right, wrong or locked (too many wrong ones) for "
                              "3 s; null without an entry",
@@ -2076,7 +2099,8 @@ const std::vector<Method>& Methods() {
        ""},
       {"notify.get", "mowbite_net",
        "The settings of the pushes; of the token only whether there is one. Outside the box of a confirmation once "
-       "the login has a password, topic, pushes and sms are held back: has_topic, push_count and sms_count instead",
+       "the login has a password, topic, pushes, sealed, telegram and sms are held back: has_topic, push_count, "
+       "has_telegram and sms_count instead",
        NoParams(),
        NotifyAnswer(), ""},
       {"notify.set", "mowbite_net",
@@ -2096,11 +2120,11 @@ const std::vector<Method>& Methods() {
               }()),
        NotifyAnswer(), ""},
       {"notify.test", "mowbite_net",
-       "Sends a test push to the topic and the phones, or to one address; with channel sms a test SMS to the numbers, "
-       "or to one, in their quiet time too. Goes in the box of a confirmation as well, since an address or number is "
+       "Sends a test push to the topic, the phones and the chat of Telegram, or to one address; with channel telegram "
+       "to the chat alone; with channel sms a test SMS to the numbers, or to one, in their quiet time too. Goes in the box of a confirmation as well, since an address or number is "
        "personal",
        Object("params", "None for all pushes",
-              {Text("channel", "push without", false, {"push", "sms"}),
+              {Text("channel", "push without", false, {"push", "sms", "telegram"}),
                Text("address", "push: one UnifiedPush address of pushes", false),
                Text("number", "sms: one number of sms", false)},
               false),
@@ -2108,12 +2132,18 @@ const std::vector<Method>& Methods() {
               {Text("result",
                     "sent: to at least one (sms: handed to the host; notify.log and the event SMS tell "
                     "the outcome); "
-                    "no_target: no topic and no phone, or no number",
+                    "no_target: no topic, no phone and no chat, or no number",
                     true, {"sent", "failed", "no_target"})}),
        ""},
       {"notify.push_add", "mowbite_net",
-       "A phone's UnifiedPush address; past " + std::to_string(kNotifyMaxPushes) + " the oldest goes",
-       Object("params", "The address", {Text("address", "https URL, at most 1000 characters")}), NotifyAnswer(), ""},
+       "A phone's UnifiedPush address; past " + std::to_string(kNotifyMaxPushes) +
+           " the oldest goes. With key the phone gets the reports of an alarm: a push {kind: alarm_report, v: 1, box}, "
+           "box in base64: 12 bytes nonce, then AES-256-GCM with its tag of 16 bytes at the end, under the key, over "
+           "JSON {alarm, t, state, name, api, lang, position {lat, lon, accuracy, t} or null, picture {url, key, bytes} "
+           "or null}; url has a JPEG sealed the same way under that key, for 3 h on ntfy.sh",
+       Object("params", "The address",
+              {Text("address", "https URL, at most 1000 characters"), ReportKey()}),
+       NotifyAnswer(), ""},
       {"notify.push_remove", "mowbite_net", "Drops a phone's UnifiedPush address",
        Object("params", "The address", {Text("address", "As in pushes")}), NotifyAnswer(), ""},
       {"notify.sms_add", "mowbite_net",
@@ -2122,6 +2152,18 @@ const std::vector<Method>& Methods() {
        Object("params", "The number", SmsFields(false)), NotifyAnswer(), ""},
       {"notify.sms_remove", "mowbite_net", "Drops a number of sms",
        Object("params", "The number", {Text("number", "As in sms")}), NotifyAnswer(), ""},
+      {"notify.telegram_begin", "mowbite_net",
+       "Sets a bot of Telegram up, which the user made with BotFather: the answer has a link that opens its chat on a "
+       "phone; whoever presses Start there gets the pushes of events and the reports of an alarm, and the chat of "
+       "before no more. Refusal TELEGRAM_REFUSED",
+       Object("params", "The bot",
+              {Text("token", "The token BotFather gave; the stored one without. It never comes back", false)}, false),
+       Object("result", "What the user opens",
+              {Text("bot", "Its name at Telegram, without @"), Text("link", "https://t.me/<bot>?start=<code>"),
+               UnixTime("until", "How long the mower waits for it")}),
+       ""},
+      {"notify.telegram_remove", "mowbite_net", "Forgets the bot, its token and the chat", NoParams(), NotifyAnswer(),
+       ""},
       {"notify.snooze", "mowbite_net", "No reminders for so long; 0 lifts it",
        Object("params", "How long", {Whole("seconds", "s", 0, kNotifyMaxSnooze, "Seconds from now")}), NotifyAnswer(),
        ""},

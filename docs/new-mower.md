@@ -833,7 +833,7 @@ When the vendor kernel lacks required features or has bugs (Tron: `platform/tron
   `logic/alarm` asks for it: from `camera/<id>/jpeg` where the camera has `mjpeg`, else from `hw/camera_shot` of its
   `position` (`front` or `rear`), whose `source` must be its id. Nothing to do for a mower with cameras, but they must
   also give pictures at rest and off the contacts. Measure the time to the first photo from rest and the load of all
-  cameras at once.
+  cameras at once. With reports on, the newest of them go side by side to `camera/alarm_report`.
 - **Modem in an alarm:** While an alarm stands `mowbite_net` asks the host on `mowbite/host/modem` for the modem, 90 s
   at a time, so that the mower is online before it leaves the WLAN. Nothing to do for a mower whose modem the host runs;
   mode `off` stays off.
