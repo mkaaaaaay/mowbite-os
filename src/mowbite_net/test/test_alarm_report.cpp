@@ -274,6 +274,17 @@ TEST(AlarmReport, APhoneNoLongerSignedUpIsNamedAndTheStopEndsIt) {
   EXPECT_TRUE(DeliverReport(http, p.config, &stopped, &p.pin, 10, [] { return true; }).stopped);
 }
 
+TEST(AlarmReport, OnlyAWebAddressOfTheServerIsPassedOn) {
+  const auto url = [](const json& at) { return UploadedUrl({200, json{{"attachment", {{"url", at}}}}.dump(), ""}); };
+  EXPECT_EQ(url(kFile), kFile);
+  EXPECT_EQ(url("http://ntfy.home/file/x.bin"), "http://ntfy.home/file/x.bin");
+  for (const json& bad : {json("file:///data/x"), json("javascript:x"), json(""), json(5),
+                          json("https://ntfy.sh/" + std::string(1000, 'x'))}) {
+    EXPECT_FALSE(url(bad)) << bad;
+  }
+  EXPECT_FALSE(UploadedUrl({200, "no json", ""}));
+}
+
 TEST(ReportOutbox, WithoutAWayOutTheFirstAndTheNewestStay) {
   ReportOutbox outbox;
   for (int i = 0; i < 20; ++i) {
