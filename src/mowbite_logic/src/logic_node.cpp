@@ -235,6 +235,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   // RTK fixed positions of the antenna for the course probe of undocking.
   gnss_sub_ = create_subscription<mowbite_msgs::msg::GnssFix>(
       "gps/absolute_pose", 10, [this](const mowbite_msgs::msg::GnssFix::ConstSharedPtr& msg) {
+        SeeAlarmFix(*msg);
         if (msg->solution != mowbite_msgs::msg::GnssFix::RTK_FIXED) return;
         bool undocking;
         {
@@ -460,7 +461,6 @@ void LogicNode::OnPose(const mowbite_msgs::msg::RobotPose& msg) {
   std::lock_guard<std::mutex> lock(mutex_);
   core_.Call<&LogicCore::OnPose>(ToPose(msg));
   last_pose_ = MonotonicSeconds();
-  alarm_fix_ = AlarmFix{msg.x, msg.y, msg.position_accuracy, *last_pose_};
   pose_late_ = false;
 }
 

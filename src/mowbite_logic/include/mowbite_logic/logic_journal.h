@@ -303,7 +303,7 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetFirmwareHold, &L::NextAheadStep, &L::OnAheadWay, &L::OnAroundStage, &L::OnTurnWaits,
       &L::OnBladeAreas, &L::SetBlade, &L::PauseAlarm,
       &L::RestoreAlarmSettings, &L::SetAlarmSettings, &L::SetAlarmHours, &L::RaiseAlarm,
-      &L::TellAlarmCode);
+      &L::TellAlarmCode, &L::OnRoughFix);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

@@ -598,6 +598,17 @@ class TestDock(Base):
         self.assertTrue(-90 <= got["position"]["lat"] <= 90 and -180 <= got["position"]["lon"] <= 180, got)
         self.assertLessEqual(got["position"]["accuracy"], 5.0)
         self.assertTrue(p.wait(lambda: json.load(open(path))["state"] == "taken", 5))
+        # Driven off without RTK its place is still known; without any GNSS the last one keeps its time.
+        p.flags(lift=1, place=[90.0, 0.0, 0.0], gnss_quality=1)
+        def place():
+            return p.rpc("alarm.get")["result"]["position"]
+
+        self.assertTrue(wait_until(lambda: abs(place()["lon"] - got["position"]["lon"]) > 5e-4, 10), place())
+        p.flags(lift=1, place=[90.0, 0.0, 0.0], gnss_quality=0)
+        time.sleep(1.0)
+        last = place()
+        time.sleep(3.0)
+        self.assertLessEqual(abs(place()["t"] - last["t"]), 1)
         # Cleared by the user: none again, also in the file.
         self.assertEqual(p.rpc("alarm.clear", {"client": "sim"}), {"result": {"cleared": True}})
         cleared = p.event(since, "ALARM", 5, state="none")

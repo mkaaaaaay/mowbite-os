@@ -28,6 +28,7 @@ class CoreFacts {
   bool emergency() const;
   const HardwareSnapshot& hw() const;
   const std::optional<PoseSnapshot>& pose() const;
+  const std::optional<RoughFix>& rough_fix() const;
   const Reason& drivable_problem() const;
   bool DockContact() const;
   Reason Busy() const;

@@ -1,5 +1,5 @@
 // The alarm at the node: alarm.json over a restart, the methods alarm.*, the settings with their hours, and logic/alarm
-// for mowbite_net and mowbite_sound with the last position of the localization in WGS84.
+// for mowbite_net and mowbite_sound with the last position of the GNSS receiver in WGS84.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -13,6 +13,8 @@ namespace {
 
 // s between two messages on logic/alarm while there is an alarm, for a position that moves.
 constexpr int kAlarmPeriodS = 10;
+// s between two positions without RTK fixed for the core.
+constexpr double kRoughPeriodS = 1;
 
 }  // namespace
 
@@ -76,8 +78,8 @@ void LogicNode::SaveAlarmIfChanged() {
 }
 
 // {state, since, reason, distance, limit, watch, paused_until, siren, light, photos, mobile, report, code,
-// code_presses, position}: position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a
-// pose, else null. Called with the mutex held.
+// code_presses, position}: position {lat, lon, accuracy m, t unix s of it} only with an alarm, a datum and a
+// solution of the receiver, else null. Called with the mutex held.
 json LogicNode::AlarmJsonLocked() const {
   json out = core_.View().Alarm().ToJson();
   out.update(core_.View().Alarm().Why());
@@ -102,6 +104,19 @@ json LogicNode::AlarmJsonLocked() const {
                          {"accuracy", alarm_fix_->accuracy},
                          {"t", static_cast<int64_t>(std::floor(wall - age))}};
   return out;
+}
+
+// The localization follows RTK fixed only, which a mower driven off soon has no more: the alarm takes any solution.
+void LogicNode::SeeAlarmFix(const mowbite_msgs::msg::GnssFix& msg) {
+  using Fix = mowbite_msgs::msg::GnssFix;
+  if (msg.solution == Fix::NONE || msg.solution == Fix::DEAD_RECKONING) return;
+  if (!std::isfinite(msg.x) || !std::isfinite(msg.y) || !std::isfinite(msg.accuracy)) return;
+  const double now = MonotonicSeconds();
+  std::lock_guard<std::mutex> lock(mutex_);
+  alarm_fix_ = AlarmFix{msg.x, msg.y, msg.accuracy, now};
+  if (msg.solution == Fix::RTK_FIXED || now - rough_told_ < kRoughPeriodS) return;
+  rough_told_ = now;
+  core_.Call<&LogicCore::OnRoughFix>(msg.x, msg.y, msg.accuracy);
 }
 
 // logic/alarm when it changed: on a change of the alarm and, while there is one, every kAlarmPeriodS.

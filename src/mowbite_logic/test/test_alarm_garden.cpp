@@ -132,6 +132,43 @@ TEST(AlarmGarden, APoorPositionWidensTheLimitOrCountsForNothing) {
   EXPECT_TRUE(m.Alarmed());
 }
 
+// In a car or out of the WLAN there is no RTK: the localization has no position any more, the receiver still has one.
+TEST(AlarmGarden, CarriedOffWithoutRtkIsTakenFarOut) {
+  Garden m;
+  m.Stand();
+  const double limit = AlarmPart::kTakenFromDock + 2 * 3.0;
+  const auto run = [&m](double by, double accuracy, double seconds) {
+    for (int i = 0; i < seconds; ++i) {
+      m.core.OnRoughFix(0, Outside(by), accuracy);
+      m.Run(1);
+    }
+  };
+  m.At(0, 999);
+  run(200, 3.0, 30);
+  EXPECT_FALSE(m.Alarmed()) << "nobody moved it";
+  m.Lift(true);
+  m.Run(1);
+  m.Lift(false);
+  run(limit - 1, 3.0, 30);
+  run(200, 30.0, 30);
+  EXPECT_FALSE(m.Alarmed()) << "not far or not good enough";
+  run(200, 3.0, 5);
+  run(0, 3.0, 2);
+  run(200, 3.0, AlarmPart::kCarriedOutS);
+  EXPECT_FALSE(m.Alarmed()) << "a jump shorter than kCarriedOutS";
+  m.At(0);
+  run(200, 3.0, 30);
+  EXPECT_FALSE(m.Alarmed()) << "RTK fixed knows better";
+  m.At(0, 999);
+  m.Run(30);
+  EXPECT_FALSE(m.Alarmed()) << "the last position is old";
+  run(200, 3.0, AlarmPart::kCarriedOutS + 2);
+  ASSERT_EQ(m.core.Alarm().state(), AlarmState::kTaken);
+  EXPECT_EQ(m.Of("ALARM", "reason"), "OUTSIDE_AREAS");
+  EXPECT_NEAR(m.core.Alarm().Why()["distance"].get<double>(), 200, 1e-9);
+  EXPECT_NEAR(m.core.Alarm().Why()["limit"].get<double>(), limit, 1e-9);
+}
+
 // Under a roof on the way out: what was seen before still counts.
 TEST(AlarmGarden, WithoutAPositionInBetweenItStillCounts) {
   Garden m;

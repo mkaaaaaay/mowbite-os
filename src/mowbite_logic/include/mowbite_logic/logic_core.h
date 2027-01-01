@@ -57,6 +57,8 @@ class LogicCore {
   // An RTK fixed position of the GNSS antenna (gps/absolute_pose). The course probe of undocking measures the way the
   // mower moves with these: the fused pose starts from the very heading of the station the probe checks.
   void OnGnssFix(double x, double y);
+  // A position without RTK fixed (RoughFix), about once a second.
+  void OnRoughFix(double x, double y, double accuracy);
   // The localization moved its estimate onto GPS again by distance_m, the event is at the new position.
   void OnPositionJump(double to_x, double to_y, double distance_m, bool after_outliers);
   // hw/wheel_odom, which the node passes only in AREA_RECORDING: vx (m/s, negative backwards) since the one before
@@ -875,6 +877,7 @@ class LogicCore {
   // Start (hw time) of an emergency of only inputs of the board, -1 without emergency, -2 once another reason came.
   double input_emergency_since_ = -1;
   std::optional<PoseSnapshot> pose_;
+  std::optional<RoughFix> rough_fix_;
   double last_x_ = 0;
   double last_y_ = 0;
   bool hw_seen_ = false;

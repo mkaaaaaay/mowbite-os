@@ -3302,9 +3302,10 @@ const std::vector<EventEntry>& Events() {
             "The alarm of a mower moved or carried off while it stood: after a minute on the docking station "
             "moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from "
             "the station or outside of the drivable areas by more than distance of alarm.settings. In the garden taken "
-            "at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. It stays over "
-            "a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED). RAISED: the user "
-            "raised it (alarm.raise)",
+            "at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. Where the "
+            "localization lost it one without RTK counts for both, 30 m and twice its accuracy away for 10 s. It stays "
+            "over a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED). RAISED: "
+            "the user raised it (alarm.raise)",
             Rated(true, {Text("state", "The alarm now", true, {"none", "moved", "taken"}),
                          Nullable(Integer("since", "unix s",
                                           "When it began, null without a safe clock then and with none", true))}),

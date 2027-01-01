@@ -31,6 +31,10 @@ const std::optional<PoseSnapshot>& CoreFacts::pose() const {
   return read_->pose_;
 }
 
+const std::optional<RoughFix>& CoreFacts::rough_fix() const {
+  return read_->rough_fix_;
+}
+
 const Reason& CoreFacts::drivable_problem() const {
   return read_->drivable_problem_;
 }

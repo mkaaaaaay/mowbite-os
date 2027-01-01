@@ -27,6 +27,8 @@ const char* AlarmWatchName(AlarmWatch watch);
 // kTakenAccuracy more than kTakenFromDock from the station or more than distance outside of every drivable area, which
 // gets twice the accuracy on top and how far the station itself is outside; without a station only the areas count,
 // without areas only the station. Without dock_lift moved is only noted, not raised.
+// Off the RTK corrections, in a car or out of the WLAN, the localization loses the mower: then a position without RTK
+// fixed, kTakenFromDock and twice its accuracy away for kCarriedOutS, is taken too, in the garden once it was moved.
 // In the garden, watched in IDLE and PAUSED off the contacts, within kParkedOutside of the drivable areas: after
 // garden_minutes at rest, or at once where its own drive ended. taken at once, without moved, once someone moved it
 // (the lift bit, or in IDLE the wheels turning kRollRpm for kRollS) and it is for kCarriedOutS more than distance
@@ -43,6 +45,9 @@ class AlarmPart {
   static constexpr double kLeftDockM = 1;
   static constexpr double kTakenFromDock = 30;
   static constexpr double kTakenAccuracy = 5;
+  // Of a position without RTK fixed: s it counts and m it must be good to.
+  static constexpr double kRoughAgeS = 5;
+  static constexpr double kRoughAccuracy = 20;
   static constexpr double kParkedOutside = 0.5;
   static constexpr double kCarriedOutS = 10;
   static constexpr double kPutDownS = 60;
@@ -121,6 +126,8 @@ class AlarmPart {
   void Tell(CoreAccess core, json details, const std::string& client);
   void Announce(CoreAccess core, const Reason& why, const std::string& client);
   bool Taken(CoreFacts core, Reason* why) const;
+  // By the position without RTK fixed while the localization has no good one: from the station, else from the areas.
+  bool TakenRoughly(CoreFacts core, bool from_dock, double now_s, Reason* why);
 
   AlarmState state_ = AlarmState::kNone;
   std::optional<int64_t> since_;
@@ -139,6 +146,8 @@ class AlarmPart {
   bool parked_ = false;
   bool handled_ = false;
   std::optional<double> out_since_;
+  // Since when the position without RTK fixed is far off.
+  std::optional<double> rough_since_;
   std::optional<double> rolls_since_;
   std::optional<double> inside_since_;
   AlarmSettings settings_;

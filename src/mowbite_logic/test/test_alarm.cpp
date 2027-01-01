@@ -139,6 +139,36 @@ TEST(Alarm, LiftedOnTheDockIsMovedAtOnce) {
   }
 }
 
+// Off the station without RTK, as in a car: the localization lost it, the receiver still has a position.
+TEST(Alarm, DrivenOffWithoutRtkIsTaken) {
+  TestCore core = Armed();
+  double t = 60.0;
+  const auto run = [&core, &t](double distance, int seconds) {
+    for (int i = 0; i < seconds; ++i) {
+      t += 1;
+      HardwareSnapshot hw = Hw(false, kEmergencyLift);
+      hw.time_s = t;
+      core.OnHardwareStatus(hw);
+      core.OnRoughFix(kDock.x + distance, kDock.y, 3.0);
+      core.OnTick(t);
+    }
+  };
+  const double limit = AlarmPart::kTakenFromDock + 2 * 3.0;
+  core.OnPose(PoseAt(kDock.x, kDock.y));
+  run(200, 30);
+  EXPECT_EQ(core.Alarm().state(), AlarmState::kMoved) << "RTK fixed knows better";
+  core.OnPose(PoseAt(kDock.x, kDock.y, 999.0f));
+  run(limit - 1, 60);
+  EXPECT_EQ(core.Alarm().state(), AlarmState::kMoved);
+  run(limit + 1, static_cast<int>(AlarmPart::kCarriedOutS));
+  EXPECT_EQ(core.Alarm().state(), AlarmState::kMoved);
+  run(limit + 1, 2);
+  EXPECT_EQ(core.Alarm().state(), AlarmState::kTaken);
+  EXPECT_EQ(core.Alarm().Why()["reason"], "FAR_FROM_DOCK");
+  EXPECT_NEAR(core.Alarm().Why()["distance"].get<double>(), limit + 1, 1e-9);
+  EXPECT_NEAR(core.Alarm().Why()["limit"].get<double>(), limit, 1e-9);
+}
+
 TEST(Alarm, LessThanAMinuteOnTheDockIsNothing) {
   TestCore core = Docked();
   TickUntil(core, 0.0, 50.0);

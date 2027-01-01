@@ -1631,11 +1631,11 @@ const std::vector<Method>& Methods() {
                              true, {"entering", "right", "wrong", "locked"})),
                Integer("code_presses", "Presses of the code so far while entering, else 0"),
                Nullable(Object("position",
-                               "Where the localization saw the mower last, in WGS84; null without an alarm, a datum "
-                               "or a pose",
+                               "Where the GNSS receiver saw the mower last, in WGS84, without RTK too; null without "
+                               "an alarm, a datum or a solution",
                                {Number("lat", "deg", "Latitude"), Number("lon", "deg", "Longitude"),
                                 Number("accuracy", "m", "Accuracy of the position"),
-                                UnixTime("t", "When the localization had it")}))}),
+                                UnixTime("t", "When the receiver had it")}))}),
        ""},
       {"alarm.clear", "mowbite_logic",
        "Ends the alarm (ALARM with state none and the reason CLEARED); without one nothing happens",

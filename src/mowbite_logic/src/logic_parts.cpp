@@ -383,6 +383,10 @@ void LogicCore::OnGnssFix(double x, double y) {
   undocking_.OnGnssFix(CoreAccess(*this), x, y);
 }
 
+void LogicCore::OnRoughFix(double x, double y, double accuracy) {
+  rough_fix_ = RoughFix{x, y, accuracy, hw_.time_s};
+}
+
 void LogicCore::RestoreDockingHistory(const json& tries) {
   docking_part_.history().Restore(tries);
 }

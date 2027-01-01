@@ -297,6 +297,7 @@ class LogicNode : public rclcpp::Node {
   bool AlarmTakesPressLocked(Button button, Press press);
   void OnAlarmSettingsGet(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmSettingsSet(const mowbite_msgs::msg::RpcRequest& request);
+  void SeeAlarmFix(const mowbite_msgs::msg::GnssFix& msg);
   // The settings with code_set and code_buttons. Called with the mutex held.
   json AlarmSettingsAnswerLocked() const;
   void LoadAlarmSettings();
@@ -592,6 +593,7 @@ class LogicNode : public rclcpp::Node {
   uint64_t alarm_saved_ = 0;
   std::atomic<bool> alarm_failed_{false};
   std::optional<mowbite_gnss::LocalFrame> frame_;
+  // The last position of the GNSS receiver, of any solution, and when the core got one without RTK fixed.
   struct AlarmFix {
     double x = 0;
     double y = 0;
@@ -599,6 +601,7 @@ class LogicNode : public rclcpp::Node {
     double t = 0;
   };
   std::optional<AlarmFix> alarm_fix_;
+  double rough_told_ = 0;
   std::string alarm_published_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr alarm_pub_;
   rclcpp::TimerBase::SharedPtr alarm_timer_;

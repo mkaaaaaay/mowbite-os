@@ -68,6 +68,15 @@ struct PoseSnapshot {
   float position_accuracy_at_heading = 999;
 };
 
+// A position of the GNSS receiver without RTK fixed in the map frame, accuracy in m, with the time of the last hardware
+// status (monotonic s). The localization does not follow it: it is for the alarm of a mower carried off.
+struct RoughFix {
+  double x = 0;
+  double y = 0;
+  double accuracy = 999;
+  double time_s = 0;
+};
+
 // The lock of the drive-on of the planner (PlanTransit drive_on) after an emergency: place is where base_link
 // stood when the emergency ended, none while it lasts or until a good position came. It ends kDriveOnFreeM m from
 // the place.

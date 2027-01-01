@@ -57,6 +57,7 @@ void AlarmPart::Watch(CoreAccess core, double now_s) {
     WatchGarden(core, now_s, idle);
   } else {
     ResetGarden();
+    if (!idle) rough_since_.reset();
     drove_ = state == State::kMowing || state == State::kDriving || state == State::kUndocking ||
              state == State::kDocking;
   }
@@ -95,7 +96,12 @@ void AlarmPart::WatchGarden(CoreAccess core, double now_s, bool idle) {
   const bool rolled = rolls_since_ && now_s - *rolls_since_ >= kRollS;
   if (lifted || rolled) handled_ = true;
   // Without a good position what was seen last stands.
-  if (!outside) return;
+  if (!outside) {
+    Reason why;
+    if (handled_ && TakenRoughly(core, false, now_s, &why)) Raise(core, AlarmState::kTaken, why, now_s);
+    return;
+  }
+  rough_since_.reset();
   const double limit = settings_.distance + 2 * pose->position_accuracy;
   if (*outside <= limit) {
     out_since_.reset();
@@ -120,7 +126,8 @@ void AlarmPart::WatchGarden(CoreAccess core, double now_s, bool idle) {
 
 void AlarmPart::WatchDock(CoreAccess core, double now_s) {
   Reason why;
-  if ((state_ == AlarmState::kMoved || moved_unsaid_) && Taken(core, &why)) {
+  if ((state_ == AlarmState::kMoved || moved_unsaid_) &&
+      (Taken(core, &why) || TakenRoughly(core, core.dock().has_value(), now_s, &why))) {
     Raise(core, AlarmState::kTaken, why, now_s);
     return;
   }
@@ -194,6 +201,29 @@ bool AlarmPart::Taken(CoreFacts core, Reason* why) const {
     return true;
   }
   return false;
+}
+
+bool AlarmPart::TakenRoughly(CoreFacts core, bool from_dock, double now_s, Reason* why) {
+  const auto& pose = core.pose();
+  const auto& fix = core.rough_fix();
+  const bool good = pose && pose->position_accuracy <= kTakenAccuracy;
+  std::optional<double> distance;
+  if (!good && fix && now_s - fix->time_s <= kRoughAgeS && fix->accuracy <= kRoughAccuracy) {
+    distance = from_dock ? std::hypot(fix->x - core.dock()->x, fix->y - core.dock()->y)
+                         : OutsideBy(core.drivable(), fix->x, fix->y);
+  }
+  const double limit = distance ? kTakenFromDock + 2 * fix->accuracy : 0.0;
+  if (!distance || *distance <= limit) {
+    rough_since_.reset();
+    return false;
+  }
+  if (!rough_since_) rough_since_ = now_s;
+  if (now_s - *rough_since_ < kCarriedOutS) return false;
+  *why = (from_dock ? Reason("FAR_FROM_DOCK", "The mower is far from the docking station")
+                    : Reason("OUTSIDE_AREAS", "The mower is outside of the drivable areas"))
+             .With("distance", *distance)
+             .With("limit", limit);
+  return true;
 }
 
 void AlarmPart::Begin(CoreAccess core, AlarmState state, double now_s) {
@@ -340,6 +370,7 @@ json AlarmPart::PausedUntil() const {
 void AlarmPart::ResetWatch() {
   ResetDock();
   ResetGarden();
+  rough_since_.reset();
 }
 
 void AlarmPart::ResetDock() {
