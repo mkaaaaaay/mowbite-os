@@ -27,7 +27,7 @@ struct TelegramPin {
   std::string chat;
   json alarm;
   int64_t message = 0;  // 0: none
-  int64_t t = 0;        // of the report it shows
+  int64_t t = 0;        // of the position it shows, unix s
   bool photo = false;   // the alarm had one already
 };
 // A report to the chat: the picture with a sound for the first of an alarm, and the position on the pin. The status of

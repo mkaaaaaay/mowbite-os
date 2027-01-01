@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "json_fields.h"
 #include "mowbite_net/seal.h"
 #include "mowbite_net/telegram.h"
 #include "mowbite_net/texts.h"
@@ -14,10 +15,6 @@ namespace {
 constexpr int kBoxVersion = 1;
 constexpr long kUploadTimeout = 60;
 constexpr size_t kMaxUrl = 1000;
-
-json Get(const json& object, const char* key) {
-  return object.is_object() ? object.value(key, json()) : json();
-}
 
 // The picture sealed on the server, once for all phones and again once it may be gone; its key goes into their boxes
 // alone. False when it may go through later.
@@ -63,9 +60,7 @@ std::optional<AlarmReport> ReportPlan::Take(double mono, int64_t t) {
   const json position = with_position_ ? Get(alarm_, "position") : json();
   if (position.is_null() && !picture_) return std::nullopt;
   next_ = mono + every_;
-  const json state = Get(alarm_, "state");
-  return AlarmReport{Get(alarm_, "since"), t, state.is_string() ? state.get<std::string>() : "", position,
-                     std::exchange(picture_, nullptr)};
+  return AlarmReport{Get(alarm_, "since"), t, Text(alarm_, "state"), position, std::exchange(picture_, nullptr)};
 }
 
 void ReportOutbox::Add(AlarmReport report, std::vector<std::string> to, double mono) {
@@ -116,9 +111,7 @@ HttpRequest UploadRequest(const NotifyConfig& config, std::string sealed) {
 
 std::optional<std::string> UploadedUrl(const HttpResult& result) {
   if (!HttpOk(result.status)) return std::nullopt;
-  const json url = Get(Get(json::parse(result.body, nullptr, false), "attachment"), "url");
-  if (!url.is_string()) return std::nullopt;
-  const std::string text = url.get<std::string>();
+  const std::string text = Text(Get(json::parse(result.body, nullptr, false), "attachment"), "url");
   const bool web = text.rfind("https://", 0) == 0 || text.rfind("http://", 0) == 0;
   return web && text.size() <= kMaxUrl ? std::optional(text) : std::nullopt;
 }

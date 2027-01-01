@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "json_fields.h"
 #include "mowbite_net/seal.h"
 
 namespace mowbite_net {
@@ -14,20 +15,6 @@ constexpr int kPinLastsS = 86400;
 constexpr double kMaxAccuracy = 1500.0;
 constexpr size_t kCodeBytes = 16;
 constexpr size_t kMaxChatName = 64;
-
-json Get(const json& object, const char* key) {
-  return object.is_object() ? object.value(key, json()) : json();
-}
-
-std::string Text(const json& object, const char* key) {
-  const json value = Get(object, key);
-  return value.is_string() ? value.get<std::string>() : "";
-}
-
-int64_t Whole(const json& object, const char* key) {
-  const json value = Get(object, key);
-  return value.is_number_integer() ? value.get<int64_t>() : 0;
-}
 
 // At most n bytes, whole characters.
 std::string Short(std::string text, size_t n) {
@@ -103,10 +90,11 @@ long SendTelegramReport(Http& http, const TelegramChat& telegram, const AlarmRep
     // Sent again as a whole later; one it refuses leaves the position.
     if (HttpTransient(photo)) return photo;
   }
-  // A report that had to wait never moves the pin back.
-  if (report.position.is_null() || report.t < pin->t) return report.picture ? photo : 200;
+  // Telegram shows how old the pin is: without a newer position of the mower it stays as it is.
+  const int64_t t = Whole(report.position, "t");
+  if (report.position.is_null() || (pin->message != 0 && t <= pin->t)) return report.picture ? photo : 200;
   const long position = Pin(http, telegram, report, pin);
-  if (HttpOk(position)) pin->t = report.t;
+  if (HttpOk(position)) pin->t = t;
   return HttpOk(photo) ? photo : position;
 }
 

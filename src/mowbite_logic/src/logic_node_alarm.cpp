@@ -76,8 +76,8 @@ void LogicNode::SaveAlarmIfChanged() {
 }
 
 // {state, since, reason, distance, limit, watch, paused_until, siren, light, photos, mobile, report, code,
-// code_presses, position}: position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a pose, else null.
-// Called with the mutex held.
+// code_presses, position}: position {lat, lon, accuracy m, t unix s of the pose} only with an alarm, a datum and a
+// pose, else null. Called with the mutex held.
 json LogicNode::AlarmJsonLocked() const {
   json out = core_.View().Alarm().ToJson();
   out.update(core_.View().Alarm().Why());

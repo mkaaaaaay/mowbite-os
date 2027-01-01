@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <utility>
 
+#include "json_fields.h"
 #include "mowbite_api/catalog.h"
 #include "mowbite_net/texts.h"
 
@@ -25,11 +26,6 @@ bool IsProblem(const std::string& kind) {
 
 std::string Minutes(double seconds) {
   return std::to_string(static_cast<int64_t>(std::max(0.0, seconds) / 60.0));
-}
-
-std::string Text(const json& event, const char* key) {
-  const auto it = event.find(key);
-  return it != event.end() && it->is_string() ? it->get<std::string>() : "";
 }
 
 bool PushWord(const std::string& what) {

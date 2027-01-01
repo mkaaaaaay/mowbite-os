@@ -64,7 +64,8 @@ std::optional<std::string> SideBySide(const std::vector<std::string>& jpegs, std
   const int cell_height = alone ? 2 * kCellHeight : kCellHeight;
   std::vector<Picture> pictures;
   for (const std::string& jpeg : jpegs) {
-    if (auto picture = Read(decoder.get(), jpeg, cell_width, cell_height, error)) pictures.push_back(std::move(*picture));
+    auto picture = Read(decoder.get(), jpeg, cell_width, cell_height, error);
+    if (picture) pictures.push_back(std::move(*picture));
   }
   if (pictures.empty()) return std::nullopt;
 

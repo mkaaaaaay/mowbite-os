@@ -55,11 +55,13 @@ json Message(int64_t id, const std::string& text, const std::string& type = "pri
   return {{"update_id", id}, {"message", {{"text", text}, {"chat", chat}}}};
 }
 
-AlarmReport Report(int64_t t, const char* picture, const json& position) {
+// t: of the position.
+AlarmReport Report(int64_t t, const char* picture, json position) {
+  if (!position.is_null()) position["t"] = t;
   return {1800000000, t, "taken", position, picture ? std::make_shared<const std::string>(picture) : nullptr};
 }
 
-const json kHere = {{"lat", 52.1}, {"lon", 7.6}, {"accuracy", 2000.0}, {"t", 1800000005}};
+const json kHere = {{"lat", 52.1}, {"lon", 7.6}, {"accuracy", 2000.0}};
 
 }  // namespace
 
@@ -166,6 +168,8 @@ TEST(TelegramReport, ThePictureComesWithTheFirstSoundAndThePinMoves) {
   // One that waited brings its picture, and the pin stays where it is.
   SendTelegramReport(http, Linked(), Report(15, "jpeg", kHere), "x", &pin);
   EXPECT_EQ(http.sent.size(), 5u);
+  EXPECT_EQ(SendTelegramReport(http, Linked(), Report(20, nullptr, kHere), "x", &pin), 200);
+  EXPECT_EQ(http.sent.size(), 5u) << "no newer position, so none that looks new";
 
   EndTelegramPin(http, Linked(), &pin);
   EXPECT_EQ(http.sent.back().first, "stopMessageLiveLocation");
