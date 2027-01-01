@@ -92,6 +92,43 @@
       ],
       "type": "object"
     },
+    "alarm.code.set.params": {
+      "additionalProperties": false,
+      "description": "The params of alarm.code.set: The code",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "code": {
+          "description": "4 to 10 of code_buttons, power at most three times; [] removes it",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "alarm.code.set.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.code.set: What holds now",
+      "properties": {
+        "code_set": {
+          "description": "Whether there is a code",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code_set"
+      ],
+      "type": "object"
+    },
     "alarm.get.params": {
       "description": "The params of alarm.get: None",
       "type": "object"
@@ -100,6 +137,24 @@
       "additionalProperties": false,
       "description": "The result of alarm.get: The alarm now",
       "properties": {
+        "code": {
+          "description": "The code at the buttons now: entering; right, wrong or locked (too many wrong ones) for 3 s; null without an entry",
+          "enum": [
+            "entering",
+            "right",
+            "wrong",
+            "locked",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code_presses": {
+          "description": "Presses of the code so far while entering, else 0",
+          "type": "integer"
+        },
         "distance": {
           "description": "How far it was then (LEFT_DOCK, FAR_FROM_DOCK, OUTSIDE_AREAS)",
           "type": [
@@ -107,6 +162,10 @@
             "null"
           ],
           "x-unit": "m"
+        },
+        "light": {
+          "description": "Whether the lights are to flash now",
+          "type": "boolean"
         },
         "limit": {
           "description": "The limit of the reason",
@@ -167,6 +226,7 @@
             "LEFT_DOCK",
             "FAR_FROM_DOCK",
             "OUTSIDE_AREAS",
+            "RAISED",
             null
           ],
           "type": [
@@ -214,6 +274,9 @@
         "watch",
         "paused_until",
         "siren",
+        "light",
+        "code",
+        "code_presses",
         "position"
       ],
       "type": "object"
@@ -257,6 +320,40 @@
       ],
       "type": "object"
     },
+    "alarm.raise.params": {
+      "description": "The params of alarm.raise: Optional; other keys are ignored",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "light": {
+          "description": "The lights flash for light_seconds. true without",
+          "type": "boolean"
+        },
+        "siren": {
+          "description": "The siren sounds for siren_seconds. true without",
+          "type": "boolean"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "alarm.raise.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.raise: What happened",
+      "properties": {
+        "raised": {
+          "description": "false: it was taken already",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "raised"
+      ],
+      "type": "object"
+    },
     "alarm.settings.get.params": {
       "description": "The params of alarm.settings.get: None",
       "type": "object"
@@ -265,6 +362,18 @@
       "additionalProperties": false,
       "description": "The result of alarm.settings.get: The settings",
       "properties": {
+        "code_buttons": {
+          "description": "The buttons of this mower for a code, [] without such buttons",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "code_set": {
+          "description": "Whether there is a code (alarm.code.set); the code itself is never told",
+          "type": "boolean"
+        },
         "distance": {
           "description": "How far outside of the drivable areas it is taken. 2 without",
           "maximum": 30.0,
@@ -324,6 +433,25 @@
           ],
           "type": "object"
         },
+        "light": {
+          "description": "Whether the lights of the mower flash at taken, over the signal of an emergency and whatever the quiet time of the lights. true without",
+          "type": "boolean"
+        },
+        "light_from": {
+          "description": "As siren_from",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        },
+        "light_seconds": {
+          "description": "How long the lights flash unless the alarm ends before. 600 without",
+          "maximum": 3600.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
         "pause_minutes": {
           "description": "How long alarm.pause takes without seconds. 60 without",
           "maximum": 720.0,
@@ -334,6 +462,14 @@
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
           "type": "boolean"
+        },
+        "siren_from": {
+          "description": "moved: from moved on the station on, with dock_lift, and anew from taken; taken without",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
         },
         "siren_seconds": {
           "description": "How long the siren sounds unless the alarm ends before. 60 without",
@@ -353,7 +489,13 @@
         "pause_minutes",
         "siren",
         "siren_seconds",
-        "hours"
+        "siren_from",
+        "light",
+        "light_from",
+        "light_seconds",
+        "hours",
+        "code_set",
+        "code_buttons"
       ],
       "type": "object"
     },
@@ -423,6 +565,25 @@
           ],
           "type": "object"
         },
+        "light": {
+          "description": "Whether the lights of the mower flash at taken, over the signal of an emergency and whatever the quiet time of the lights. true without",
+          "type": "boolean"
+        },
+        "light_from": {
+          "description": "As siren_from",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        },
+        "light_seconds": {
+          "description": "How long the lights flash unless the alarm ends before. 600 without",
+          "maximum": 3600.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
         "pause_minutes": {
           "description": "How long alarm.pause takes without seconds. 60 without",
           "maximum": 720.0,
@@ -433,6 +594,14 @@
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
           "type": "boolean"
+        },
+        "siren_from": {
+          "description": "moved: from moved on the station on, with dock_lift, and anew from taken; taken without",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
         },
         "siren_seconds": {
           "description": "How long the siren sounds unless the alarm ends before. 60 without",
@@ -449,6 +618,18 @@
       "additionalProperties": false,
       "description": "The result of alarm.settings.set: The settings now",
       "properties": {
+        "code_buttons": {
+          "description": "The buttons of this mower for a code, [] without such buttons",
+          "items": {
+            "description": "One item",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "code_set": {
+          "description": "Whether there is a code (alarm.code.set); the code itself is never told",
+          "type": "boolean"
+        },
         "distance": {
           "description": "How far outside of the drivable areas it is taken. 2 without",
           "maximum": 30.0,
@@ -508,6 +689,25 @@
           ],
           "type": "object"
         },
+        "light": {
+          "description": "Whether the lights of the mower flash at taken, over the signal of an emergency and whatever the quiet time of the lights. true without",
+          "type": "boolean"
+        },
+        "light_from": {
+          "description": "As siren_from",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        },
+        "light_seconds": {
+          "description": "How long the lights flash unless the alarm ends before. 600 without",
+          "maximum": 3600.0,
+          "minimum": 10.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
         "pause_minutes": {
           "description": "How long alarm.pause takes without seconds. 60 without",
           "maximum": 720.0,
@@ -518,6 +718,14 @@
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
           "type": "boolean"
+        },
+        "siren_from": {
+          "description": "moved: from moved on the station on, with dock_lift, and anew from taken; taken without",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
         },
         "siren_seconds": {
           "description": "How long the siren sounds unless the alarm ends before. 60 without",
@@ -537,7 +745,13 @@
         "pause_minutes",
         "siren",
         "siren_seconds",
-        "hours"
+        "siren_from",
+        "light",
+        "light_from",
+        "light_seconds",
+        "hours",
+        "code_set",
+        "code_buttons"
       ],
       "type": "object"
     },
@@ -1878,7 +2092,7 @@
     },
     "event.ALARM": {
       "additionalProperties": false,
-      "description": "The alarm of a mower moved or carried off while it stood: after a minute on the docking station moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from the station or outside of the drivable areas by more than distance of alarm.settings. In the garden taken at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. It stays over a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED)",
+      "description": "The alarm of a mower moved or carried off while it stood: after a minute on the docking station moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from the station or outside of the drivable areas by more than distance of alarm.settings. In the garden taken at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. It stays over a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED). RAISED: the user raised it (alarm.raise)",
       "properties": {
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
@@ -1914,6 +2128,7 @@
             "LEFT_DOCK",
             "FAR_FROM_DOCK",
             "OUTSIDE_AREAS",
+            "RAISED",
             "CLEARED"
           ],
           "type": "string"
@@ -2000,7 +2215,7 @@
     },
     "event.ALARM_SETTINGS": {
       "additionalProperties": false,
-      "description": "Someone changed settings of the alarm, or paused it or ended the pause",
+      "description": "Someone changed settings of the alarm or its code, paused it or ended the pause, or entered too many wrong codes at the mower",
       "properties": {
         "changed": {
           "description": "The fields of alarm.settings with another value now, not with alarm.pause",
@@ -2027,7 +2242,7 @@
           "type": "string"
         },
         "seconds": {
-          "description": "How long, with paused",
+          "description": "How long, with paused and code_locked",
           "type": "integer",
           "x-unit": "s"
         },
@@ -2059,13 +2274,16 @@
           "description": "What happened; a type this version does not know carries only the envelope for sure"
         },
         "what": {
-          "description": "changed, off or on (enabled), paused or resumed (alarm.pause)",
+          "description": "changed, off or on (enabled), paused or resumed (alarm.pause, or the code with the client button), code_set, code_removed or code_locked",
           "enum": [
             "changed",
             "off",
             "on",
             "paused",
-            "resumed"
+            "resumed",
+            "code_set",
+            "code_removed",
+            "code_locked"
           ],
           "type": "string"
         },
@@ -22725,6 +22943,20 @@
           ],
           "type": "string"
         },
+        "siren_tone": {
+          "description": "The tone of the OS for SIREN, heard without an upload for it; null where the mower has only the tone of its board",
+          "enum": [
+            "siren",
+            "two_tone",
+            "beeps",
+            "horn",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "situations": {
           "description": "A situation, in the order to show them",
           "items": {
@@ -22826,6 +23058,7 @@
       "required": [
         "situations",
         "volume",
+        "siren_tone",
         "speaker",
         "board_sounds",
         "quiet",
@@ -23060,6 +23293,52 @@
       },
       "required": [
         "quiet"
+      ],
+      "type": "object"
+    },
+    "sound.siren_tone.params": {
+      "additionalProperties": false,
+      "description": "The params of sound.siren_tone: The tone",
+      "properties": {
+        "tone": {
+          "description": "Which one",
+          "enum": [
+            "siren",
+            "two_tone",
+            "beeps",
+            "horn"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "tone"
+      ],
+      "type": "object"
+    },
+    "sound.siren_tone.result": {
+      "additionalProperties": false,
+      "description": "The result of sound.siren_tone: The tone now",
+      "properties": {
+        "seconds": {
+          "description": "How long one round of it takes",
+          "type": "number",
+          "x-unit": "s"
+        },
+        "siren_tone": {
+          "description": "As in sound.list",
+          "enum": [
+            "siren",
+            "two_tone",
+            "beeps",
+            "horn"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "siren_tone",
+        "seconds"
       ],
       "type": "object"
     },
@@ -36124,11 +36403,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:155",
+  "$id": "urn:mowbite-os:api:156",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 155,
+  "x-api": 156,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -36910,6 +37189,14 @@
       "params": "#/$defs/alarm.clear.params",
       "result": "#/$defs/alarm.clear.result"
     },
+    "alarm.code.set": {
+      "description": "Sets the code that pauses the alarm at the mower, as alarm.pause without seconds: at rest a short press of power, then the buttons of the code, each pressed shortly and within 10 s of the one before. After 5 wrong codes none is taken for 5 min, twice as long after each 5 more up to an hour (CODE_LOCKED of ALARM_SETTINGS). While an alarm stands and there is a code, the buttons start nothing. -32602 with data {field, reason}: no_buttons where code_buttons is []; -32004 while an update holds the mower",
+      "home_only": false,
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/alarm.code.set.params",
+      "result": "#/$defs/alarm.code.set.result"
+    },
     "alarm.get": {
       "description": "The alarm of a mower moved or carried off while it stood, as the event ALARM tells it",
       "home_only": false,
@@ -36925,6 +37212,14 @@
       "offered": "",
       "params": "#/$defs/alarm.pause.params",
       "result": "#/$defs/alarm.pause.result"
+    },
+    "alarm.raise": {
+      "description": "The user raises the alarm: taken with the reason RAISED, in every state of the mower and whatever the settings; it drives and stops nothing. One that is taken already stays as it began. Ends by alarm.clear",
+      "home_only": false,
+      "node": "mowbite_logic",
+      "offered": "",
+      "params": "#/$defs/alarm.raise.params",
+      "result": "#/$defs/alarm.raise.result"
     },
     "alarm.settings.get": {
       "description": "What the user chose for the alarm",
@@ -38094,6 +38389,14 @@
       "params": "#/$defs/sound.set_quiet.params",
       "result": "#/$defs/sound.set_quiet.result"
     },
+    "sound.siren_tone": {
+      "description": "Chooses the tone of the OS for the siren of the alarm (situation SIREN); sound.play plays it to listen to. An upload for SIREN is heard instead until sound.delete. Refused (SOUND_REFUSED) with NO_FILE where siren_tone is null; -32004 while an update holds the mower",
+      "home_only": false,
+      "node": "mowbite_sound",
+      "offered": "with a speaker: a sound card once at least one sound is there, a board that plays files once it answers",
+      "params": "#/$defs/sound.siren_tone.params",
+      "result": "#/$defs/sound.siren_tone.result"
+    },
     "sound.speaker": {
       "description": "Stores whether a speaker is connected, as the owner says; the OS asks for no test and takes false at any time. With true the OS plays its sounds and turns off those the mower played by itself; false gives them back. The board takes either only while the mower stands with the blade off (board_sounds pending until then). -32004 while an update holds the mower",
       "home_only": false,
@@ -38450,6 +38753,25 @@
             "fix": "Look for the mower. Once it is back in its place, clear the alarm.",
             "help": "The mower was moved and now stands more than 2 m outside of the drivable areas. It may have been carried off.",
             "name": "Outside the areas"
+          }
+        }
+      },
+      "RAISED": {
+        "class": "cause",
+        "description": "The user raised the alarm",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Ist alles in Ordnung, hebe den Alarm auf.",
+            "help": "Jemand hat den Alarm in der App ausgelöst. Der Mäher macht auf sich aufmerksam.",
+            "name": "Alarm von dir ausgelöst"
+          },
+          "en": {
+            "fix": "If all is well, clear the alarm.",
+            "help": "Someone raised the alarm in the app. The mower is drawing attention to itself.",
+            "name": "Alarm raised by you"
           }
         }
       }

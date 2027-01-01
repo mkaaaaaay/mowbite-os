@@ -782,6 +782,17 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Far from the dock",
            "The mower was moved and is now more than 30 m from the dock. It may have been carried off.",
            "Look for the mower. Once it is back in its place, clear the alarm."}}}}},
+      {"RAISED",
+       {"The user raised the alarm",
+        {},
+        {{"de",
+          {"Alarm von dir ausgelöst",
+           "Jemand hat den Alarm in der App ausgelöst. Der Mäher macht auf sich aufmerksam.",
+           "Ist alles in Ordnung, hebe den Alarm auf."}},
+         {"en",
+          {"Alarm raised by you",
+           "Someone raised the alarm in the app. The mower is drawing attention to itself.",
+           "If all is well, clear the alarm."}}}}},
       {"LEFT_DOCK",
        {"The mower left the docking station without a command",
         {Distance(), Limit("m")},
@@ -3289,18 +3300,24 @@ const std::vector<EventEntry>& Events() {
             "moved by the lift sensor or 5 s off the contacts, then taken by a position within 5 m more than 30 m from "
             "the station or outside of the drivable areas by more than distance of alarm.settings. In the garden taken "
             "at once, by the lift sensor or turning wheels and a position outside of the areas for 10 s. It stays over "
-            "a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED)",
+            "a restart until alarm.clear, alarm.pause or enabled false (state none, reason CLEARED). RAISED: the user "
+            "raised it (alarm.raise)",
             Rated(true, {Text("state", "The alarm now", true, {"none", "moved", "taken"}),
                          Nullable(Integer("since", "unix s",
                                           "When it began, null without a safe clock then and with none", true))}),
             {R("LIFTED", "warning", "user"), R("LEFT_DOCK", "warning", "user"), R("FAR_FROM_DOCK", "error", "user"),
-             R("OUTSIDE_AREAS", "error", "user"), R("CLEARED", "info", "auto")},
+             R("OUTSIDE_AREAS", "error", "user"), R("RAISED", "error", "user"), R("CLEARED", "info", "auto")},
             "warning", "user"),
-      Event("ALARM_SETTINGS", "logic", "Someone changed settings of the alarm, or paused it or ended the pause",
-            Notice({Text("what", "changed, off or on (enabled), paused or resumed (alarm.pause)", true,
-                         {"changed", "off", "on", "paused", "resumed"}),
+      Event("ALARM_SETTINGS", "logic",
+            "Someone changed settings of the alarm or its code, paused it or ended the pause, or entered too many "
+            "wrong codes at the mower",
+            Notice({Text("what",
+                         "changed, off or on (enabled), paused or resumed (alarm.pause, or the code with the client "
+                         "button), code_set, code_removed or code_locked",
+                         true,
+                         {"changed", "off", "on", "paused", "resumed", "code_set", "code_removed", "code_locked"}),
                     List("changed", "The fields of alarm.settings with another value now, not with alarm.pause", false),
-                    Integer("seconds", "s", "How long, with paused")})),
+                    Integer("seconds", "s", "How long, with paused and code_locked")})),
       Event("CHARGING_SLOW", "logic",
             "On the docking station a charge current flows, but below the one that confirms charging (a battery "
             "charged gently: deep discharged or cold); once per stay until DOCKED, CHARGING_LOST once it stops",

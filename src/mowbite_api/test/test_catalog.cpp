@@ -715,7 +715,7 @@ TEST(Catalog, ParamsOfACommand) {
 // someone at the mower or changes the way into it.
 TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
   const std::set<std::string> open = {
-      "alarm.clear", "alarm.get", "alarm.pause", "alarm.settings.get", "alarm.settings.set",
+      "alarm.clear", "alarm.code.set", "alarm.get", "alarm.pause", "alarm.raise", "alarm.settings.get", "alarm.settings.set",
       "calibration.abort", "calibration.apply", "calibration.check", "calibration.result",
       "camera.list", "camera.stream", "camera.unlock", "count.get", "count.set", "data.rollback.confirm",
       "docking.abort", "docking.history", "docking.learned", "docking.learned_reset", "docking.start",
@@ -741,7 +741,7 @@ TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
       "schedule.get", "schedule.leftovers", "schedule.log", "schedule.set", "sensors.history", "sensors.list",
       "settings.notice.confirm", "setup.abort", "setup.export", "setup.firmware.export", "setup.get", "setup.image",
       "setup.platforms", "setup.ports", "sound.delete", "sound.list", "sound.login_tone", "sound.play",
-      "sound.set_quiet", "sound.speaker", "sound.stop", "sound.test", "sound.upload", "sound.volume", "stats.get",
+      "sound.set_quiet", "sound.siren_tone", "sound.speaker", "sound.stop", "sound.test", "sound.upload", "sound.volume", "stats.get",
       "stats.part_done", "stats.part_due", "stats.stops", "stats.stops.delete", "system.api", "system.hold",
       "system.info", "system.stats", "talk.start", "talk.stop", "undocking.abort", "update.abort", "update.check",
       "update.news", "update.rollback", "update.set_auto", "update.set_channel", "update.start",

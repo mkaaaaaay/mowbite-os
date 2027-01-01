@@ -901,6 +901,12 @@ std::vector<Field> AlarmSettingsFields(bool answer) {
       Bool("siren", "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at "
                     "the highest volume, whatever the volume and the quiet time of the sounds. false without"),
       Whole("siren_seconds", "s", 10, 600, "How long the siren sounds unless the alarm ends before. 60 without"),
+      Text("siren_from", "moved: from moved on the station on, with dock_lift, and anew from taken; taken without",
+           true, {"moved", "taken"}),
+      Bool("light", "Whether the lights of the mower flash at taken, over the signal of an emergency and whatever "
+                    "the quiet time of the lights. true without"),
+      Text("light_from", "As siren_from", true, {"moved", "taken"}),
+      Whole("light_seconds", "s", 10, 3600, "How long the lights flash unless the alarm ends before. 600 without"),
       Object("hours", "When it watches; without a safe clock or, with dark, a datum always",
              {Text("mode", "always; time: from from to to; dark: from sunset to sunrise at the datum of the map", true,
                    {"always", "time", "dark"}),
@@ -926,6 +932,14 @@ Field SoundQuiet(bool answer) {
                      "quiet: these too as effect says. keep without",
                      true, {"keep", "quiet"})},
                answer);
+}
+
+// AlarmSettingsFields with what alarm.settings.get and .set answer of the code beside them.
+std::vector<Field> AlarmSettingsAnswer() {
+  std::vector<Field> fields = AlarmSettingsFields(true);
+  fields.push_back(Bool("code_set", "Whether there is a code (alarm.code.set); the code itself is never told"));
+  fields.push_back(List("code_buttons", "The buttons of this mower for a code, [] without such buttons", Type::kString));
+  return fields;
 }
 
 // fields with what light.get_profile and sound.list tell of the quiet time beside it.
@@ -1569,7 +1583,7 @@ const std::vector<Method>& Methods() {
               {Text("state", "none, moved or taken", true, {"none", "moved", "taken"}),
                Time("since", "When it began, null without a safe clock then and with none"),
                Nullable(Text("reason", "Of the last change to moved or taken as at ALARM, null with none",
-                             true, {"LIFTED", "LEFT_DOCK", "FAR_FROM_DOCK", "OUTSIDE_AREAS"})),
+                             true, {"LIFTED", "LEFT_DOCK", "FAR_FROM_DOCK", "OUTSIDE_AREAS", "RAISED"})),
                Nullable(Number("distance", "m", "How far it was then (LEFT_DOCK, FAR_FROM_DOCK, OUTSIDE_AREAS)")),
                Nullable(Number("limit", "m", "The limit of the reason")),
                Text("watch",
@@ -1578,6 +1592,12 @@ const std::vector<Method>& Methods() {
                     true, {"none", "dock", "garden"}),
                Time("paused_until", "The end of alarm.pause, null without one or without a safe clock then"),
                Bool("siren", "Whether the siren is to sound now"),
+               Bool("light", "Whether the lights are to flash now"),
+               Nullable(Text("code",
+                             "The code at the buttons now: entering; right, wrong or locked (too many wrong ones) for "
+                             "3 s; null without an entry",
+                             true, {"entering", "right", "wrong", "locked"})),
+               Integer("code_presses", "Presses of the code so far while entering, else 0"),
                Nullable(Object("position",
                                "Where the localization saw the mower last, in WGS84; null without an alarm, a datum "
                                "or a pose",
@@ -1601,8 +1621,26 @@ const std::vector<Method>& Methods() {
        Object("result", "What holds now",
               {Integer("seconds", "s it takes"), Time("paused_until", "The end, null with 0 or without a safe clock")}),
        ""},
+      {"alarm.raise", "mowbite_logic",
+       "The user raises the alarm: taken with the reason RAISED, in every state of the mower and whatever the "
+       "settings; it drives and stops nothing. One that is taken already stays as it began. Ends by alarm.clear",
+       Open(Object("params", "Optional; other keys are ignored",
+                   {Bool("siren", "The siren sounds for siren_seconds. true without", false),
+                    Bool("light", "The lights flash for light_seconds. true without", false), Client()},
+                   false)),
+       Object("result", "What happened", {Bool("raised", "false: it was taken already")}), ""},
+      {"alarm.code.set", "mowbite_logic",
+       "Sets the code that pauses the alarm at the mower, as alarm.pause without seconds: at rest a short press of "
+       "power, then the buttons of the code, each pressed shortly and within 10 s of the one before. After 5 wrong "
+       "codes none is taken for 5 min, twice as long after each 5 more up to an hour (CODE_LOCKED of "
+       "ALARM_SETTINGS). While an alarm stands and there is a code, the buttons start nothing. -32602 with data "
+       "{field, reason}: no_buttons where code_buttons is []; -32004 while an update holds the mower",
+       Object("params", "The code",
+              {List("code", "4 to 10 of code_buttons, power at most three times; [] removes it", Type::kString),
+               Client()}),
+       Object("result", "What holds now", {Bool("code_set", "Whether there is a code")}), ""},
       {"alarm.settings.get", "mowbite_logic", "What the user chose for the alarm", NoParams(),
-       Object("result", "The settings", AlarmSettingsFields(true)), ""},
+       Object("result", "The settings", AlarmSettingsAnswer()), ""},
       {"alarm.settings.set", "mowbite_logic",
        "Changes settings of the alarm, all or nothing, in every state of the mower: -32602 with data {field, reason}, "
        "-32004 while an update holds the mower. Whether a message about the alarm comes to the phone is up to "
@@ -1613,7 +1651,7 @@ const std::vector<Method>& Methods() {
                 fields.push_back(Client());
                 return fields;
               }()),
-       Object("result", "The settings now", AlarmSettingsFields(true)), ""},
+       Object("result", "The settings now", AlarmSettingsAnswer()), ""},
       {"docking.history", "mowbite_logic",
        "The last tries of docking, oldest first, kept over a restart (at most 50 and 256 KB): t (unix s, null without "
        "a safe clock), job_id or null, try (from 1), guide (position or marker), result (docked, retry, failed, "
@@ -2167,6 +2205,10 @@ const std::vector<Method>& Methods() {
                                       Text("sha256", "SHA-256 of the original"),
                                       Number("seconds", "s", "How long it plays")}))}),
                Integer("volume", "0 to 100; 0 is silent"),
+               Nullable(Text("siren_tone",
+                             "The tone of the OS for SIREN, heard without an upload for it; null where the mower has "
+                             "only the tone of its board",
+                             true, SirenTones())),
                Nullable(Text("speaker",
                              "What the owner said of the speaker (sound.speaker), unset before he did; until it is "
                              "present the OS plays nothing but the test tone of sound.test. null where the OS knows "
@@ -2201,6 +2243,15 @@ const std::vector<Method>& Methods() {
        "and reason (missing, value, time, same); -32004 while an update holds the mower",
        Object("params", "The quiet time", {SoundQuiet(false)}),
        Object("result", "The quiet time now", {SoundQuiet(true)}),
+       kSoundOffered},
+      {"sound.siren_tone", "mowbite_sound",
+       "Chooses the tone of the OS for the siren of the alarm (situation SIREN); sound.play plays it to listen to. "
+       "An upload for SIREN is heard instead until sound.delete. Refused (SOUND_REFUSED) with NO_FILE where "
+       "siren_tone is null; -32004 while an update holds the mower",
+       Object("params", "The tone", {Text("tone", "Which one", true, SirenTones())}),
+       Object("result", "The tone now",
+              {Text("siren_tone", "As in sound.list", true, SirenTones()),
+               Number("seconds", "s", "How long one round of it takes")}),
        kSoundOffered},
       {"sound.test", "mowbite_sound",
        "Plays a short test tone, so that the owner can tell whether a speaker is connected; also before sound.speaker "
@@ -2905,6 +2956,16 @@ const std::vector<ScheduleLogWord>& ScheduleLogWords() {
       {"stopped_paused", "The pause covered every area left of the run", "", ""},
   };
   return words;
+}
+
+const std::vector<std::string>& SirenTones() {
+  static const std::vector<std::string> tones = {"siren", "two_tone", "beeps", "horn"};
+  return tones;
+}
+
+const std::vector<std::string>& AlarmCodeButtons() {
+  static const std::vector<std::string> buttons = {"home", "start", "power"};
+  return buttons;
 }
 
 const std::vector<std::string>& LoginTones() {
