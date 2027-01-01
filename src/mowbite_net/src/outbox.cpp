@@ -6,18 +6,10 @@
 #include <nlohmann/json.hpp>
 
 #include "mowbite_api/catalog.h"
+#include "mowbite_net/telegram.h"
 #include "mowbite_net/texts.h"
 
 namespace mowbite_net {
-
-namespace {
-
-// No answer, a server error or too many requests: it may go through later.
-bool Transient(long status) {
-  return status == 0 || status == 429 || status >= 500;
-}
-
-}  // namespace
 
 std::optional<HttpRequest> NtfyRequest(const Push& push, const NotifyConfig& config) {
   if (config.topic.empty()) return std::nullopt;
@@ -120,27 +112,36 @@ Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, doubl
   const auto wanted = [&to](const std::string& target) {
     return to.empty() || std::find(to.begin(), to.end(), target) != to.end();
   };
+  const auto stopped = [&delivery, &stop] {
+    if (!delivery.targets || !stop || !stop()) return false;
+    delivery.sent = false;
+    delivery.stopped = true;
+    delivery.retry.clear();
+    return true;
+  };
   if (!only && wanted(kTopicTarget)) {
     if (const std::optional<HttpRequest> request = NtfyRequest(push, config)) {
       delivery.targets = true;
       const HttpResult result = http.Send(*request);
       delivery.sent = delivery.sent || HttpOk(result.status);
-      if (Transient(result.status)) delivery.retry.push_back(kTopicTarget);
+      if (HttpTransient(result.status)) delivery.retry.push_back(kTopicTarget);
     }
   }
   for (const std::string& address : config.pushes) {
     if ((only && address != *only) || !wanted(address)) continue;
-    if (delivery.targets && stop && stop()) {
-      delivery.sent = false;
-      delivery.stopped = true;
-      delivery.retry.clear();
-      return delivery;
-    }
+    if (stopped()) return delivery;
     delivery.targets = true;
     const HttpResult result = http.Send(PhoneRequest(push, config, address, t));
     delivery.sent = delivery.sent || HttpOk(result.status);
-    if (Transient(result.status)) delivery.retry.push_back(address);
+    if (HttpTransient(result.status)) delivery.retry.push_back(address);
     if (result.status == 404 || result.status == 410) delivery.gone.push_back(address);
+  }
+  if (config.telegram.Linked() && (!only || *only == kTelegramTarget) && wanted(kTelegramTarget)) {
+    if (stopped()) return delivery;
+    delivery.targets = true;
+    const HttpResult result = http.Send(TelegramPush(config.telegram, push));
+    delivery.sent = delivery.sent || HttpOk(result.status);
+    if (HttpTransient(result.status)) delivery.retry.push_back(kTelegramTarget);
   }
   delivery.again = !delivery.retry.empty();
   return delivery;
@@ -158,6 +159,7 @@ std::vector<std::string> Outbox::TargetsOf(const Item& item) {
   if (!item.to.empty()) return item.to;
   std::vector<std::string> targets = item.config.pushes;
   if (!item.config.topic.empty()) targets.insert(targets.begin(), kTopicTarget);
+  if (item.config.telegram.Linked()) targets.push_back(kTelegramTarget);
   return targets;
 }
 

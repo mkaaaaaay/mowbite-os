@@ -3,6 +3,7 @@
 #include "mowbite_api/catalog.h"
 #include "mowbite_net/http.h"
 #include "mowbite_net/notify_config.h"
+#include "mowbite_net/seal.h"
 
 using namespace mowbite_net;
 
@@ -195,6 +196,114 @@ TEST(NotifyConfig, PushesTenAtMostOldestGoes) {
   EXPECT_EQ(target.only, "https://up.example/6");
   EXPECT_FALSE(CheckTest(nullptr, c, &target));
   EXPECT_FALSE(target.only);
+}
+
+TEST(NotifyConfig, AKeyComesWithItsPhoneAndGoesWithIt) {
+  const std::string key = Base64(std::string(32, 'k')), other = Base64(std::string(32, 'o'));
+  NotifyConfig config = DefaultConfig();
+  EXPECT_EQ(Field(AddPush({{"address", "https://up.example/a"}}, &config)), "");
+  EXPECT_EQ(config.drop, "") << "without a key nothing is sealed";
+  EXPECT_EQ(Field(AddPush({{"address", "https://up.example/a"}, {"key", key}}, &config)), "");
+  EXPECT_EQ(Field(AddPush({{"address", "https://up.example/b"}, {"key", key}}, &config)), "");
+  EXPECT_EQ(config.pushes.size(), 2u);
+  EXPECT_EQ(config.drop.size(), 32u);
+  const std::string drop = config.drop;
+  // Signed up again without one it keeps its key; a new one takes its place.
+  EXPECT_EQ(Field(AddPush({{"address", "https://up.example/a"}}, &config)), "");
+  EXPECT_EQ(config.keys["https://up.example/a"], key);
+  EXPECT_EQ(Field(AddPush({{"address", "https://up.example/a"}, {"key", other}}, &config)), "");
+  EXPECT_EQ(config.keys["https://up.example/a"], other);
+  EXPECT_EQ(config.drop, drop);
+
+  const json answer = ConfigAnswer(config, 0);
+  EXPECT_EQ(answer["sealed"], (json{"https://up.example/a", "https://up.example/b"}));
+  for (const std::string& secret : {key, other, drop}) EXPECT_EQ(answer.dump().find(secret), std::string::npos);
+  std::string error;
+  EXPECT_TRUE(ConfigFromJson(ConfigToJson(config), &error) == config) << error;
+
+  EXPECT_EQ(Field(RemovePush({{"address", "https://up.example/a"}}, &config)), "");
+  EXPECT_EQ(config.keys.count("https://up.example/a"), 0u);
+  for (int i = 0; i < mowbite_api::kNotifyMaxPushes; ++i) {
+    AddPush({{"address", "https://up.example/n" + std::to_string(i)}}, &config);
+  }
+  EXPECT_TRUE(config.keys.empty()) << "the oldest went with its key";
+}
+
+TEST(NotifyConfig, AKeyOfAnotherLengthIsRefused) {
+  NotifyConfig config = DefaultConfig();
+  const auto add = [&config](const json& key) {
+    return Field(AddPush({{"address", "https://up.example/a"}, {"key", key}}, &config));
+  };
+  EXPECT_EQ(add(5), "key/type");
+  EXPECT_EQ(add(""), "key/format");
+  EXPECT_EQ(add(Base64(std::string(31, 'k'))), "key/format");
+  EXPECT_EQ(add(Base64(std::string(33, 'k'))), "key/format");
+  EXPECT_EQ(add(std::string(44, '?')), "key/format");
+  EXPECT_TRUE(config.pushes.empty());
+  json file = ConfigToJson(config);
+  file["pushes"] = {"https://up.example/a"};
+  file["keys"] = {{"https://up.example/a", "short"}, {"https://up.example/gone", Base64(std::string(32, 'k'))}};
+  file["drop"] = "../x";
+  std::string error;
+  const NotifyConfig read = ConfigFromJson(file, &error);
+  EXPECT_FALSE(error.empty());
+  EXPECT_EQ(read.pushes.size(), 1u);
+  EXPECT_TRUE(read.keys.empty());
+  EXPECT_EQ(read.drop, "");
+}
+
+TEST(NotifyConfig, TheBotOfTelegramAndItsChat) {
+  const std::string token = "123456789:AAabcdefghijklmnopqrstuvwxyz_-01234";
+  NotifyConfig config = DefaultConfig();
+  std::string taken;
+  EXPECT_EQ(Field(CheckTelegram(nullptr, config, &taken)), "token/missing");
+  EXPECT_EQ(Field(CheckTelegram({{"token", 5}}, config, &taken)), "token/type");
+  for (const std::string& bad : {std::string(), std::string("123456789"), token + "/getMe", token + " ", "x" + token,
+                                 "123456789:" + std::string(101, 'a')}) {
+    EXPECT_EQ(Field(CheckTelegram({{"token", bad}}, config, &taken)), "token/format") << bad;
+  }
+  EXPECT_EQ(Field(CheckTelegram({{"token", token}, {"chat", "1"}}, config, &taken)), "chat/unknown");
+  EXPECT_EQ(Field(CheckTelegram({{"token", token}}, config, &taken)), "");
+  EXPECT_EQ(taken, token);
+  EXPECT_TRUE(ConfigAnswer(config, 0)["telegram"].is_null());
+
+  config.telegram.token = token;
+  config.telegram.bot = "robi_bot";
+  EXPECT_EQ(Field(CheckTelegram(nullptr, config, &taken)), "");
+  EXPECT_EQ(taken, token) << "the stored one";
+  EXPECT_EQ(ConfigAnswer(config, 0, 1800000000)["telegram"],
+            (json{{"bot", "robi_bot"}, {"chat", nullptr}, {"until", 1800000000}}));
+  std::string error;
+  EXPECT_TRUE(ConfigFromJson(ConfigToJson(config), &error) == config) << error;
+  config.telegram.chat = "-100123";
+  config.telegram.name = "Jo Doe";
+  const json answer = ConfigAnswer(config, 0);
+  EXPECT_EQ(answer["telegram"], (json{{"bot", "robi_bot"}, {"chat", "Jo Doe"}, {"until", nullptr}}));
+  EXPECT_EQ(answer.dump().find(token), std::string::npos);
+  EXPECT_EQ(answer.dump().find("100123"), std::string::npos);
+  EXPECT_TRUE(ConfigFromJson(ConfigToJson(config), &error) == config) << error;
+  EXPECT_TRUE(error.empty()) << error;
+
+  TestTarget target;
+  EXPECT_EQ(Field(CheckTest({{"channel", "telegram"}}, config, &target)), "");
+  EXPECT_EQ(target.only, kTelegramTarget);
+  EXPECT_FALSE(target.sms);
+  EXPECT_EQ(Field(CheckTest({{"channel", "telegram"}, {"number", "+49151123456"}}, config, &target)),
+            "number/unknown");
+
+  for (const auto& [key, bad] : {std::pair{"token", json("x")}, std::pair{"bot", json("a/b")},
+                                 std::pair{"chat", json("42\n")}, std::pair{"name", json(5)}}) {
+    json file = ConfigToJson(config);
+    file["telegram"][key] = bad;
+    error.clear();
+    EXPECT_TRUE(ConfigFromJson(file, &error).telegram == TelegramChat()) << key;
+    EXPECT_EQ(error, "telegram") << key;
+  }
+  EXPECT_EQ(Field(RemoveTelegram({{"x", 1}}, &config)), "x/unknown");
+  config.telegram.server = "http://127.0.0.1:1";
+  EXPECT_EQ(Field(RemoveTelegram(nullptr, &config)), "");
+  EXPECT_TRUE(config.telegram == TelegramChat());
+  EXPECT_EQ(config.telegram.server, "http://127.0.0.1:1");
 }
 
 TEST(NotifyConfig, SmsFiveAtMostEachNumberOnce) {

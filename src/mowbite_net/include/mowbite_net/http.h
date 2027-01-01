@@ -11,7 +11,7 @@
 
 namespace mowbite_net {
 
-// Each request gives up after this long (s), and an answer may hold this much.
+// A request gives up after this long (s) unless it says otherwise, and an answer may hold this much.
 constexpr long kHttpTimeout = 10;
 constexpr size_t kMaxAnswerBytes = size_t{64} * 1024;
 
@@ -21,6 +21,7 @@ struct HttpRequest {
   std::string body;                  // POST with a body, GET without
   // Only to an address outside the mower: never loopback or link-local, also not by a name that points there.
   bool outside = false;
+  long timeout = kHttpTimeout;
 };
 
 // Set once at the start from the parameter pushes_on_the_mower: only simulations, which have nothing but the loopback.
@@ -74,6 +75,11 @@ constexpr char kJsonHeader[] = "Content-Type: application/json";
 
 inline bool HttpOk(long status) {
   return status >= 200 && status < 300;
+}
+
+// No answer, a server error or too many requests: it may go through later.
+inline bool HttpTransient(long status) {
+  return status == 0 || status == 429 || status >= 500;
 }
 
 // For a log line: the error without an answer, else "HTTP <status>".

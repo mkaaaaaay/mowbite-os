@@ -1,12 +1,13 @@
 """mowbite_net and mowbite_stats in the simulation (FP22 B4): the whole stack of sim.launch.py on a private mosquitto,
-and one HTTP server on the loopback that plays the ntfy server, two phones (one no longer signed up) and open-meteo.
-notify.* over MQTT as the app does, a push of a change to the targets of before (G13), a test push that drops the
-phone gone, a push of an event, the weather for the schedule, stats.*, the way back to OpenMower through an updater the
-server plays (openmower.*); at the end the token is in no output of any process and in no file but notify.json, which
-only the owner may read.
+and one HTTP server on the loopback that plays the ntfy server, two phones (one no longer signed up), Telegram and
+open-meteo. notify.* over MQTT as the app does, a push of a change to the targets of before (G13), a test push that
+drops the phone gone, a push of an event, the reports of an alarm to a phone and to the chat of a bot, the weather for
+the schedule, stats.*, the way back to OpenMower through an updater the server plays (openmower.*); at the end no token
+is in any output of a process and in no file but notify.json, which only the owner may read.
 
 Run in a sourced workspace with mosquitto installed: launch_test /ws/src/mowbite_sim/test/test_net.py
 """
+import base64
 import json
 import os
 import stat
@@ -24,6 +25,7 @@ import rclpy
 from ament_index_python.packages import get_package_share_directory
 from launch.actions import TimerAction
 from mowbite_msgs.msg import MqttPublish, Weather, WeatherRequest
+from sensor_msgs.msg import CompressedImage
 from std_msgs.msg import String
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -33,6 +35,10 @@ MQTT_PORT = 18879
 HTTP_PORT = 18891
 BASE = f"http://127.0.0.1:{HTTP_PORT}"
 TOKEN = "tk_sim_7f3a9c"
+BOT_TOKEN = "123456789:sim_7f3a9c_sim_7f3a9c_sim"
+KEY = base64.b64encode(b"k" * 32).decode()
+SECRETS = (TOKEN, BOT_TOKEN, KEY)
+PICTURE = b"\xff\xd8 a picture of the garden \xff\xd9"
 PHONE = BASE + "/up/phone"
 GONE = BASE + "/up/gone"
 WORK = tempfile.mkdtemp(prefix="mowbite_net_")
@@ -42,6 +48,8 @@ WEATHER = {"current": {"precipitation": 0.4, "temperature_2m": 6.5},
            "minutely_15": {"precipitation": [0.1] * 12}}
 
 REQUESTS = []
+# What was written to the bot, for its next getUpdates.
+UPDATES = []
 LOCK = threading.Lock()
 UPDATER = "/cgi-bin/updater"
 # The status of the updater as its GET gives it; MowBite OS runs in OpenMower's place.
@@ -78,7 +86,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         length = int(self.headers.get("Content-Length", "0"))
-        self._record(json.loads(self.rfile.read(length) or b"null"))
+        data = self.rfile.read(length)
+        if self.headers.get("Content-Type") != "application/json":
+            self._record(data)
+            if self.path.startswith("/bot"):
+                self._text(json.dumps({"ok": True, "result": {"message_id": 1}}), "application/json")
+            else:
+                self._text(json.dumps({"id": "x", "attachment": {"url": BASE + "/file/x.bin"}}), "application/json")
+            return
+        self._record(json.loads(data or b"null"))
+        if self.path.startswith("/bot"):
+            self._telegram(self.path)
+            return
         if self.path == UPDATER + "?switch=openmower":
             # As the updater: ok on the OS without a switch on its way and with the JSON header, the switch begins.
             with LOCK:
@@ -92,6 +111,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _telegram(self, path):
+        if not path.startswith(f"/bot{BOT_TOKEN}/"):
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        with LOCK:
+            updates = UPDATES[:]
+            if path.endswith("/getUpdates"):
+                UPDATES.clear()
+        results = {"getMe": {"username": "sim_bot"}, "getUpdates": updates}
+        result = results.get(path.rsplit("/", 1)[1], {"message_id": 77})
+        self._text(json.dumps({"ok": True, "result": result}), "application/json")
+
     def log_message(self, *args):
         pass
 
@@ -101,6 +134,7 @@ def generate_test_description():
         text = f.read()
     with open(CONFIG, "w") as f:
         f.write(text + f"\nmowbite_net:\n  ros__parameters:\n    weather_server: {BASE}\n"
+                f"    telegram_server: {BASE}\n"
                 f"    updater_url: {BASE}{UPDATER}\n")
     return launch.LaunchDescription([mosquitto(WORK, MQTT_PORT),
                                      TimerAction(period=1.0, actions=[sim_stack(WORK, MQTT_PORT,
@@ -128,10 +162,13 @@ class TestNet(unittest.TestCase):
         cls.ask_weather = cls.node.create_publisher(WeatherRequest, "net/weather/request", 10)
         cls.publish = cls.node.create_publisher(MqttPublish, "bridge/publish", 100)
         cls.host_event = cls.node.create_publisher(String, "host/event", 50)
+        cls.picture = cls.node.create_publisher(CompressedImage, "camera/alarm_report", 1)
         cls.events = []
+        cls.modem = []
         cls.node.create_subscription(
             MqttPublish, "bridge/publish",
-            lambda m: cls.events.append(json.loads(m.payload)) if m.topic == "events/json" else None, 100)
+            lambda m: cls.events.append(json.loads(m.payload)) if m.topic == "events/json" else
+            cls.modem.append(json.loads(m.payload)) if m.topic == "mowbite/host/modem" else None, 100)
         cls.spin = threading.Thread(target=rclpy.spin, args=(cls.node,), daemon=True)
         cls.spin.start()
 
@@ -146,7 +183,8 @@ class TestNet(unittest.TestCase):
     def rpc(self, method, params=None):
         answer = mqtt_rpc(self.client, self.answers, self.lock, method, params)
         self.assertIsNotNone(answer, method)
-        self.assertNotIn(TOKEN, json.dumps(answer))
+        for secret in SECRETS:
+            self.assertNotIn(secret, json.dumps(answer))
         return answer
 
     def result(self, method, params=None):
@@ -223,6 +261,8 @@ class TestNet(unittest.TestCase):
         self.assertEqual(done[0]["body"]["title"], "Done mowing")
         self.assertEqual(done[0]["body"]["api"], "http://mower.sim")
 
+        self.alarm_reports()
+
         # The weather for the schedule, twice: the second from the store.
         for i in (1, 2):
             self.ask_weather.publish(WeatherRequest(id=i, latitude=52.12, longitude=9.99, hours=2))
@@ -272,10 +312,79 @@ class TestNet(unittest.TestCase):
                         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600, name)
                         continue
                     with open(path, "rb") as f:
-                        self.assertNotIn(TOKEN.encode(), f.read(), name)
+                        text = f.read()
+                    for secret in SECRETS:
+                        self.assertNotIn(secret.encode(), text, name)
                 except FileNotFoundError:
                     # A temp file renamed in the meantime.
                     continue
+
+    def alarm_reports(self):
+        """A bot linked to a chat, a phone with a key: both get the picture and the place of an alarm."""
+        def telegram(method, since=0):
+            return posts(since, f"/bot{BOT_TOKEN}/{method}")
+
+        refused = self.rpc("notify.telegram_begin", {"token": "123456789:another_token_of_a_bot"})["error"]
+        self.assertEqual((refused["code"], refused["data"]["event"], refused["data"]["reason"]),
+                         (-32600, "TELEGRAM_REFUSED", "TELEGRAM_TOKEN"), refused)
+        self.assertIsNone(self.result("notify.get")["telegram"])
+        begun = self.result("notify.telegram_begin", {"token": BOT_TOKEN})
+        self.assertEqual(begun["bot"], "sim_bot")
+        self.assertEqual(self.result("notify.get")["telegram"],
+                         {"bot": "sim_bot", "chat": None, "until": begun["until"]})
+        code = begun["link"].split("https://t.me/sim_bot?start=")[1]
+        with LOCK:
+            UPDATES.extend({"update_id": i, "message": {"text": text, "chat": {"id": i, "type": "private",
+                                                                              "first_name": f"Jo {i}"}}}
+                           for i, text in ((5, "/start guess"), (6, "/start " + code)))
+        hello = wait_until(lambda: telegram("sendMessage"), 15)
+        self.assertTrue(hello, "no word to the chat")
+        self.assertEqual((hello[0]["body"]["chat_id"], hello[0]["body"]["text"].split("\n")[0]),
+                         ("6", "Connected with Simi"))
+        self.assertEqual(self.result("notify.get")["telegram"], {"bot": "sim_bot", "chat": "Jo 6", "until": None})
+        self.assertEqual(self.result("notify.test", {"channel": "telegram"}), {"result": "sent"})
+        self.assertEqual(len(telegram("sendMessage")), 2)
+        self.assertEqual(self.result("notify.push_add", {"address": PHONE, "key": KEY})["sealed"], [PHONE])
+
+        mark = len(REQUESTS)
+        self.assertEqual(self.modem, [], "the modem is for an alarm only")
+        self.result("alarm.settings.set", {"photos": True, "report_photos": True})
+        self.assertEqual(self.result("alarm.raise", {"siren": False}), {"raised": True})
+
+        def reports():
+            return [r for r in posts(mark, "/up/phone") if r["body"]["kind"] == "alarm_report"]
+
+        def told():
+            self.picture.publish(CompressedImage(format="jpeg", data=PICTURE))
+            return reports() and telegram("sendLocation")
+
+        self.assertTrue(wait_until(told, 30, poll=0.5), REQUESTS[mark:])
+        self.assertEqual(self.modem[0], {"seconds": 90})
+        report = reports()[0]["body"]
+        self.assertEqual((report["kind"], report["v"]), ("alarm_report", 1))
+        self.assertEqual(sorted(report), ["box", "kind", "v"])
+        self.assertGreater(len(base64.b64decode(report["box"], validate=True)), 200)
+        with LOCK:
+            pictures = [r for r in REQUESTS[mark:] if isinstance(r["body"], bytes)]
+        photo = next(r for r in pictures if r["path"].endswith("/sendPhoto"))
+        upload = next(r for r in pictures if not r["path"].startswith("/bot"))
+        self.assertEqual(upload["auth"], "Bearer " + TOKEN)
+        self.assertEqual(len(upload["body"]), len(PICTURE) + 28)
+        self.assertNotIn(b"garden", upload["body"])
+        self.assertIn(PICTURE, photo["body"])
+        place = telegram("sendLocation")[0]["body"]
+        got = self.result("alarm.get")
+        self.assertAlmostEqual(place["latitude"], got["position"]["lat"], places=3)
+        self.assertEqual(got["report"], {"seconds": 300, "position": True, "photos": True})
+        self.assertIn("alarm_report", [e["kind"] for e in self.result("notify.log", {"limit": 5})])
+
+        # Over: the place moves no more, and the modem may go.
+        self.assertEqual(self.result("alarm.clear"), {"cleared": True})
+        ended = wait_until(lambda: telegram("stopMessageLiveLocation"), 15)
+        self.assertTrue(ended)
+        self.assertEqual(ended[0]["body"]["message_id"], 77)
+        self.assertTrue(wait_until(lambda: self.modem[-1] == {"seconds": 0}, 15), self.modem)
+        self.assertIsNone(self.result("notify.telegram_remove")["telegram"])
 
     def way_back(self):
         """openmower.*: offered while the updater says on; back checks the mower before it asks the updater."""
@@ -329,5 +438,6 @@ class TestOutput(unittest.TestCase):
     def test_the_token_is_in_no_output(self, proc_output):
         for process in proc_output.processes():
             text = "".join(o.text.decode(errors="replace") for o in proc_output[process])
-            self.assertNotIn(TOKEN, text, process)
+            for secret in SECRETS:
+                self.assertNotIn(secret, text, process)
             self.assertNotIn("/up/phone", text, process)

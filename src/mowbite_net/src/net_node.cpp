@@ -31,11 +31,13 @@
 #include <mowbite_msgs/msg/weather.hpp>
 #include <mowbite_msgs/msg/weather_request.hpp>
 #include <rclcpp/rclcpp.hpp>
-#include <std_msgs/msg/string.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <sensor_msgs/msg/compressed_image.hpp>
+#include <std_msgs/msg/string.hpp>
 
 #include "mowbite_hold/file_io.h"
 #include "mowbite_hold/file_writer.h"
+#include "mowbite_net/alarm_report.h"
 #include "mowbite_net/counter.h"
 #include "mowbite_net/http.h"
 #include "mowbite_net/modem_ask.h"
@@ -43,6 +45,7 @@
 #include "mowbite_net/notify_config.h"
 #include "mowbite_net/openmower.h"
 #include "mowbite_net/outbox.h"
+#include "mowbite_net/telegram.h"
 #include "mowbite_net/texts.h"
 #include "mowbite_net/weather.h"
 #include "mowbite_time/quiet.h"
@@ -62,6 +65,8 @@ constexpr double kCountFirst = 600.0;
 constexpr double kCountEvery = 3600.0;
 constexpr size_t kMaxFileBytes = size_t{64} * 1024;
 constexpr size_t kLogSize = 50;
+// Of the picture of a report; the ntfy server takes 2 MB.
+constexpr size_t kMaxReportBytes = 2000000;
 constexpr size_t kWeatherQueue = 8;
 constexpr char kSmsTopic[] = "mowbite/host/sms";
 constexpr char kModemTopic[] = "mowbite/host/modem";
@@ -86,8 +91,8 @@ rclcpp::QoS LatchedQos(size_t depth) {
 const std::vector<std::string>& NetMethods() {
   static const std::vector<std::string> methods = {
       "notify.get",    "notify.set",       "notify.test",       "notify.push_add", "notify.push_remove",
-      "notify.sms_add", "notify.sms_remove", "notify.snooze", "notify.log",      "count.get",
-      "count.set"};
+      "notify.sms_add", "notify.sms_remove", "notify.snooze", "notify.log",      "notify.telegram_begin",
+      "notify.telegram_remove", "count.get", "count.set"};
   return methods;
 }
 
@@ -107,8 +112,9 @@ bool WriteByName(const std::string& path, const std::string& text, std::string* 
 
 // The only node of the OS that talks to the internet, in a process of its own: the weather of open-meteo for the
 // schedule (net/weather/request, net/weather), the pushes of notify.* to an ntfy topic and the phones signed up in
-// MowBite, the SMS of notify.sms_* through the host (mowbite/host/sms), the count of mowers (count.*, counter.h) and
-// the way back to OpenMower through the updater beside the OS (openmower.*, openmower.h; 127.0.0.1 only).
+// MowBite with their reports of an alarm (alarm_report.h), the chat of a bot of Telegram (telegram.h), the SMS of
+// notify.sms_* through the host (mowbite/host/sms), the count of mowers (count.*, counter.h) and the way back to
+// OpenMower through the updater beside the OS (openmower.*, openmower.h; 127.0.0.1 only).
 // Files in data_dir: notify.json (0600, holds the token and the numbers), notify-state.json, notify-log.json and
 // count.json. Neither the token, an address of a phone, a whole number nor the id of the count goes into a log line;
 // the token and the id into no answer.
@@ -123,6 +129,8 @@ class NetNode : public rclcpp::Node {
         count_url_(declare_parameter("count_url", std::string(kCountUrl))),
         // The name of the platform as its platform.yaml gives it.
         platform_(declare_parameter("journal_platform", std::string())),
+        // Another server for the chat of Telegram only in tests.
+        telegram_server_(declare_parameter("telegram_server", std::string(kTelegramServer))),
         // Empty: no look at an updater (mowers without one, simulations).
         updater_url_(declare_parameter("updater_url", std::string(kUpdaterUrl))),
         writer_(WriteByName, [this](const mowbite_hold::FileWriter::Done& done) {
@@ -159,7 +167,16 @@ class NetNode : public rclcpp::Node {
         "host/event", rclcpp::QoS(50), [this](const std_msgs::msg::String& msg) { OnHostEvent(msg.data); });
     alarm_sub_ = create_subscription<std_msgs::msg::String>(
         "logic/alarm", LatchedQos(1), [this](const std_msgs::msg::String& msg) { OnAlarm(msg.data); });
-    alarm_timer_ = create_wall_timer(std::chrono::seconds(5), [this] { AskForModem(); });
+    report_sub_ = create_subscription<sensor_msgs::msg::CompressedImage>(
+        "camera/alarm_report", 1, [this](const sensor_msgs::msg::CompressedImage& msg) {
+          if (msg.format != "jpeg" || msg.data.size() > kMaxReportBytes) return;
+          std::lock_guard<std::mutex> lock(mutex_);
+          report_plan_.OnPicture(std::string(msg.data.begin(), msg.data.end()));
+        });
+    alarm_timer_ = create_wall_timer(std::chrono::seconds(5), [this] {
+      AskForModem();
+      TellLink();
+    });
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
         "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState& msg) { OnState(msg); });
     hw_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
@@ -193,6 +210,7 @@ class NetNode : public rclcpp::Node {
     PublishMethods(false);
     weather_thread_ = std::thread([this] { WeatherLoop(); });
     push_thread_ = std::thread([this] { PushLoop(); });
+    report_thread_ = std::thread([this] { ReportLoop(); });
     if (count_url_.empty()) {
       RCLCPP_INFO(get_logger(), "Count: no report in this start (count_url empty)");
     } else {
@@ -217,9 +235,11 @@ class NetNode : public rclcpp::Node {
     weather_wake_.notify_all();
     om_wake_.notify_all();
     push_wake_.notify_all();
+    report_wake_.notify_all();
     count_wake_.notify_all();
     if (weather_thread_.joinable()) weather_thread_.join();
     if (push_thread_.joinable()) push_thread_.join();
+    if (report_thread_.joinable()) report_thread_.join();
     if (count_thread_.joinable()) count_thread_.join();
     if (updater_thread_.joinable()) updater_thread_.join();
   }
@@ -229,6 +249,11 @@ class NetNode : public rclcpp::Node {
     std::string id;
     NotifyConfig config;
     std::optional<std::string> address;
+  };
+
+  struct LinkJob {
+    std::string id;
+    TelegramChat telegram;
   };
 
   // Maintenance told per part as it goes into notify-state.json.
@@ -279,6 +304,7 @@ class NetNode : public rclcpp::Node {
   void Load() {
     std::string error;
     config_ = ConfigFromJson(Read(kConfigFile), &error);
+    config_.telegram.server = telegram_server_;
     if (!error.empty()) RCLCPP_ERROR(get_logger(), "%s: %s; the defaults hold", kConfigFile, error.c_str());
     const json state = Read(kStateFile);
     if (state.is_object()) {
@@ -363,8 +389,8 @@ class NetNode : public rclcpp::Node {
                             : 0.0;
   }
 
-  // logic/alarm {state, since, mobile, position}: the position for the SMS of an alarm, the repeat while it is taken,
-  // and the modem of the host.
+  // logic/alarm {state, since, mobile, report, position}: the position for the SMS of an alarm, the repeat while it is
+  // taken, the modem of the host, and the reports.
   void OnAlarm(const std::string& text) {
     const json alarm = json::parse(text, nullptr, false);
     if (!alarm.is_object()) return;
@@ -387,6 +413,9 @@ class NetNode : public rclcpp::Node {
     }
     alarm_mobile_ = alarm.value("mobile", json()) == json(true);
     AskForModemLocked();
+    report_plan_.OnAlarm(alarm, MonotonicSeconds());
+    if (!report_plan_.Active()) report_told_.reset();
+    report_wake_.notify_one();
   }
 
   void AskForModem() {
@@ -442,7 +471,8 @@ class NetNode : public rclcpp::Node {
       SendSms(SmsOf(sms, config_, quiet, alarm_position_));
     }
     const NotifyConfig& config = before ? *before : config_;
-    if (pushes.empty() || !config.enabled || !config.stored || (config.topic.empty() && config.pushes.empty())) {
+    if (pushes.empty() || !config.enabled || !config.stored ||
+        (config.topic.empty() && config.pushes.empty() && !config.telegram.Linked())) {
       return;
     }
     const double t = WallSeconds(), mono = MonotonicSeconds();
@@ -526,6 +556,20 @@ class NetNode : public rclcpp::Node {
       bad = AddPush(params, &next);
     } else if (method == "notify.push_remove") {
       bad = RemovePush(params, &next);
+    } else if (method == "notify.telegram_begin") {
+      TelegramChat telegram = config_.telegram;
+      bad = CheckTelegram(params, config_, &telegram.token);
+      if (!bad && link_jobs_.size() >= kMaxTests) {
+        bad = Rejection{"params", "range", "at most " + std::to_string(kMaxTests) + " wait at a time"};
+      }
+      if (!bad) {
+        link_jobs_.push_back({request.id, telegram});
+        report_wake_.notify_one();
+        return;
+      }
+    } else if (method == "notify.telegram_remove") {
+      bad = RemoveTelegram(params, &next);
+      if (!bad) link_until_ = 0;
     } else if (method == "notify.sms_add") {
       bad = AddSms(params, &next);
     } else if (method == "notify.sms_remove") {
@@ -580,7 +624,7 @@ class NetNode : public rclcpp::Node {
                   config_.enabled ? "on" : "off", config_.topic.empty() ? "no topic" : "a topic",
                   config_.pushes.size(), config_.events.size(), config_.sms.size());
     }
-    const json answer = ConfigAnswer(config_, snooze_);
+    const json answer = ConfigAnswer(config_, snooze_, link_until_ > 0 ? json(link_until_) : json());
     lock.unlock();
     // G13: whoever changes where the pushes go, the targets of before hear of it.
     if (changed && before.stored) {
@@ -588,6 +632,18 @@ class NetNode : public rclcpp::Node {
       Flush(before);
     }
     Answer(request.id, answer);
+  }
+
+  // The targets of before hear of a bot or a chat of Telegram that changed; the notifier belongs to this thread.
+  void TellLink() {
+    std::optional<NotifyConfig> before;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      before.swap(link_before_);
+    }
+    if (!before || !before->stored) return;
+    notifier_.OnNotifyChanged();
+    Flush(before);
   }
 
   // count.get, count.set: the state after the call, {enabled}.
@@ -767,12 +823,18 @@ class NetNode : public rclcpp::Node {
   }
 
   void RefuseBack(const std::string& id, const BackRefusal& refusal) {
+    const json fields = refusal.until > 0 ? json{{"until", static_cast<int64_t>(refusal.until)}} : json::object();
+    RefuseAs(id, "OPENMOWER_REFUSED", refusal.reason, refusal.message, fields);
+  }
+
+  // event: one of the refusals of the catalog.
+  void RefuseAs(const std::string& id, const char* event, const std::string& reason, const std::string& message,
+                const json& fields = json::object()) {
     mowbite_msgs::msg::RpcError msg;
     msg.id = id;
     msg.code = mowbite_bridge::kInvalidRequest;
-    msg.message = refusal.message;
-    const json fields = refusal.until > 0 ? json{{"until", static_cast<int64_t>(refusal.until)}} : json::object();
-    msg.data = mowbite_bridge::RefusalData("OPENMOWER_REFUSED", refusal.reason, refusal.message, fields).dump();
+    msg.message = message;
+    msg.data = mowbite_bridge::RefusalData(event, reason, message, fields).dump();
     error_pub_->publish(msg);
   }
 
@@ -872,6 +934,104 @@ class NetNode : public rclcpp::Node {
     }
   }
 
+  // The reports of an alarm and the link to a chat of Telegram, in a thread of their own: a slow upload holds no push
+  // back.
+  void ReportLoop() {
+    std::unique_ptr<Http> http = MakeCurlHttp();
+    TelegramLink link;
+    TelegramPin pin;
+    while (true) {
+      std::optional<ReportOutbox::Item> item;
+      std::optional<LinkJob> job;
+      NotifyConfig config;
+      bool over = false;
+      {
+        std::unique_lock<std::mutex> lock(mutex_);
+        report_wake_.wait(lock, [this, &pin] {
+          return stop_ || report_plan_.Active() || report_outbox_.size() > 0 || !link_jobs_.empty() ||
+                 link_until_ > 0 || pin.message != 0;
+        });
+        report_wake_.wait_for(lock, std::chrono::seconds(1), [this] { return stop_ || !link_jobs_.empty(); });
+        if (stop_) return;
+        if (!link_jobs_.empty()) {
+          job = link_jobs_.front();
+          link_jobs_.pop_front();
+        }
+        if (link_until_ == 0) link.End();
+        const double mono = MonotonicSeconds();
+        if (auto report = report_plan_.Take(mono, static_cast<int64_t>(WallSeconds()))) {
+          report_outbox_.Add(std::move(*report), ReportTargets(config_), mono);
+        }
+        item = report_outbox_.Take(mono);
+        over = !report_plan_.Active() && !item && report_outbox_.size() == 0;
+        config = config_;
+      }
+      if (job) BeginLink(*http, *job, &link);
+      FollowLink(*http, &link);
+      if (over) EndTelegramPin(*http, config.telegram, &pin);
+      if (!item) continue;
+      ReportDelivery delivery;
+      try {
+        delivery = DeliverReport(*http, config, &*item, &pin, MonotonicSeconds(), Stopping());
+      } catch (const std::exception& error) {
+        RCLCPP_ERROR(get_logger(), "No report of the alarm: %s", error.what());
+        continue;
+      }
+      if (delivery.stopped) return;
+      std::lock_guard<std::mutex> lock(mutex_);
+      // In notify.log once for each alarm, and when it changes.
+      const bool sent = delivery.sent > 0;
+      if (report_told_ != sent) {
+        report_told_ = sent;
+        Push entry;
+        entry.kind = "alarm_report";
+        entry.title = Say(config.lang, entry.kind);
+        Logged(entry, sent);
+      }
+      Gone(delivery.gone);
+      report_outbox_.Again(std::move(*item), MonotonicSeconds());
+    }
+  }
+
+  // notify.telegram_begin: another bot ends the chat of the one before; the same one keeps it until the link is opened.
+  void BeginLink(Http& http, const LinkJob& job, TelegramLink* link) {
+    const std::string reason = link->Begin(http, job.telegram, MonotonicSeconds(), static_cast<int64_t>(WallSeconds()));
+    if (!reason.empty()) {
+      RefuseAs(job.id, "TELEGRAM_REFUSED", reason, "The bot was not set up");
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      link_until_ = link->until();
+      if (config_.telegram.token != link->telegram().token) TakeTelegram(link->telegram());
+    }
+    Answer(job.id, {{"bot", link->telegram().bot}, {"link", link->link()}, {"until", link->until()}});
+  }
+
+  void FollowLink(Http& http, TelegramLink* link) {
+    const std::optional<TelegramChat> chat = link->Poll(http, MonotonicSeconds());
+    Push hello;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!link->Waits(MonotonicSeconds())) link_until_ = 0;
+      if (!chat || config_.telegram.token != chat->token) return;
+      TakeTelegram(*chat);
+      const std::string name = MowerName(config_.lang, config_.name);
+      hello.title = Say(config_.lang, "telegram.title", {{"n", name}});
+      hello.message = Say(config_.lang, "telegram");
+    }
+    http.Send(TelegramPush(*chat, hello));
+  }
+
+  // mutex_ held.
+  void TakeTelegram(const TelegramChat& telegram) {
+    if (!link_before_) link_before_ = config_;
+    config_.telegram = telegram;
+    if (telegram.Linked()) config_.stored = true;
+    Write(kConfigFile, ConfigToJson(config_));
+    RCLCPP_INFO(get_logger(), "Telegram: a bot %s", telegram.Linked() ? "and its chat" : "without a chat yet");
+  }
+
   void RunTest(Http& http, const TestJob& job) {
     Push push;
     push.kind = "test";
@@ -922,9 +1082,7 @@ class NetNode : public rclcpp::Node {
   // Phones that are no longer signed up; mutex_ held.
   void Gone(const std::vector<std::string>& gone) {
     if (gone.empty()) return;
-    for (const std::string& address : gone) {
-      config_.pushes.erase(std::remove(config_.pushes.begin(), config_.pushes.end(), address), config_.pushes.end());
-    }
+    for (const std::string& address : gone) DropPush(address, &config_);
     Write(kConfigFile, ConfigToJson(config_));
     RCLCPP_INFO(get_logger(), "%zu phone(s) no longer signed up, %zu left", gone.size(), config_.pushes.size());
   }
@@ -933,13 +1091,14 @@ class NetNode : public rclcpp::Node {
   const std::string weather_server_;
   const std::string count_url_;
   const std::string platform_;
+  const std::string telegram_server_;
   const std::string updater_url_;
   mowbite_hold::FileWriter writer_;
   Notifier notifier_;
   Notifier sms_notifier_;
 
   std::mutex mutex_;  // config_, snooze_, log_, outbox_, tests_, count_, quiet_facts_, quiet_wall_, alarm_*,
-                      // modem_ask_
+                      // modem_ask_, report_*, link_*
   NotifyConfig config_;
   CountState count_;
   int64_t snooze_ = 0;
@@ -955,6 +1114,16 @@ class NetNode : public rclcpp::Node {
   std::optional<double> alarm_repeat_at_;
   bool alarm_mobile_ = false;
   ModemAsk modem_ask_;
+  ReportPlan report_plan_;
+  ReportOutbox report_outbox_;
+  // Whether the last report of this alarm reached a phone, as notify.log has it.
+  std::optional<bool> report_told_;
+  std::condition_variable report_wake_;
+  // notify.telegram_begin on its way, the end of the link in unix s (0: none waits), and the settings from before a
+  // change of it that TellLink has still to tell.
+  std::deque<LinkJob> link_jobs_;
+  int64_t link_until_ = 0;
+  std::optional<NotifyConfig> link_before_;
   std::condition_variable push_wake_;
   std::condition_variable count_wake_;
 
@@ -974,6 +1143,7 @@ class NetNode : public rclcpp::Node {
   std::atomic<bool> stop_{false};
   std::thread weather_thread_;
   std::thread push_thread_;
+  std::thread report_thread_;
   std::thread count_thread_;
   std::thread updater_thread_;
 
@@ -988,6 +1158,7 @@ class NetNode : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr host_event_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
   rclcpp::TimerBase::SharedPtr alarm_timer_;
+  rclcpp::Subscription<sensor_msgs::msg::CompressedImage>::SharedPtr report_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr hw_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::PartsUse>::SharedPtr parts_sub_;

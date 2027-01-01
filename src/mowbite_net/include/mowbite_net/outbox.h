@@ -22,8 +22,6 @@ constexpr double kProblemKeepS = 6 * 3600.0;
 // Wait before the next try of a target that did not answer (s), times the tries so far, at most kRetryMaxS.
 constexpr double kRetryAfter = 30.0;
 constexpr double kRetryMaxS = 300.0;
-// The name of the ntfy topic among the targets; a phone goes by its address.
-constexpr const char* kTopicTarget = "ntfy";
 
 // The ntfy request of a push: JSON to the server with the token as Bearer; none without a topic.
 std::optional<HttpRequest> NtfyRequest(const Push& push, const NotifyConfig& config);
@@ -71,11 +69,11 @@ struct Delivery {
   bool again = false;               // worth another try: a target did not answer or was busy
   bool stopped = false;             // the stop came between two targets: not sent, not tried again
   std::vector<std::string> gone;    // phone addresses that answered 404 or 410
-  std::vector<std::string> retry;   // the targets to try again (kTopicTarget or an address)
+  std::vector<std::string> retry;   // the targets to try again (a name or an address)
 };
 
-// To the topic and every phone of config, or to only (one phone, as notify.test may ask), or to the targets of `to`
-// when it names any; stop is asked before each target after the first.
+// To the topic, the chat of Telegram and every phone of config, or to only (one target, as notify.test may ask), or to
+// the targets of `to` when it names any; stop is asked before each target after the first.
 Delivery Deliver(Http& http, const Push& push, const NotifyConfig& config, double t,
                  const std::optional<std::string>& only = std::nullopt, const std::function<bool()>& stop = {},
                  const std::vector<std::string>& to = {});

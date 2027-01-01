@@ -12,7 +12,7 @@ HERE = os.path.dirname(__file__)
 NODE = os.path.join(HERE, "..", "src", "net_node.cpp")
 OUT = {"bridge/rpc/response", "bridge/rpc/error", "bridge/rpc/methods", "net/weather", "bridge/publish"}
 IN = {"bridge/rpc/request", "bridge/publish", "bridge/robot_state", "hw/status", "stats/parts", "schedule/notice",
-      "net/weather/request", "logic/alarm", "host/event"}
+      "net/weather/request", "logic/alarm", "host/event", "camera/alarm_report"}
 
 
 class Topics(unittest.TestCase):
@@ -31,7 +31,8 @@ class Topics(unittest.TestCase):
         calls = re.findall(r"RCLCPP_[A-Z]+\((.*?)\);", self.text, re.S)
         self.assertGreater(len(calls), 3)
         for call in calls:
-            for secret in ("token", ".topic.c_str", "address", "pushes[", "server", ".number.c_str", "sms["):
+            for secret in ("token", ".topic.c_str", "address", "pushes[", "keys", ".drop", "server", ".number.c_str",
+                           "sms[", "link", ".chat.c_str", "telegram.name"):
                 self.assertNotIn(secret, call, call)
 
 

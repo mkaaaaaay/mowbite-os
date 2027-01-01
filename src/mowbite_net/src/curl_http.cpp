@@ -61,7 +61,7 @@ class CurlHttp : public Http {
     curl_easy_setopt(curl_, CURLOPT_PROTOCOLS_STR, "http,https");
     curl_easy_setopt(curl_, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl_, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl_, CURLOPT_TIMEOUT, kHttpTimeout);
+    curl_easy_setopt(curl_, CURLOPT_TIMEOUT, request.timeout);
     curl_easy_setopt(curl_, CURLOPT_CONNECTTIMEOUT, kHttpTimeout);
     curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, headers);
     curl_easy_setopt(curl_, CURLOPT_WRITEFUNCTION, Collect);

@@ -26,6 +26,7 @@ const std::map<std::string, std::pair<std::string, std::string>>& Table() {
       {"alarm.raised",
        {"Der Alarm von {n} wurde in der App ausgelöst.", "The alarm of {n} was raised in the app."}},
       {"alarm.again", {"{n} ist immer noch nicht an seinem Platz.", "{n} is still not in its place."}},
+      {"alarm_report", {"Bericht zum Alarm", "Alarm report"}},
       {"alarm.clear.title", {"Alarm aufgehoben", "Alarm cleared"}},
       {"alarm.clear", {"Der Alarm von {n} ist aufgehoben.", "The alarm of {n} is cleared."}},
       {"emergency.title", {"Notaus", "Emergency stop"}},
@@ -191,6 +192,10 @@ const std::map<std::string, std::pair<std::string, std::string>>& Table() {
       {"test.title", {"Test von MowBite", "Test from MowBite"}},
       {"test", {"{n} meldet sich hier, wenn er Hilfe braucht.", "{n} will tell you here when it needs help."}},
       {"open", {"MowBite öffnen", "Open MowBite"}},
+      {"telegram.title", {"Mit {n} verbunden", "Connected with {n}"}},
+      {"telegram",
+       {"Nachrichten und Berichte zum Alarm kommen jetzt hier an.",
+        "Notifications and alarm reports now arrive here."}},
   };
   return table;
 }

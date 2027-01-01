@@ -7,6 +7,7 @@
 
 #include "mowbite_api/catalog.h"
 #include "mowbite_net/http.h"
+#include "mowbite_net/seal.h"
 #include "mowbite_time/tz.h"
 
 namespace mowbite_net {
@@ -15,6 +16,9 @@ namespace {
 
 constexpr size_t kMaxToken = 200;
 constexpr size_t kMaxAddress = 1000;
+constexpr size_t kMaxChatName = 64;
+// Random bytes of the topic for the pictures: nobody finds it, and only sealed pictures are there.
+constexpr size_t kDropBytes = 24;
 
 const std::regex& WebAddress() {
   static const std::regex re("^https?://[A-Za-z0-9.:/_-]{1,200}$");
@@ -70,6 +74,29 @@ std::optional<Rejection> Address(const json& params, std::string* address) {
   if (OnTheMower(HostOf(text))) return Bad("address", "range", "an address outside the mower");
   *address = text;
   return std::nullopt;
+}
+
+// As BotFather gives it; it goes into an address, so nothing else may be in it.
+bool IsBotToken(const std::string& text) {
+  static const std::regex re("^[0-9]{3,20}:[A-Za-z0-9_-]{20,100}$");
+  return std::regex_match(text, re);
+}
+
+// telegram of notify.json; false and nothing taken when it is none.
+bool TelegramFromJson(const json& file, TelegramChat* telegram) {
+  TelegramChat read = *telegram;
+  for (const auto& [key, text] : {std::pair{"token", &read.token}, std::pair{"bot", &read.bot},
+                                  std::pair{"chat", &read.chat}, std::pair{"name", &read.name}}) {
+    if (!file.is_object() || !file.contains(key) || !file[key].is_string()) return false;
+    *text = file[key].get<std::string>();
+  }
+  static const std::regex name("^[A-Za-z0-9_]{1,64}$"), id("^(-?[0-9]{1,20})?$");
+  if (!IsBotToken(read.token) || !std::regex_match(read.bot, name) || !std::regex_match(read.chat, id) ||
+      read.name.size() > kMaxChatName) {
+    return false;
+  }
+  *telegram = read;
+  return true;
 }
 
 // A list of event keys of the catalog, each once.
@@ -170,7 +197,8 @@ std::optional<Rejection> CheckKeys(const json& params, const std::set<std::strin
 bool NotifyConfig::operator==(const NotifyConfig& o) const {
   return enabled == o.enabled && server == o.server && topic == o.topic && token == o.token && lang == o.lang &&
          name == o.name && url == o.url && events == o.events && remind == o.remind &&
-         emergency_wait == o.emergency_wait && pushes == o.pushes && sms == o.sms && stored == o.stored;
+         emergency_wait == o.emergency_wait && pushes == o.pushes && keys == o.keys && drop == o.drop &&
+         telegram == o.telegram && sms == o.sms && stored == o.stored;
 }
 
 std::vector<std::string> AllEvents() {
@@ -206,6 +234,12 @@ NotifyConfig ConfigFromJson(const json& file, std::string* error) {
   params.erase("stored");
   const json pushes = params.contains("pushes") ? params["pushes"] : json::array();
   params.erase("pushes");
+  const json keys = params.value("keys", json());
+  params.erase("keys");
+  const json drop = params.value("drop", json());
+  params.erase("drop");
+  const json telegram = params.value("telegram", json());
+  params.erase("telegram");
   const json sms = params.contains("sms") ? params["sms"] : json::array();
   params.erase("sms");
   if (const std::optional<Rejection> bad = ApplySet(params, &config)) {
@@ -233,10 +267,15 @@ NotifyConfig ConfigFromJson(const json& file, std::string* error) {
   }
   for (const std::string& address : Strings(pushes)) {
     if (AddPush({{"address", address}}, &config)) *error = "a push address is not an http(s) URL";
+    if (!keys.is_object() || !keys.contains(address)) continue;
+    if (AddPush({{"address", address}, {"key", keys[address]}}, &config)) *error = "the key of a push address";
   }
   for (const json& target : sms.is_array() ? sms : json::array()) {
     if (auto bad = AddSms(target, &config)) *error = "an SMS number: " + bad->field + ": " + bad->message;
   }
+  static const std::regex topic(mowbite_api::kNotifyTopicPattern);
+  if (drop.is_string() && std::regex_match(drop.get<std::string>(), topic)) config.drop = drop.get<std::string>();
+  if (!telegram.is_null() && !TelegramFromJson(telegram, &config.telegram)) *error = "telegram";
   config.stored = file.contains("stored") && file["stored"].is_boolean() && file["stored"].get<bool>();
   return config;
 }
@@ -245,10 +284,23 @@ json ConfigToJson(const NotifyConfig& c) {
   return {{"schema", 1},       {"enabled", c.enabled}, {"server", c.server}, {"topic", c.topic},
           {"token", c.token},  {"lang", c.lang},       {"name", c.name},     {"url", c.url},
           {"events", c.events}, {"offered", AllEvents()}, {"remind", c.remind},
-          {"emergency_wait", c.emergency_wait}, {"pushes", c.pushes}, {"sms", SmsList(c)}, {"stored", c.stored}};
+          {"emergency_wait", c.emergency_wait}, {"pushes", c.pushes}, {"keys", c.keys}, {"drop", c.drop},
+          {"telegram", c.telegram.token.empty() ? json()
+                                                : json{{"token", c.telegram.token}, {"bot", c.telegram.bot},
+                                                       {"chat", c.telegram.chat}, {"name", c.telegram.name}}},
+          {"sms", SmsList(c)}, {"stored", c.stored}};
 }
 
-json ConfigAnswer(const NotifyConfig& c, int64_t snooze) {
+json ConfigAnswer(const NotifyConfig& c, int64_t snooze, const json& until) {
+  json sealed = json::array();
+  for (const std::string& address : c.pushes) {
+    if (c.keys.count(address) > 0) sealed.push_back(address);
+  }
+  json telegram;
+  if (!c.telegram.token.empty()) {
+    telegram = {{"bot", c.telegram.bot}, {"chat", nullptr}, {"until", until}};
+    if (c.telegram.Linked()) telegram["chat"] = c.telegram.name;
+  }
   return {{"schema", 1},
           {"enabled", c.enabled},
           {"server", c.server},
@@ -261,6 +313,8 @@ json ConfigAnswer(const NotifyConfig& c, int64_t snooze) {
           {"emergency_wait", c.emergency_wait},
           {"has_token", !c.token.empty()},
           {"pushes", c.pushes},
+          {"sealed", sealed},
+          {"telegram", telegram},
           {"sms", SmsList(c)},
           {"snooze", snooze},
           {"stored", c.stored}};
@@ -331,22 +385,40 @@ std::optional<Rejection> ApplySet(const json& params, NotifyConfig* config) {
 }
 
 std::optional<Rejection> AddPush(const json& params, NotifyConfig* config) {
-  if (auto bad = CheckKeys(params, {"address"}, false)) return bad;
+  if (auto bad = CheckKeys(params, {"address", "key"}, false)) return bad;
   std::string address;
   if (auto bad = Address(params, &address)) return bad;
+  std::string key;
+  if (params.contains("key")) {
+    if (!params["key"].is_string()) return Bad("key", "type", "32 bytes in base64");
+    key = params["key"].get<std::string>();
+    const auto bytes = FromBase64(key);
+    if (!bytes || bytes->size() != kKeyBytes) return Bad("key", "format", "32 bytes in base64");
+  }
   auto& pushes = config->pushes;
-  if (std::find(pushes.begin(), pushes.end(), address) != pushes.end()) return std::nullopt;
-  if (pushes.size() >= static_cast<size_t>(mowbite_api::kNotifyMaxPushes)) pushes.erase(pushes.begin());
-  pushes.push_back(address);
+  if (std::find(pushes.begin(), pushes.end(), address) == pushes.end()) {
+    if (pushes.size() >= static_cast<size_t>(mowbite_api::kNotifyMaxPushes)) {
+      DropPush(std::string(pushes.front()), config);
+    }
+    pushes.push_back(address);
+  }
+  if (!key.empty()) {
+    config->keys[address] = key;
+    if (config->drop.empty()) config->drop = RandomName(kDropBytes);
+  }
   return std::nullopt;
+}
+
+void DropPush(const std::string& address, NotifyConfig* config) {
+  config->keys.erase(address);
+  config->pushes.erase(std::remove(config->pushes.begin(), config->pushes.end(), address), config->pushes.end());
 }
 
 std::optional<Rejection> RemovePush(const json& params, NotifyConfig* config) {
   if (auto bad = CheckKeys(params, {"address"}, false)) return bad;
   if (!params.contains("address")) return Bad("address", "missing", "an address of pushes");
   if (!params["address"].is_string()) return Bad("address", "type", "an address of pushes");
-  auto& pushes = config->pushes;
-  pushes.erase(std::remove(pushes.begin(), pushes.end(), params["address"].get<std::string>()), pushes.end());
+  DropPush(params["address"].get<std::string>(), config);
   return std::nullopt;
 }
 
@@ -400,6 +472,26 @@ std::optional<Rejection> AddSms(const json& params, NotifyConfig* config) {
   return std::nullopt;
 }
 
+std::optional<Rejection> CheckTelegram(const json& params, const NotifyConfig& config, std::string* token) {
+  if (auto bad = CheckKeys(params, {"token"}, true)) return bad;
+  *token = config.telegram.token;
+  if (params.is_object() && params.contains("token")) {
+    if (!params["token"].is_string()) return Bad("token", "type", "the token BotFather gave");
+    *token = params["token"].get<std::string>();
+    if (!IsBotToken(*token)) return Bad("token", "format", "the token BotFather gave");
+  }
+  if (token->empty()) return Bad("token", "missing", "the token BotFather gave");
+  return std::nullopt;
+}
+
+std::optional<Rejection> RemoveTelegram(const json& params, NotifyConfig* config) {
+  if (auto bad = CheckKeys(params, {}, true)) return bad;
+  const std::string server = config->telegram.server;
+  config->telegram = {};
+  config->telegram.server = server;
+  return std::nullopt;
+}
+
 std::optional<Rejection> RemoveSms(const json& params, NotifyConfig* config) {
   if (auto bad = CheckKeys(params, {"number"}, false)) return bad;
   if (!params.contains("number")) return Bad("number", "missing", "a number of sms");
@@ -419,8 +511,18 @@ std::optional<Rejection> CheckTest(const json& params, const NotifyConfig& confi
   if (auto bad = CheckKeys(params, {"channel", "address", "number"}, true)) return bad;
   if (params.is_null()) return std::nullopt;
   if (params.contains("channel")) {
-    if (params["channel"] != "push" && params["channel"] != "sms") return Bad("channel", "range", "push or sms");
-    target->sms = params["channel"] == "sms";
+    const json& channel = params["channel"];
+    if (channel != "push" && channel != "sms" && channel != kTelegramTarget) {
+      return Bad("channel", "range", "push, sms or telegram");
+    }
+    target->sms = channel == "sms";
+    if (channel == kTelegramTarget) {
+      for (const char* key : {"address", "number"}) {
+        if (params.contains(key)) return Bad(key, "unknown", "not a key of channel telegram");
+      }
+      target->only = kTelegramTarget;
+      return std::nullopt;
+    }
   }
   const char* key = target->sms ? "number" : "address";
   const char* other = target->sms ? "address" : "number";
