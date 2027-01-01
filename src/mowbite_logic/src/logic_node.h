@@ -291,9 +291,10 @@ class LogicNode : public rclcpp::Node {
   void OnAlarmPause(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmRaise(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmCodeSet(const mowbite_msgs::msg::RpcRequest& request);
-  // A press that belongs to the code of the alarm, or would start something while one stands that a code can end.
-  // Called with the mutex held.
+  // A press that belongs to the code of the alarm, or would start something while one stands that a code can end: it
+  // does nothing else. Without the mutex.
   bool AlarmTakesPress(Button button, Press press);
+  bool AlarmTakesPressLocked(Button button, Press press);
   void OnAlarmSettingsGet(const mowbite_msgs::msg::RpcRequest& request);
   void OnAlarmSettingsSet(const mowbite_msgs::msg::RpcRequest& request);
   // The settings with code_set and code_buttons. Called with the mutex held.

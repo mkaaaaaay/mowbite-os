@@ -156,6 +156,17 @@ void LogicNode::OnAlarmRaise(const mowbite_msgs::msg::RpcRequest& request) {
 }
 
 bool LogicNode::AlarmTakesPress(Button button, Press press) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!AlarmTakesPressLocked(button, press)) return false;
+    core_.Call<&LogicCore::OnTouched>();
+  }
+  PublishAlarm();
+  Step();
+  return true;
+}
+
+bool LogicNode::AlarmTakesPressLocked(Button button, Press press) {
   const double now = MonotonicSeconds();
   const bool rests = core_.View().Rests();
   switch (alarm_code_.Press(button, press, rests, now)) {

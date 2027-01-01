@@ -626,23 +626,16 @@ void LogicNode::OnButton(const mowbite_msgs::msg::ButtonEvent& msg) {
 }
 
 void LogicNode::OnMowerButton(Button button, Press press) {
+  if (AlarmTakesPress(button, press)) return;
   std::string name;
   CommandOutcome outcome;
-  bool taken;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    taken = AlarmTakesPress(button, press);
-    name = taken ? "" : core_.View().ButtonCommand(button, press);
+    name = core_.View().ButtonCommand(button, press);
     core_.Call<&LogicCore::OnTouched>();
-    if (!name.empty()) {
-      outcome = core_.Call<&LogicCore::Command>(name, json{{"client", kButtonClient}}, NodeProblemLocked(name));
-    }
+    if (name.empty()) return;
+    outcome = core_.Call<&LogicCore::Command>(name, json{{"client", kButtonClient}}, NodeProblemLocked(name));
   }
-  if (taken) {
-    PublishAlarm();
-    Step();
-  }
-  if (name.empty()) return;
   if (outcome.accepted) {
     RCLCPP_INFO(get_logger(), "Button %d press %d: %s", static_cast<int>(button), static_cast<int>(press),
                 name.c_str());
