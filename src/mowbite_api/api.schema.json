@@ -183,6 +183,13 @@
           ],
           "x-unit": "unix s"
         },
+        "photos": {
+          "description": "s between two photos of each camera now, null while none are taken",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "position": {
           "additionalProperties": false,
           "description": "Where the localization saw the mower last, in WGS84; null without an alarm, a datum or a pose",
@@ -275,6 +282,7 @@
         "paused_until",
         "siren",
         "light",
+        "photos",
         "code",
         "code_presses",
         "position"
@@ -320,6 +328,244 @@
       ],
       "type": "object"
     },
+    "alarm.photos.delete.params": {
+      "additionalProperties": false,
+      "description": "The params of alarm.photos.delete: Which",
+      "properties": {
+        "alarm": {
+          "description": "One of alarms; all without",
+          "type": "integer"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "alarm.photos.delete.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.photos.delete: What went",
+      "properties": {
+        "removed": {
+          "description": "Photos removed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "removed"
+      ],
+      "type": "object"
+    },
+    "alarm.photos.image.params": {
+      "additionalProperties": false,
+      "description": "The params of alarm.photos.image: The piece",
+      "properties": {
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "name": {
+          "description": "name of a photo",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Where the piece begins, 0 without",
+          "type": "integer",
+          "x-unit": "B"
+        },
+        "size": {
+          "description": "Its size at most, the most without",
+          "maximum": 65536.0,
+          "minimum": 1.0,
+          "type": "integer",
+          "x-unit": "B"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "alarm.photos.image.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.photos.image: The piece",
+      "properties": {
+        "data": {
+          "description": "The piece in base64, empty at the end",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Where the piece begins",
+          "type": "integer",
+          "x-unit": "B"
+        },
+        "sha256": {
+          "description": "sha256 of the whole photo",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size of the whole photo",
+          "type": "integer",
+          "x-unit": "B"
+        },
+        "type": {
+          "description": "Always image/jpeg",
+          "enum": [
+            "image/jpeg"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "data",
+        "sha256",
+        "type"
+      ],
+      "type": "object"
+    },
+    "alarm.photos.list.params": {
+      "additionalProperties": false,
+      "description": "The params of alarm.photos.list: Which",
+      "properties": {
+        "alarm": {
+          "description": "One of alarms; that of before, else the newest without",
+          "type": "integer"
+        },
+        "before": {
+          "description": "Only photos older than this one, a name",
+          "type": "string"
+        },
+        "client": {
+          "description": "Who sent the command (app, ha), for the log and the events of its step",
+          "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Photos at most, 200 without",
+          "maximum": 500.0,
+          "minimum": 1.0,
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "alarm.photos.list.result": {
+      "additionalProperties": false,
+      "description": "The result of alarm.photos.list: What is there",
+      "properties": {
+        "alarms": {
+          "description": "Each alarm with photos",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "alarm": {
+                "description": "since of alarm.get; without a safe clock then the time of the first photo",
+                "type": "integer",
+                "x-unit": "unix s"
+              },
+              "bytes": {
+                "description": "Their bytes",
+                "type": "integer"
+              },
+              "first_t": {
+                "description": "When the first was taken",
+                "type": "number",
+                "x-unit": "unix s"
+              },
+              "last_t": {
+                "description": "When the last was taken",
+                "type": "number",
+                "x-unit": "unix s"
+              },
+              "photos": {
+                "description": "How many",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "alarm",
+              "photos",
+              "bytes",
+              "first_t",
+              "last_t"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "additionalProperties": false,
+          "description": "What the mower keeps",
+          "properties": {
+            "bytes": {
+              "description": "Bytes at most",
+              "type": "integer"
+            },
+            "days": {
+              "description": "Days at most",
+              "type": "number",
+              "x-unit": "d"
+            }
+          },
+          "required": [
+            "bytes",
+            "days"
+          ],
+          "type": "object"
+        },
+        "more": {
+          "description": "There are older ones of this alarm",
+          "type": "boolean"
+        },
+        "photos": {
+          "description": "The photos of one of them",
+          "items": {
+            "additionalProperties": false,
+            "description": "One item",
+            "properties": {
+              "bytes": {
+                "description": "Bytes of the JPEG",
+                "type": "integer"
+              },
+              "camera_id": {
+                "description": "The camera, an id of camera.list",
+                "type": "string"
+              },
+              "name": {
+                "description": "For alarm.photos.image",
+                "type": "string"
+              },
+              "t": {
+                "description": "When it was taken",
+                "type": "number",
+                "x-unit": "unix s"
+              }
+            },
+            "required": [
+              "name",
+              "camera_id",
+              "t",
+              "bytes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "alarms",
+        "photos",
+        "more",
+        "limit"
+      ],
+      "type": "object"
+    },
     "alarm.raise.params": {
       "description": "The params of alarm.raise: Optional; other keys are ignored",
       "properties": {
@@ -330,6 +576,10 @@
         },
         "light": {
           "description": "The lights flash for light_seconds. true without",
+          "type": "boolean"
+        },
+        "photos": {
+          "description": "The cameras take photos. photos of alarm.settings without",
           "type": "boolean"
         },
         "siren": {
@@ -459,6 +709,25 @@
           "type": "integer",
           "x-unit": "min"
         },
+        "photos": {
+          "description": "Whether the cameras take photos until the alarm ends (alarm.photos.list); they stay on the mower and show whoever is there. false without",
+          "type": "boolean"
+        },
+        "photos_from": {
+          "description": "As siren_from; moved without",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        },
+        "photos_seconds": {
+          "description": "Between two photos of a camera in the first 10 min, then at least 60 s. 5 without",
+          "maximum": 60.0,
+          "minimum": 3.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
           "type": "boolean"
@@ -493,6 +762,9 @@
         "light",
         "light_from",
         "light_seconds",
+        "photos",
+        "photos_from",
+        "photos_seconds",
         "hours",
         "code_set",
         "code_buttons"
@@ -590,6 +862,25 @@
           "minimum": 10.0,
           "type": "integer",
           "x-unit": "min"
+        },
+        "photos": {
+          "description": "Whether the cameras take photos until the alarm ends (alarm.photos.list); they stay on the mower and show whoever is there. false without",
+          "type": "boolean"
+        },
+        "photos_from": {
+          "description": "As siren_from; moved without",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        },
+        "photos_seconds": {
+          "description": "Between two photos of a camera in the first 10 min, then at least 60 s. 5 without",
+          "maximum": 60.0,
+          "minimum": 3.0,
+          "type": "integer",
+          "x-unit": "s"
         },
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
@@ -715,6 +1006,25 @@
           "type": "integer",
           "x-unit": "min"
         },
+        "photos": {
+          "description": "Whether the cameras take photos until the alarm ends (alarm.photos.list); they stay on the mower and show whoever is there. false without",
+          "type": "boolean"
+        },
+        "photos_from": {
+          "description": "As siren_from; moved without",
+          "enum": [
+            "moved",
+            "taken"
+          ],
+          "type": "string"
+        },
+        "photos_seconds": {
+          "description": "Between two photos of a camera in the first 10 min, then at least 60 s. 5 without",
+          "maximum": 60.0,
+          "minimum": 3.0,
+          "type": "integer",
+          "x-unit": "s"
+        },
         "siren": {
           "description": "Whether the speaker of the mower sounds the siren (situation SIREN of sound.list) at taken, at the highest volume, whatever the volume and the quiet time of the sounds. false without",
           "type": "boolean"
@@ -749,6 +1059,9 @@
         "light",
         "light_from",
         "light_seconds",
+        "photos",
+        "photos_from",
+        "photos_seconds",
         "hours",
         "code_set",
         "code_buttons"
@@ -1960,6 +2273,9 @@
           "$ref": "#/$defs/event.ALARM_SETTINGS"
         },
         {
+          "$ref": "#/$defs/event.ALARM_PHOTOS"
+        },
+        {
           "$ref": "#/$defs/event.CHARGING_SLOW"
         },
         {
@@ -2212,6 +2528,66 @@
       ],
       "type": "object",
       "x-emitter": "logic"
+    },
+    "event.ALARM_PHOTOS": {
+      "additionalProperties": false,
+      "description": "The first photo of an alarm is on the mower, or alarm.photos.delete removed photos",
+      "properties": {
+        "alarm": {
+          "description": "alarm of alarm.photos.list, null for all",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-unit": "unix s"
+        },
+        "id": {
+          "description": "Random id of the event, 32 letters and digits",
+          "type": "string"
+        },
+        "resume": {
+          "description": "Always auto",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        "severity": {
+          "description": "Always info",
+          "enum": [
+            "info"
+          ],
+          "type": "string"
+        },
+        "t": {
+          "description": "When it happened",
+          "type": "number",
+          "x-unit": "unix s"
+        },
+        "type": {
+          "const": "ALARM_PHOTOS",
+          "description": "What happened; a type this version does not know carries only the envelope for sure"
+        },
+        "what": {
+          "description": "begun or deleted",
+          "enum": [
+            "begun",
+            "deleted"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "t",
+        "type",
+        "what",
+        "alarm",
+        "severity",
+        "resume"
+      ],
+      "type": "object",
+      "x-emitter": "camera"
     },
     "event.ALARM_SETTINGS": {
       "additionalProperties": false,
@@ -12784,6 +13160,7 @@
               "DOCKING_FAILED",
               "ALARM",
               "ALARM_SETTINGS",
+              "ALARM_PHOTOS",
               "CHARGING_SLOW",
               "CHARGING_LOST",
               "DOCK_RECORDED",
@@ -36403,11 +36780,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:156",
+  "$id": "urn:mowbite-os:api:157",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 156,
+  "x-api": 157,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -37212,6 +37589,30 @@
       "offered": "",
       "params": "#/$defs/alarm.pause.params",
       "result": "#/$defs/alarm.pause.result"
+    },
+    "alarm.photos.delete": {
+      "description": "Removes the photos of an alarm, or all without alarm; ALARM_PHOTOS tells the other clients",
+      "home_only": false,
+      "node": "mowbite_camera",
+      "offered": "where the mower has a camera",
+      "params": "#/$defs/alarm.photos.delete.params",
+      "result": "#/$defs/alarm.photos.delete.result"
+    },
+    "alarm.photos.image": {
+      "description": "A photo of alarm.photos.list in pieces of at most 65536 bytes, as vision.obstacles.image. The OS puts none into a support file, backup or export. -32600 ALARM_PHOTO_REFUSED PHOTO_GONE for a name it does not keep (any more)",
+      "home_only": false,
+      "node": "mowbite_camera",
+      "offered": "where the mower has a camera",
+      "params": "#/$defs/alarm.photos.image.params",
+      "result": "#/$defs/alarm.photos.image.result"
+    },
+    "alarm.photos.list": {
+      "description": "The photos of alarms on the mower, newest first. Earlier alarms give way first, then of the newest what lies between its first 200 photos and its latest",
+      "home_only": false,
+      "node": "mowbite_camera",
+      "offered": "where the mower has a camera",
+      "params": "#/$defs/alarm.photos.list.params",
+      "result": "#/$defs/alarm.photos.list.result"
     },
     "alarm.raise": {
       "description": "The user raises the alarm: taken with the reason RAISED, in every state of the mower and whatever the settings; it drives and stops nothing. One that is taken already stays as it began. Ends by alarm.clear",
@@ -38772,6 +39173,27 @@
             "fix": "If all is well, clear the alarm.",
             "help": "Someone raised the alarm in the app. The mower is drawing attention to itself.",
             "name": "Alarm raised by you"
+          }
+        }
+      }
+    },
+    "ALARM_PHOTO_REFUSED": {
+      "PHOTO_GONE": {
+        "class": "cause",
+        "description": "The mower does not keep this photo (any more)",
+        "fields": {},
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Nichts zu tun.",
+            "help": "Der Mäher hat dieses Foto nicht mehr. Er behält nur die neuesten Notaus-Fotos für eine begrenzte Zeit, und mit dem Ausschalten der Notaus-Fotos löscht er alle.",
+            "name": "Foto nicht mehr da"
+          },
+          "en": {
+            "fix": "Nothing to do.",
+            "help": "The mower no longer has this photo. It keeps only the latest emergency photos for a limited time, and switching emergency photos off deletes them all.",
+            "name": "Photo gone"
           }
         }
       }

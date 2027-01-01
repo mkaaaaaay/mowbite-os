@@ -437,7 +437,7 @@ TEST(Catalog, EveryReasonOfTheSources) {
 // MANUAL_MOWING_REFUSED, AUTH_REFUSED, OPENMOWER_REFUSED and the others are groups of answers only: rated like an event,
 // but never one.
 TEST(Catalog, RefusalsAreNoEvents) {
-  ASSERT_EQ(Refusals().size(), 22u);
+  ASSERT_EQ(Refusals().size(), 23u);
   const EventEntry& answers = Refusals().front();
   EXPECT_EQ(answers.type, "COMMAND_REFUSED");
   EXPECT_EQ(FindEvent("COMMAND_REFUSED"), nullptr);
@@ -715,7 +715,8 @@ TEST(Catalog, ParamsOfACommand) {
 // someone at the mower or changes the way into it.
 TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
   const std::set<std::string> open = {
-      "alarm.clear", "alarm.code.set", "alarm.get", "alarm.pause", "alarm.raise", "alarm.settings.get", "alarm.settings.set",
+      "alarm.clear", "alarm.code.set", "alarm.get", "alarm.pause", "alarm.photos.delete", "alarm.photos.image",
+      "alarm.photos.list", "alarm.raise", "alarm.settings.get", "alarm.settings.set",
       "calibration.abort", "calibration.apply", "calibration.check", "calibration.result",
       "camera.list", "camera.stream", "camera.unlock", "count.get", "count.set", "data.rollback.confirm",
       "docking.abort", "docking.history", "docking.learned", "docking.learned_reset", "docking.start",

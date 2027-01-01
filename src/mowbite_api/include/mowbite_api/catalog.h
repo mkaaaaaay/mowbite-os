@@ -13,7 +13,7 @@ namespace mowbite_api {
 using Json = nlohmann::ordered_json;
 
 // The version of the app interface: one up for every change of the catalog, and only by adding (test_schema.cpp).
-constexpr int kApi = 156;
+constexpr int kApi = 157;
 
 // The break of the app interface: one up for a change that is not only adding (what counts: x-api-break in the
 // schema); an app goes with the OS of the same break whose api is at least the one it needs.
@@ -306,6 +306,9 @@ constexpr int kMapBackupMaxName = 60;
 constexpr int kMapBackupChunkBytes = 262144;
 // vision.obstacles.image: the most bytes of a piece (raw, before base64).
 constexpr int kObstacleImageBytes = 65536;
+// Photos in an answer of alarm.photos.list: without limit, and at most.
+constexpr int kAlarmPhotosDefault = 200;
+constexpr int kAlarmPhotosMax = 500;
 // vision.obstacles.*: the values of obstacle_mode by number, the kinds of an obstacle and what the mower did, the
 // latter from the least to the most.
 const std::vector<std::string>& ObstacleModes();
