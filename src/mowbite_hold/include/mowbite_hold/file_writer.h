@@ -27,7 +27,8 @@ class FileWriter {
   using Write = std::function<bool(const std::string& path, const std::string& text, std::string* error)>;
   enum class Wait { kWritten, kFailed, kTimeout };
 
-  FileWriter(Write write, Report report);
+  // results: false for files with ever new names, whose results would pile up; WaitFor is not for them then.
+  FileWriter(Write write, Report report, bool results = true);
   // Writes what is queued, then ends the thread.
   ~FileWriter();
   FileWriter(const FileWriter&) = delete;
@@ -51,6 +52,7 @@ class FileWriter {
 
   const Write write_;
   const Report report_;
+  const bool results_;
   mutable std::mutex mutex_;
   std::condition_variable work_;
   std::condition_variable done_;

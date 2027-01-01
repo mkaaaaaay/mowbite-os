@@ -154,10 +154,12 @@ class ObstaclesNode : public rclcpp::Node {
     EmergencyConfig emergency;
     if (!data_dir.empty()) emergency.dir = (std::filesystem::path(data_dir) / kEmergencyFolder).string();
     emergency_writer_ = std::make_unique<mowbite_hold::FileWriter>(
-        EmergencyPhotos::DiskWork, [this](const mowbite_hold::FileWriter::Done& done) {
+        EmergencyPhotos::DiskWork,
+        [this](const mowbite_hold::FileWriter::Done& done) {
           const std::lock_guard<std::mutex> lock(done_mutex_);
           done_.push_back(done);
-        });
+        },
+        false);
     emergency_ = std::make_unique<EmergencyPhotos>(
         emergency, [this](const std::string& text) { RCLCPP_WARN(get_logger(), "%s", text.c_str()); },
         [this](const std::string& path, std::string bytes) { emergency_writer_->Submit(path, std::move(bytes)); },

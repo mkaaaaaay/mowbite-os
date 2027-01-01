@@ -127,6 +127,17 @@ TEST(FileWriter, WaitForTellsTheLastWriteOfTheFile) {
   EXPECT_EQ(writer.WaitFor("session", seconds(5)), Wait::kFailed);
 }
 
+TEST(FileWriter, WithoutResultsItWritesAndRemembersNone) {
+  Disk disk;
+  disk.Release(10);
+  {
+    FileWriter writer(On(&disk), [](const FileWriter::Done& done) { EXPECT_TRUE(done.ok); }, false);
+    writer.Submit("a", "1");
+    EXPECT_EQ(writer.WaitFor("a", seconds(10)), Wait::kFailed);
+  }
+  EXPECT_EQ(disk.Written().size(), 1u);
+}
+
 TEST(FileWriter, BusyWhileAWriteRuns) {
   Disk disk;
   FileWriter writer(On(&disk), [](const FileWriter::Done&) {});

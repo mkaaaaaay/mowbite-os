@@ -5,7 +5,8 @@
 
 namespace mowbite_hold {
 
-FileWriter::FileWriter(Write write, Report report) : write_(std::move(write)), report_(std::move(report)) {
+FileWriter::FileWriter(Write write, Report report, bool results)
+    : write_(std::move(write)), report_(std::move(report)), results_(results) {
   thread_ = std::thread([this] { Run(); });
 }
 
@@ -64,7 +65,7 @@ void FileWriter::Run() {
     done.took = std::chrono::steady_clock::now() - started;
     report_(done);
     lock.lock();
-    written_[done.path] = done.ok;
+    if (results_) written_[done.path] = done.ok;
     writing_.clear();
     done_.notify_all();
   }
