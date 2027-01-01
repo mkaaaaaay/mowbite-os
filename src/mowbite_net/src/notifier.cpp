@@ -89,8 +89,9 @@ void Notifier::OnEvent(const json& event, double mono) {
     const bool again = std::exchange(alarm_moved_, state == "moved") && state == "taken";
     if (!Wanted("alarm")) return;
     if (state == "moved" || state == "taken") {
-      Emit("alarm", again ? "again" : "new", kPrioEmergency, "rotating_light",
-           Say(lang, "alarm." + state + ".title"), Say(lang, "alarm." + state, N()));
+      const std::string text = reason == "RAISED" ? "alarm.raised" : "alarm." + state;
+      Emit("alarm", again ? "again" : "new", kPrioEmergency, "rotating_light", Say(lang, text + ".title"),
+           Say(lang, text, N()));
     } else if (state == "none") {
       Emit("alarm", "clear", kPrioClear, "white_check_mark", Say(lang, "alarm.clear.title"),
            Say(lang, "alarm.clear", N()));
@@ -99,9 +100,11 @@ void Notifier::OnEvent(const json& event, double mono) {
     // Goes whatever is picked: nobody turns the alarm off unnoticed.
     const std::string what = Text(event, "what");
     if (what == "resumed") return;
-    const std::string kind = what == "off" || what == "paused" ? "alarm_" + what : "alarm_changed";
-    const int64_t seconds = what == "paused" ? event.value("seconds", int64_t{0}) : 0;
-    Emit(kind, "", kPrioInfo, "bell", Say(lang, kind + ".title"),
+    const bool own = what == "off" || what == "paused" || what == "code_set" || what == "code_removed" ||
+                     what == "code_locked";
+    const std::string kind = own ? "alarm_" + what : "alarm_changed";
+    const int64_t seconds = event.value("seconds", int64_t{0});
+    Emit(kind, "", what == "code_locked" ? kPrioEmergency : kPrioInfo, "bell", Say(lang, kind + ".title"),
          Say(lang, kind, {{"n", Name()}, {"minutes", std::to_string((seconds + 59) / 60)}}));
   } else if (type == "SMS") {
     // Goes whatever is picked: who counts on SMS has to know that none come.

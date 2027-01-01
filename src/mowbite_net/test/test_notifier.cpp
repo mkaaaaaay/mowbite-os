@@ -342,6 +342,17 @@ TEST(Notifier, OnlyPickedEvents) {
   EXPECT_EQ(n.Take().size(), 3u);
 }
 
+TEST(Notifier, AnAlarmTheUserRaisedDoesNotSayItWasCarriedOff) {
+  NotifyRules rules = All();
+  rules.events.insert("alarm");
+  Notifier n = Make(rules);
+  n.OnEvent({{"type", "ALARM"}, {"state", "taken"}, {"reason", "RAISED"}}, 1);
+  const std::vector<Push> out = n.Take();
+  ASSERT_EQ(out.size(), 1u);
+  EXPECT_EQ(out[0].kind, "alarm");
+  EXPECT_NE(out[0].message.find("raised in the app"), std::string::npos) << out[0].message;
+}
+
 TEST(Notifier, NobodyTurnsTheAlarmOffUnnoticed) {
   Notifier n = Make();
   const std::vector<std::pair<json, std::string>> told = {
@@ -349,6 +360,9 @@ TEST(Notifier, NobodyTurnsTheAlarmOffUnnoticed) {
       {{{"what", "on"}, {"changed", {"enabled"}}}, "alarm_changed"},
       {{{"what", "changed"}, {"changed", {"garden", "distance"}}}, "alarm_changed"},
       {{{"what", "paused"}, {"seconds", 5400}}, "alarm_paused"},
+      {{{"what", "code_set"}}, "alarm_code_set"},
+      {{{"what", "code_removed"}}, "alarm_code_removed"},
+      {{{"what", "code_locked"}, {"seconds", 300}}, "alarm_code_locked"},
       {{{"what", "resumed"}}, ""}};
   for (const auto& [details, kind] : told) {
     json event = details;
@@ -360,6 +374,10 @@ TEST(Notifier, NobodyTurnsTheAlarmOffUnnoticed) {
     EXPECT_EQ(out[0].kind, kind);
     EXPECT_FALSE(out[0].problem);
     EXPECT_EQ(out[0].message.find('{'), std::string::npos) << out[0].message;
+    EXPECT_NE(out[0].message.find(' '), std::string::npos) << "no text for " << kind;
+    if (kind == "alarm_code_locked") {
+      EXPECT_NE(out[0].message.find(" 5 "), std::string::npos) << out[0].message;
+    }
     if (kind == "alarm_paused") {
       EXPECT_NE(out[0].message.find(" 90 "), std::string::npos) << out[0].message;
     }
