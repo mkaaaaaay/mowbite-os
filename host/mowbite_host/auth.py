@@ -56,8 +56,8 @@ BRIDGE_STATUS = "mowbite/bridge/status"
 # is personal.
 CONFIRM_HOST = ("firmware.update", "host.esim_add", "host.kernel_probe", "host.remote_forget", "host.remote_login",
                 "host.remote_set", "host.ssh", "host.usb_mode", "host.wifi_set")
-CONFIRM_OS = ("ntrip.set", "notify.set", "notify.push_add", "notify.push_remove", "notify.sms_add",
-              "notify.sms_remove", "notify.telegram_begin", "notify.telegram_remove")
+CONFIRM_OS = ("alarm.code.set", "ntrip.set", "notify.set", "notify.push_add", "notify.push_remove",
+              "notify.sms_add", "notify.sms_remove", "notify.telegram_begin", "notify.telegram_remove")
 # Calls of the host that exist in the box only, and only for a device of the app (not Home Assistant).
 APP_BOX_HOST = ("host.hotspot_get", "host.hotspot_set")
 IN_BOX_OS = (*CONFIRM_OS, "notify.get", "notify.test")

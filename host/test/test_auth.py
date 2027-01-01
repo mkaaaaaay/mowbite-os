@@ -689,6 +689,17 @@ class AppBox(Flow):
                 self.assertEqual(self.outcome(user, held, n, method, remote),
                                  ([], "HOME_ONLY") if refused else ([method], None), (method, remote))
 
+    def test_what_carries_a_secret_goes_in_the_box(self):
+        with open(SCHEMA) as f:
+            schema = json.load(f)
+        names = {"code", "key", "password", "token"}
+        secret = {method for method in schema["x-methods"]
+                  if names & set(schema["$defs"][f"{method}.params"].get("properties", {}))}
+        # The token of a drive by hand is no secret of the user: it ends with the drive.
+        secret.discard("manual_mowing.alive")
+        self.assertIn("alarm.code.set", secret)
+        self.assertLessEqual(secret, {*auth.CONFIRM_HOST, *auth.CONFIRM_OS})
+
     # An OS that does not say it, or none that can be read: from away the box takes nothing.
     def test_an_os_that_does_not_say_it(self):
         for schema in (None, "no json", "{}", '{"x-methods": []}', '{"x-methods": {"host.ssh": {}}}',
