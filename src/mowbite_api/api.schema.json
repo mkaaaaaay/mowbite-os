@@ -39845,8 +39845,8 @@
           },
           "en": {
             "fix": "If all is well, clear the alarm.",
-            "help": "Someone raised the alarm in the app. The mower is drawing attention to itself.",
-            "name": "Alarm raised by you"
+            "help": "Someone triggered the alarm in the app. The mower is drawing attention to itself.",
+            "name": "Alarm triggered by you"
           }
         }
       }

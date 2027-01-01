@@ -350,7 +350,7 @@ TEST(Notifier, AnAlarmTheUserRaisedDoesNotSayItWasCarriedOff) {
   const std::vector<Push> out = n.Take();
   ASSERT_EQ(out.size(), 1u);
   EXPECT_EQ(out[0].kind, "alarm");
-  EXPECT_NE(out[0].message.find("raised in the app"), std::string::npos) << out[0].message;
+  EXPECT_NE(out[0].message.find("triggered in the app"), std::string::npos) << out[0].message;
 }
 
 TEST(Notifier, NobodyTurnsTheAlarmOffUnnoticed) {
