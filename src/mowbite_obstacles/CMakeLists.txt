@@ -63,5 +63,5 @@ if(BUILD_TESTING)
 endif()
 
 ament_export_targets(export_mowbite_obstacles HAS_LIBRARY_TARGET)
-ament_export_dependencies(nlohmann_json)
+ament_export_dependencies(nlohmann_json mowbite_api mowbite_bridge mowbite_hold mowbite_map mowbite_ntrip)
 ament_package()
