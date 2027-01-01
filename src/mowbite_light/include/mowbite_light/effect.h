@@ -81,6 +81,11 @@ using Profile = std::map<std::string, Effect>;
 Profile DefaultProfile();
 // The signal of an emergency, the same on every mower and not part of a profile.
 Effect EmergencyEffect();
+// The alarm of a mower carried off, over the signal of an emergency: whoever carries it lifts it. Red stays in it.
+Effect AlarmEffect();
+// The entry of the code of the alarm at the buttons: entering (presses so far), right, wrong or locked; nullopt for
+// any other word.
+std::optional<Effect> CodeEffect(const std::string& code);
 // In an emergency: STOP was held long enough, letting go releases. Like the emergency, not part of a profile.
 Effect StopReadyEffect();
 

@@ -131,6 +131,26 @@ void LightService::OnStopPress(StopPress press, double now) {
   stop_ready_until_ = now + (press == StopPress::kHeld ? kStopReadyMaxS : kStopReleasingS);
 }
 
+void LightService::OnAlarm(const Json& alarm, double now) {
+  const bool on = alarm.is_object() && alarm.value("light", Json()) == true;
+  if (!on) {
+    alarm_until_.reset();
+  } else if (!alarm_until_) {
+    alarm_until_ = now + kAlarmMaxS;
+  }
+  const Json code = alarm.is_object() ? alarm.value("code", Json()) : Json();
+  const Json presses = alarm.is_object() ? alarm.value("code_presses", Json()) : Json();
+  code_ = code.is_string() ? code.get<std::string>() : "";
+  const int pressed = presses.is_number_integer() ? presses.get<int>() : 0;
+  if (pressed > code_presses_) code_dark_until_ = now + kPressDarkS;
+  code_presses_ = pressed;
+}
+
+std::optional<Effect> LightService::CodeNow(double now) const {
+  const auto effect = CodeEffect(code_);
+  return effect && now < code_dark_until_ ? std::optional(Effect{}) : effect;
+}
+
 std::vector<Rgb> LightService::Frame(double now) {
   if (preview_ && now >= preview_until_) preview_.reset();
   if (!InEmergency() || (stop_ready_until_ && now >= *stop_ready_until_)) stop_ready_until_.reset();
@@ -141,6 +161,12 @@ std::vector<Rgb> LightService::Frame(double now) {
   if (emergency && stop_ready_until_) {
     key = "STOP_READY";
     effect = StopReadyEffect();
+  } else if (const auto code = CodeNow(now); code && !state_lost_) {
+    key = "CODE " + code_;
+    effect = *code;
+  } else if (alarm_until_ && now < *alarm_until_ && !state_lost_) {
+    key = "ALARM";
+    effect = AlarmEffect();
   } else if (emergency) {
     key = "EMERGENCY";
     effect = EmergencyEffect();

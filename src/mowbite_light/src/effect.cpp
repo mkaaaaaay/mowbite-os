@@ -344,6 +344,18 @@ Effect EmergencyEffect() {
   return Make(EffectKind::kBlink, {kRed}, 0.5);
 }
 
+Effect AlarmEffect() {
+  return Make(EffectKind::kBlink, {kRed, kWhite}, 0.5);
+}
+
+std::optional<Effect> CodeEffect(const std::string& code) {
+  if (code == "entering") return Make(EffectKind::kSolid, {kBlue}, 1.0);
+  if (code == "right") return Make(EffectKind::kSolid, {kGreen}, 1.0);
+  if (code == "wrong") return Make(EffectKind::kBlink, {kYellow}, 0.5);
+  if (code == "locked") return Make(EffectKind::kSolid, {kYellow}, 1.0);
+  return std::nullopt;
+}
+
 Effect StopReadyEffect() {
   return Make(EffectKind::kSolid, {kGreen}, 1.0);
 }

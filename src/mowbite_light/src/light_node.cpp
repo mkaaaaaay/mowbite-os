@@ -14,6 +14,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <std_msgs/msg/int64.hpp>
+#include <std_msgs/msg/string.hpp>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,10 @@ class LightNode : public rclcpp::Node {
     hold_sub_ = create_subscription<std_msgs::msg::Int64>(
         "logic/hold", LatchedQos(1), [this](const std_msgs::msg::Int64::ConstSharedPtr& msg) {
           service_.SetHold(msg->data);
+        });
+    alarm_sub_ = create_subscription<std_msgs::msg::String>(
+        "logic/alarm", LatchedQos(1), [this](const std_msgs::msg::String::ConstSharedPtr& msg) {
+          service_.OnAlarm(Json::parse(msg->data, nullptr, false), MonotonicSeconds());
         });
     quiet_source_ = std::make_unique<mowbite_time::QuietSource>(
         *this, [this](const mowbite_time::QuietFacts& facts, int64_t wall) { service_.SetQuietFacts(facts, wall); });
@@ -254,6 +259,7 @@ class LightNode : public rclcpp::Node {
   rclcpp::Subscription<mowbite_msgs::msg::RobotState>::SharedPtr state_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::HardwareStatus>::SharedPtr status_sub_;
   rclcpp::Subscription<std_msgs::msg::Int64>::SharedPtr hold_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr alarm_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::MqttPublish>::SharedPtr publish_sub_;
   rclcpp::Subscription<mowbite_msgs::msg::ButtonEvent>::SharedPtr button_sub_;
   rclcpp::TimerBase::SharedPtr timer_;

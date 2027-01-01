@@ -397,6 +397,64 @@ TEST(LightService, TheReadySignalOfStop) {
   EXPECT_EQ(service.Frame(30.0)[0], kRed);
 }
 
+// Red and white over the signal of an emergency: whoever carries it off lifts it.
+TEST(LightService, TheAlarmFlashesOverTheEmergencyAndTheQuietTime) {
+  const Rgb white{255, 255, 255};
+  LightService service(Config());
+  service.SetRobotState("IDLE", true, false, 0.8);
+  service.OnAlarm({{"state", "taken"}, {"light", false}}, 1.0);
+  service.Frame(1.0);
+  EXPECT_EQ(service.Frame(1.3)[0], Rgb{});
+  service.OnAlarm({{"state", "taken"}, {"light", true}}, 2.0);
+  EXPECT_EQ(service.Frame(2.0)[0], kRed);
+  EXPECT_EQ(service.Frame(2.3)[0], white);
+  // STOP held still shows that letting go releases.
+  service.OnStopPress(StopPress::kHeld, 3.0);
+  EXPECT_EQ(service.Frame(3.1)[0], (Rgb{0, 255, 0}));
+  service.OnStopPress(StopPress::kCanceled, 3.5);
+  // Without a word of the logic the emergency shows again, and after an hour at the latest.
+  service.SetStateLost(true);
+  service.Frame(4.0);
+  EXPECT_EQ(service.Frame(4.3)[0], Rgb{});
+  service.SetStateLost(false);
+  service.Frame(5.0);
+  EXPECT_EQ(service.Frame(5.3)[0], white);
+  service.Frame(3602.0);
+  EXPECT_EQ(service.Frame(3602.3)[0], Rgb{});
+  service.OnAlarm({{"light", true}}, 3603.0);
+  EXPECT_EQ(service.Frame(3603.3)[0], Rgb{}) << "the same alarm gets no second hour";
+  service.OnAlarm(Json(), 3604.0);
+  service.OnAlarm({{"light", true}}, 3605.0);
+  service.Frame(3605.0);
+  EXPECT_EQ(service.Frame(3605.3)[0], white);
+}
+
+TEST(LightService, TheCodeAtTheButtonsShowsEveryPressAndHowItWent) {
+  const Rgb blue{0, 80, 255};
+  LightService service(Config());
+  service.SetRobotState("IDLE", true, false, 0.8);
+  const auto code = [&](const Json& what, int presses, double now) {
+    service.OnAlarm({{"light", true}, {"code", what}, {"code_presses", presses}}, now);
+  };
+  code("entering", 0, 1.0);
+  EXPECT_EQ(service.Frame(1.0)[0], blue);
+  code("entering", 1, 2.0);
+  EXPECT_EQ(service.Frame(2.1)[0], Rgb{});
+  EXPECT_EQ(service.Frame(2.2)[0], blue);
+  code("right", 0, 3.0);
+  EXPECT_EQ(service.Frame(3.0)[0], (Rgb{0, 255, 0}));
+  code("wrong", 0, 4.0);
+  const Rgb wrong = service.Frame(4.0)[0];
+  EXPECT_TRUE(wrong != kRed && wrong != blue && wrong != Rgb{});
+  code("locked", 0, 5.0);
+  EXPECT_EQ(service.Frame(5.4)[0], wrong);
+  // The entry ended: the alarm shows again, and no other word does.
+  code(nullptr, 0, 6.0);
+  EXPECT_EQ(service.Frame(6.0)[0], kRed);
+  code("new", 0, 7.0);
+  EXPECT_EQ(service.Frame(7.0)[0], kRed);
+}
+
 TEST(LightService, APreviewHasItsLimits) {
   LightService service(Config());
   const Json blue = {{"effect", "solid"}, {"colors", {"#0000ff"}}};

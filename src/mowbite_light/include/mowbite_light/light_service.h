@@ -80,6 +80,9 @@ class LightService {
   // In an emergency held shows the ready signal over the emergency, long keeps it while the release runs, canceled
   // ends it; the end of the emergency ends it too.
   void OnStopPress(StopPress press, double now);
+  // logic/alarm: the alarm flashes over everything but the ready signal of STOP and the code at the buttons, at most
+  // kAlarmMaxS, and not once robot_state is lost; every press of the code goes dark for a moment.
+  void OnAlarm(const Json& alarm, double now);
 
   // The colours of the chain at now (s), within max_brightness and max_current_ma; level shows the battery.
   std::vector<Rgb> Frame(double now);
@@ -96,6 +99,10 @@ class LightService {
   // Writes profile and quiet time to the file; "" or why not.
   std::string Store(const Profile& profile, const LightQuiet& quiet) const;
   RpcOutcome RefuseInHold() const;
+  static constexpr double kAlarmMaxS = 3600;
+  static constexpr double kPressDarkS = 0.15;
+  // The effect of the code at now; nullopt without an entry.
+  std::optional<Effect> CodeNow(double now) const;
   bool InEmergency() const { return emergency_ || driver_emergency_ || state_lost_; }
 
   LightConfig config_;
@@ -120,6 +127,10 @@ class LightService {
   bool announce_fixed_ = false;
   // Until when the ready signal of STOP shows.
   std::optional<double> stop_ready_until_;
+  std::optional<double> alarm_until_;
+  std::string code_;
+  int code_presses_ = 0;
+  double code_dark_until_ = 0;
   std::optional<Effect> preview_;
   double preview_until_ = 0;
   unsigned previews_ = 0;
