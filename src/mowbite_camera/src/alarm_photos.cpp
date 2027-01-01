@@ -119,12 +119,11 @@ bool AlarmPhotos::Due(const std::string& camera_id, double now) const {
 
 void AlarmPhotos::OnPicture(const std::string& camera_id, std::string jpeg, double now, double wall) {
   if (!Due(camera_id, now) || !IsCameraId(camera_id)) return;
+  next_[camera_id] = now + every_;
   if (!IsJpeg(jpeg) || jpeg.size() > mowbite_obstacles::kMaxImageBytes) {
-    next_[camera_id] = now + every_;
     warn_("A picture of " + camera_id + " with " + std::to_string(jpeg.size()) + " bytes is no photo for the alarm");
     return;
   }
-  next_[camera_id] = now + every_;
   if (writing_.size() >= config_.writing) {
     warn_("The disk is too slow for the photos of the alarm, one of " + camera_id + " is left out");
     return;
