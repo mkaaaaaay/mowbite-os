@@ -32,6 +32,10 @@ With camera_shot it offers hw/camera_shot for the camera ahead (CameraShot.srv):
 last frame it sent at or before `before`, at most MAX_AGE_S older; behind is OFF, as the Tron while its camera behind
 does not run. Flags: camera_shot_off (ahead OFF too), camera_shot_hang (the answer waits that many s, and the node with
 it: a camera process that hangs).
+
+With standby it rests as long as hw/standby_request asks for it, at most STANDBY_HOLD_S after the last request, tells so
+on hw/standby every STANDBY_PERIOD_S and has no sight (STANDBY) then; once it is not asked any more that lasts
+standby_wake s longer. Flag: standby_stuck (it does not wake).
 """
 import array
 import bisect
@@ -51,6 +55,8 @@ IMAGE_HEIGHT = 480
 FOCAL_PX = 450.0
 CAMERA_HEIGHT = 0.2
 PHOTO_PERIOD_S = 1.0
+STANDBY_HOLD_S = 3.0
+STANDBY_PERIOD_S = 1.0
 
 
 def plain_jpeg(width=IMAGE_WIDTH, height=IMAGE_HEIGHT):
@@ -299,7 +305,34 @@ def main():
             self.stamps = []
             if self.declare_parameter("camera_shot", False).value:
                 self.create_service(CameraShot, "hw/camera_shot", self.on_shot)
+            self.standby = self.declare_parameter("standby", False).value
+            self.standby_wake = self.declare_parameter("standby_wake", 2.0).value
+            self.standby_until = -math.inf
+            self.rests, self.rest_told = False, -math.inf
+            self.wakes_at = None
+            if self.standby:
+                self.standby_pub = self.create_publisher(Bool, "hw/standby", wanted_qos)
+                self.standby_pub.publish(Bool(data=False))
+                self.create_subscription(Bool, "hw/standby_request", self.on_standby_request,
+                                         QoSProfile(depth=10, durability=DurabilityPolicy.VOLATILE,
+                                                    reliability=ReliabilityPolicy.RELIABLE))
             self.create_timer(1.0 / self.rate, self.tick)
+
+        def on_standby_request(self, msg):
+            self.standby_until = time.monotonic() + STANDBY_HOLD_S if msg.data else -math.inf
+
+        def follow_standby(self, now, flags):
+            """Rests or wakes as asked; whether it rests."""
+            asked = now < self.standby_until
+            if asked:
+                self.wakes_at = None
+            elif self.rests and self.wakes_at is None:
+                self.wakes_at = now + self.standby_wake
+            rests = asked or (self.rests and (now < self.wakes_at or bool(flags.get("standby_stuck"))))
+            if rests != self.rests or (rests and now - self.rest_told >= STANDBY_PERIOD_S):
+                self.rests, self.rest_told = rests, now
+                self.standby_pub.publish(Bool(data=rests))
+            return rests
 
         def on_shot(self, request, response):
             flags = read_json(self.flags_path)
@@ -364,7 +397,9 @@ def main():
             msg.view_range_min, msg.view_range_max = float(self.view.range_min), float(self.view.range_max)
             msg.shape_range_max = float(self.view.shape_range)
             pose = carry(read_json(self.state_path), taken)
-            if flags.get("obstacles_dark"):
+            if self.standby and self.follow_standby(now, flags):
+                msg.reason, msg.detail = Obstacles.REASON_STANDBY, "the mower only stands"
+            elif flags.get("obstacles_dark"):
                 msg.reason, msg.detail = Obstacles.REASON_TOO_DARK, "flag obstacles_dark"
             elif reason := sight_reason(self.scene["sight"], t):
                 msg.reason, msg.detail = reason, "scene"
