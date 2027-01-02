@@ -11,6 +11,7 @@ import json
 import os
 import signal
 import socket
+import sys
 import time
 
 import mowbite_boot
@@ -88,6 +89,15 @@ def mobile_of(where, platform, publish, at_rest, table=None):
 
 
 def run():
+    # Started by hand it would wait for the lock and take over from the service at its next restart. The program in the
+    # rootfs checks this as well, before the start counts as a try of a new host.
+    if sys.argv[1:] or not NOTIFY_SOCKET:
+        print("mowbite-host is run by mowbite-host.service only; by hand: mowbite-update", file=sys.stderr)
+        return 2
+    return serve()
+
+
+def serve():
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(True))
     signal.signal(signal.SIGINT, lambda *_: stopping.append(True))
@@ -96,19 +106,23 @@ def run():
     # mowbite-update by hand or at boot holds the lock while it works.
     os.makedirs(os.path.dirname(where.lock), exist_ok=True)
     lock = open(where.lock, "w")
-    waiting = False
+    waiting, trial = False, 0
     while True:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             break
         except BlockingIOError:
             if not waiting:
-                print("mowbite-update runs: waiting for it", flush=True)
+                print(f"another program holds {where.lock}: waiting for it", flush=True)
                 waiting = True
+                # The time a new host has to confirm itself (mowbite_boot.TRIAL) stands still until the lock is free.
+                trial = signal.alarm(0)
             if stopping:
                 return 0
             notify("WATCHDOG=1")
             time.sleep(1)
+    if trial:
+        signal.alarm(trial)
     for place in (*where.places.values(), where.host):
         os.makedirs(place.opt, exist_ok=True)
 

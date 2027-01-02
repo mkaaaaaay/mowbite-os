@@ -1,9 +1,15 @@
 #!/usr/bin/python3
 """mowbite-host (mowbite-host.service): updates of MowBite OS, its planner, its app and of itself, beside the OS as
 root. mowbite_boot chooses its library (an installed one or the seed in the rootfs); the program is mowbite_host.main.
+Only systemd starts it. By hand: mowbite-update, systemctl status mowbite-host.
 """
 import os
 import sys
+
+# First of all: choosing the library counts as a try of a new host.
+if sys.argv[1:] or not os.environ.get("NOTIFY_SOCKET"):
+    print(__doc__, file=sys.stderr)
+    sys.exit(2)
 
 sys.path.insert(0, os.environ.get("MOWBITE_BOOT_LIB", "/usr/lib/mowbite-boot"))
 import mowbite_boot  # noqa: E402

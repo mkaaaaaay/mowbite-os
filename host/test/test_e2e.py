@@ -244,8 +244,8 @@ class EndToEnd(unittest.TestCase):
                "PATH": self.bin + os.pathsep + os.environ.get("PATH", "")}
         if seed:
             del env["MOWBITE_HOST_LIB"]
-        if notify:
-            env["NOTIFY_SOCKET"] = notify
+        # As systemd starts it; without a socket of the test nobody listens there.
+        env["NOTIFY_SOCKET"] = notify or os.path.join(self.root, "no-systemd")
         log = open(os.path.join(self.root, f"host-{self.starts}.log"), "w")
         self.host = subprocess.Popen([sys.executable, "-I", os.path.join(SBIN, "mowbite-host")], env=env,
                                      stdout=log, stderr=subprocess.STDOUT)

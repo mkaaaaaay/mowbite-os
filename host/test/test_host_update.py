@@ -3,9 +3,12 @@ way back.
 
   python3 -I host/test/test_host_update.py
 """
+import fcntl
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -22,6 +25,8 @@ from mowbite_host import main as host_main  # noqa: E402
 from test_updater import A, B, Base  # noqa: E402
 
 LIBRARY = {"mowbite_host/__init__.py": b"VERSION = 1\n"}
+HOST = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
+PROGRAM = os.path.join(HOST, "..", "platform", "tron", "rootfs", "files", "usr", "sbin", "mowbite-host")
 
 
 class BootTest(unittest.TestCase):
@@ -167,6 +172,65 @@ class BootTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.root + mowbite_boot.UNSETTLED))
         self.pending(to=B, **{"from": ""}, tried=True)
         self.assertEqual(mowbite_boot.choose(False), self.seed)
+
+
+class StartTest(unittest.TestCase):
+    """The host as a process under a prefix with a new host on trial."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="mowbite-start-")
+        self.addCleanup(shutil.rmtree, self.root)
+        self.lock = os.path.join(self.root, "run/mowbite-host.lock")
+        self.pending = self.root + mowbite_boot.OPT + "/pending"
+        os.makedirs(os.path.dirname(self.lock))
+        os.makedirs(os.path.join(self.root + mowbite_boot.OPT, B, "mowbite_host"))
+        open(os.path.join(self.root + mowbite_boot.OPT, B, "mowbite_host", "__init__.py"), "w").close()
+        with open(self.pending, "w") as f:
+            json.dump({"to": B, "from": "", "tries": 1}, f)
+
+    def env(self, socket):
+        env = {**os.environ, "MOWBITE_UPDATE_PREFIX": self.root, "MOWBITE_BOOT_LIB": os.path.join(HOST, "boot"),
+               "PYTHONPATH": os.pathsep.join((HOST, os.path.join(HOST, "boot")))}
+        env.pop("NOTIFY_SOCKET", None)
+        env.pop("MOWBITE_HOST_LIB", None)
+        return {**env, "NOTIFY_SOCKET": os.path.join(self.root, "no-systemd")} if socket else env
+
+    def by_hand(self, *command, socket):
+        done = subprocess.run([sys.executable, *command], env=self.env(socket), capture_output=True, text=True,
+                              timeout=20)
+        self.assertEqual((done.returncode, done.stdout), (2, ""), done.stderr)
+        self.assertIn("mowbite-update", done.stderr)
+        self.assertFalse(os.path.exists(self.lock))
+
+    def test_by_hand_it_ends_at_once_and_counts_no_try(self):
+        self.by_hand(PROGRAM, "--help", socket=True)
+        self.by_hand(PROGRAM, "--help", socket=False)
+        self.by_hand(PROGRAM, socket=False)
+        self.assertEqual(files.read_json(self.pending)["tries"], 1)
+        self.assertFalse(os.path.exists(self.root + mowbite_boot.UNSETTLED))
+
+    # A rootfs from before starts the library with any arguments.
+    def test_the_library_ends_as_well(self):
+        code = "import sys; from mowbite_host import main; sys.exit(main.run())"
+        self.by_hand("-c", code, "--help", socket=True)
+        self.by_hand("-c", code, socket=False)
+
+    # While another program holds the lock the time of the trial stands still; then the rest of it runs.
+    def test_waiting_for_the_lock_costs_no_trial(self):
+        code = ("import signal, sys, time; from mowbite_host import main; "
+                "main.hotspot.platform = lambda where: [print('runs', flush=True), time.sleep(15)]; "
+                "signal.alarm(2); sys.exit(main.run())")
+        with open(self.lock, "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            host = subprocess.Popen([sys.executable, "-c", code], env=self.env(True), stdout=subprocess.PIPE, text=True)
+            self.addCleanup(host.stdout.close)
+            self.addCleanup(host.wait)
+            self.addCleanup(host.kill)
+            self.assertIn("waiting for it", host.stdout.readline())
+            with self.assertRaises(subprocess.TimeoutExpired, msg="the trial ended while it waited"):
+                host.wait(3)
+        self.assertEqual(host.stdout.readline(), "runs\n")
+        self.assertEqual(host.wait(10), -signal.SIGALRM)
 
 
 class HostUpdateTest(Base):
