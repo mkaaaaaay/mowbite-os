@@ -755,9 +755,10 @@ TEST(SoundService, ABrokenStoreKeepsTheUploads) {
   FakeSink sink;
   SoundService service({dir.path, 1.0, 60, 10.0}, &sink);
   const std::string store = R"({"schema":1,"volume":60,"situations":{"NEW_SITUATION":{}}})";
-  std::ofstream(dir.path + "/sounds.json") << store;
+  // An upload is written before the store names it.
   fs::create_directories(dir.path + "/upload");
   std::ofstream(dir.path + "/upload/MOWING_START-0123456789abcdef.wav") << "wav";
+  std::ofstream(dir.path + "/sounds.json") << store;
   EXPECT_NE(service.Load(), "");
   EXPECT_EQ(service.Load(), "");
   EXPECT_TRUE(fs::exists(dir.path + "/upload/MOWING_START-0123456789abcdef.wav"));

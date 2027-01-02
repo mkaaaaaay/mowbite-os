@@ -1167,7 +1167,7 @@ check("start_recording: the step the app calls recording", bool(wait_for(
     lambda: enabled(REC + "stop_recording") == 1 and enabled(REC + "start_recording") == 0, 3)))
 refused = wait_for(lambda: events_of("RECORDING_REFUSED", mark), 3)
 last = refused[-1] if refused else {}
-check("RECORDING_REFUSED NO_HEADING: no point before the heading is known", fixed_reason(last, "user")
+check("RECORDING_REFUSED NO_HEADING: no point before the heading is known", fixed_reason(last, "auto")
       and last.get("reason") == "NO_HEADING" and last.get("action") == "point", json.dumps(last),
       point="3.1a RECORDING_REFUSED")
 # Like the app on a mode change: one zero, then the joystick.

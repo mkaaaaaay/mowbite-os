@@ -218,10 +218,11 @@ class TestRecording(unittest.TestCase):
         self.assertTrue(self.probe.wait(lambda: self.probe.status.datum_state == MapStatus.DATUM_MATCH))
 
     def test_03_records_the_docking_station(self):
-        self.probe.drive([(self.probe.x, self.probe.y), (-1, 2.0)])
+        self.probe.drive([(self.probe.x, self.probe.y), (-1, 1.5), (-1, 2.0)])
         self.probe.act("recording.dock")
         self.assertTrue(self.enabled("recording.ring_start", False))
-        self.probe.drive([(-1, 2.0), (-1, 1.0)])
+        # Backwards like the platform docks.
+        self.probe.back(-1, 1.0)
         # The point on the contacts needs the contact.
         self.probe.act("recording.dock")
         refused = self.probe.wait(lambda: [e for e in self.probe.events_of("RECORDING_REFUSED")
