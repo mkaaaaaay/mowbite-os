@@ -118,8 +118,14 @@ class ImuNode : public rclcpp::Node {
     }
   }
 
-  // Upside down at rest no sample goes out: the driver and the safety stop on the missing IMU.
+  // Upside down at rest or from a dead sensor no sample goes out: the driver and the safety stop on the missing IMU.
   bool Plausible(const tron::ImuSample& sample) {
+    if (dead_.Update(sample)) {
+      const auto& a = sample.acceleration;
+      RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 10000, "IMU %s (acceleration %.2f %.2f %.2f m/s2): no imu/data",
+                            dead_.frozen() ? "frozen" : "with an impossible acceleration", a[0], a[1], a[2]);
+      return false;
+    }
     const bool was = upside_down_.upside_down();
     const bool now = upside_down_.Update(sample, MonotonicSeconds());
     if (now && !was) {
@@ -164,6 +170,7 @@ class ImuNode : public rclcpp::Node {
   uint64_t reported_errors_ = 0;
   bool unknown_logged_ = false;
   tron::UpsideDownCheck upside_down_;
+  tron::DeadSensorCheck dead_;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr pub_;
   std::atomic<bool> running_{true};
   std::thread io_thread_;

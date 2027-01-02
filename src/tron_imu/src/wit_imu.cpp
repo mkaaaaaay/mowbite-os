@@ -134,4 +134,14 @@ bool UpsideDownCheck::Update(const ImuSample& sample, double now) {
   return upside_down_;
 }
 
+bool DeadSensorCheck::Update(const ImuSample& sample) {
+  const bool same =
+      same_ > 0 && sample.acceleration == acceleration_ && sample.angular_velocity == angular_velocity_;
+  same_ = same ? std::min(same_ + 1, kSame) : 1;
+  acceleration_ = sample.acceleration;
+  angular_velocity_ = sample.angular_velocity;
+  const double length = std::hypot(acceleration_[0], acceleration_[1], acceleration_[2]);
+  return frozen() || !(length >= kMinAccel && length <= kMaxAccel);
+}
+
 }  // namespace tron

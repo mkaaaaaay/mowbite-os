@@ -179,3 +179,29 @@ TEST(UpsideDownCheck, EndsAfterOneSecondUpright) {
   EXPECT_TRUE(check.Update(Resting(-9.81), 2.9));
   EXPECT_FALSE(Hold(check, Resting(9.81), 3.0, 1.1));
 }
+
+// 2 s of valid packets of a sensor that died: zeros never go on, the last values for half a second.
+TEST(DeadSensorCheck, ZerosAndFrozenValuesSayNothing) {
+  tron::WitImu imu({});
+  tron::DeadSensorCheck check;
+  const auto feed = [&](const std::array<double, 3>& acc, const std::array<double, 3>& rate) {
+    return check.Update(*Feed3(imu, acc, rate, {0, 0, 0}));
+  };
+  for (int i = 0; i < 200; i++) EXPECT_TRUE(feed({0, 0, 0}, {0, 0, 0})) << i;
+  for (int i = 0; i < 200; i++) EXPECT_EQ(feed({0, 0.1, 1}, {0, 0, 1}), i + 1 >= tron::DeadSensorCheck::kSame) << i;
+  EXPECT_TRUE(check.frozen());
+  // One bit of noise in either of them: alive again.
+  EXPECT_FALSE(feed({0, 0.1, 1}, {0, 0, 1.1}));
+  EXPECT_FALSE(feed({0.001, 0.1, 1}, {0, 0, 1.1}));
+}
+
+TEST(DeadSensorCheck, ALiveOneGoesOnAlsoThroughAJolt) {
+  tron::WitImu imu({});
+  tron::DeadSensorCheck check;
+  for (int i = 0; i < 200; i++) {
+    EXPECT_FALSE(check.Update(*Feed3(imu, {0, 0, i % 5 ? 1 : 1.001}, {0, 0, 0}, {0, 0, 0}))) << i;
+  }
+  EXPECT_TRUE(check.Update(*Feed3(imu, {0, 0, 0.16}, {0, 0, 0}, {0, 0, 0})));
+  EXPECT_TRUE(check.Update(*Feed3(imu, {0, 3, 3}, {0, 0, 0}, {0, 0, 0})));
+  EXPECT_FALSE(check.Update(*Feed3(imu, {0, 0, 3.3}, {0, 0, 0}, {0, 0, 0})));
+}

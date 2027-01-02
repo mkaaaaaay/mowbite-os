@@ -3,6 +3,7 @@ while a new one waits under the same name) the node opens it again with a gap in
 
 Run in a sourced workspace: launch_test src/tron_imu/test/test_imu_reopen.py
 """
+import itertools
 import os
 import struct
 import tempfile
@@ -30,8 +31,9 @@ def wit_frame(kind, values):
     return bytes(body + bytes([sum(body) % 256]))
 
 
-# At rest and upright: 1 g up (16 g full scale), no turn, level.
-SAMPLE = wit_frame(0x51, [0, 0, 2048, 0]) + wit_frame(0x52, [0, 0, 0, 0]) + wit_frame(0x53, [0, 0, 0, 0])
+# At rest and upright: 1 g up (16 g full scale) with one bit of noise, no turn, level.
+SAMPLES = [wit_frame(0x51, [0, 0, z, 0]) + wit_frame(0x52, [0, 0, 0, 0]) + wit_frame(0x53, [0, 0, 0, 0])
+           for z in (2048, 2049)]
 
 
 def open_pty(link):
@@ -49,7 +51,7 @@ def open_pty(link):
 
 
 class Sensor:
-    """Writes SAMPLE every PERIOD to the current pty; fail() puts a new pty under the link and closes the old one."""
+    """Writes SAMPLES in turn every PERIOD to the current pty; fail() puts a new one there and closes the old."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -58,10 +60,12 @@ class Sensor:
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self):
-        while self.running:
+        for sample in itertools.cycle(SAMPLES):
+            if not self.running:
+                break
             with self.lock:
                 try:
-                    os.write(self.master, SAMPLE)
+                    os.write(self.master, sample)
                 except OSError:
                     pass
             time.sleep(PERIOD)

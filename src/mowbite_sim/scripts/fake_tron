@@ -746,12 +746,13 @@ def antenna_lever(offset, height, pose, tilt_deg, slope):
 
 
 def wit_frames(pose, mount_rpy_deg, gyro_bias_dps=0.0, tilt_deg=(0.0, 0.0), error_rpy_deg=(0.0, 0.0, 0.0),
-               slope=(0.0, 0.0), gyro_scale=1.0):
+               slope=(0.0, 0.0), gyro_scale=1.0, noise=0):
     """Acceleration, rate and angle frames of the base, tilted by roll and pitch (in the frame of the base) and standing
     on the slope (in the map frame), with the sensor turned by the mount rotation and off it by the error rotation.
 
     The driver turns sensor to base with R_mount; so the sensor sees the base through its transpose. The error is the
-    mounting the calibration drive finds: on level ground the driver's IMU reads gravity turned by it.
+    mounting the calibration drive finds: on level ground the driver's IMU reads gravity turned by it. noise: bits added
+    to the acceleration along z; one whose values never change counts as frozen.
     """
     mount = matmul(rotation_rpy(*(math.radians(a) for a in error_rpy_deg)),
                    rotation_rpy(*(math.radians(a) for a in mount_rpy_deg)))
@@ -766,7 +767,9 @@ def wit_frames(pose, mount_rpy_deg, gyro_bias_dps=0.0, tilt_deg=(0.0, 0.0), erro
     roll = math.degrees(math.atan2(r_sensor[2][1], r_sensor[2][2]))
     pitch = math.degrees(math.asin(max(-1.0, min(1.0, -r_sensor[2][0]))))
     yaw = math.degrees(math.atan2(r_sensor[1][0], r_sensor[0][0]))
-    return (wit_frame(0x51, [wit_scaled(a, 16.0) for a in acc] + [0]) +
+    acc_raw = [wit_scaled(a, 16.0) for a in acc]
+    acc_raw[2] += noise
+    return (wit_frame(0x51, acc_raw + [0]) +
             wit_frame(0x52, [wit_scaled(r, 2000.0) for r in rate] + [0]) +
             wit_frame(0x53, [wit_scaled(a, 180.0) for a in (roll, pitch, yaw)] + [0]))
 
@@ -974,6 +977,7 @@ def main():
     # Where the step before left the mower and the clock of the last step that moved it, for the state.
     stood_at, moved = None, t0
     next_sensor = next_status = next_motors = next_gnss = next_imu = next_state = next_port_check = 0.0
+    imu_noise = 0
     gnss_error = DriftingError()
     last_antenna = None
     gnss_behind = [0.0, 0.0]
@@ -1137,10 +1141,11 @@ def main():
                     send(gnss.fd, nmea(f"GNVER,{version}") + nmea("GHARDM,2,B039.00.09"))
             if now >= next_imu:
                 next_imu = now + IMU_PERIOD
+                imu_noise ^= 1
                 if not flags.get("imu_off", 0):
                     bias = float(flags.get("gyro_bias_dps", args.gyro_bias_dps))
                     send(imu.fd, wit_frames(pose, args.mount_rpy_deg, bias, tilt, args.imu_error_rpy_deg,
-                                            (args.slope[0], args.slope[1]), args.gyro_scale))
+                                            (args.slope[0], args.slope[1]), args.gyro_scale, imu_noise))
             if args.state and now >= next_state:
                 next_state = now + 0.2
                 files.state(state_text(now, pose, dock_ok, host_bytes, now + t0, cutter_percent, moved))

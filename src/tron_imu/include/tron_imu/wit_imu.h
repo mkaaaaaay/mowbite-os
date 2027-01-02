@@ -58,6 +58,29 @@ class UpsideDownCheck {
   std::optional<double> since_;
 };
 
+// A dead sensor behind a controller that goes on sending: zeros, or the last values for ever. Either way no sample may
+// go on, zeros read as level and a frozen one as the tilt of then.
+class DeadSensorCheck {
+ public:
+  // The length of a plausible acceleration, m/s^2. The Tron measured 1.6 to 33 with the blade on, never twice in a row
+  // outside of this.
+  static constexpr double kMinAccel = 3.0;
+  static constexpr double kMaxAccel = 40.0;
+  // Samples in a row with the same acceleration and rate to the last bit; the noise of a live sensor left at most 4.
+  static constexpr int kSame = 50;
+
+  // True while this sample says nothing about the mower.
+  bool Update(const ImuSample& sample);
+  bool frozen() const {
+    return same_ >= kSame;
+  }
+
+ private:
+  std::array<double, 3> acceleration_{};
+  std::array<double, 3> angular_velocity_{};
+  int same_ = 0;
+};
+
 }  // namespace tron
 
 #endif  // TRON_IMU_WIT_IMU_H
