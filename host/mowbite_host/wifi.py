@@ -1,6 +1,7 @@
 """The WLAN of the mower over NetworkManager: host.wifi_scan lists what the mower sees, host.wifi_set tries a network
 in the background and keeps it only once it connected and a request reached the host over it within REACH_WAIT (a
-guest WLAN may connect and still cut the mower off); else the connection before comes back.
+guest WLAN may connect and still cut the mower off); else the connection before comes back, also after a restart
+meanwhile.
 
 The key of a network goes only into the profile file of NetworkManager (root, 0600), never into an answer, the status,
 a log line or the command line of a program.
@@ -90,7 +91,8 @@ def problems(run):
 
 
 class Wifi:
-    """run: command.run; status() is None until the first host.wifi_set of this start of the host."""
+    """run: command.run; status() is None until the first host.wifi_set of this start of the host or while none waits
+    from before it."""
 
     def __init__(self, paths, run):
         self.paths, self.run = paths, run
@@ -100,6 +102,21 @@ class Wifi:
         # A network that connected and waits to be reached: {ssid, before, path, others, until}.
         self._pending = None
         self._reached = threading.Event()
+        self._resume()
+
+    # A change the host or the mower ended in: the network counts only once reached, from now on.
+    def _resume(self):
+        note = files.read_json(self.paths.wifi_change) or {}
+        name, before, ssid = note.get("profile"), note.get("before"), note.get("ssid")
+        if not (isinstance(name, str) and name.startswith(PREFIX) and "/" not in name and isinstance(before, str)
+                and isinstance(ssid, str) and os.path.exists(os.path.join(self.paths.nm_connections, name))):
+            files.remove(self.paths.wifi_change)
+            return
+        path = os.path.join(self.paths.nm_connections, name)
+        self._pending = {"ssid": ssid, "before": before, "path": path,
+                         "others": [p for p in self._own_profiles() if p != path],
+                         "until": time.monotonic() + REACH_WAIT}
+        self._set("connected", ssid)
 
     def status(self):
         with self._lock:
@@ -164,6 +181,7 @@ class Wifi:
             return
         if self._reached.is_set():
             self._pending = None
+            files.remove(self.paths.wifi_change)
             self._drop(pending["others"])
             return
         if (time.monotonic() if now is None else now) >= pending["until"]:
@@ -229,6 +247,7 @@ class Wifi:
         ssid = pending["ssid"]
         try:
             files.remove(pending["path"])
+            files.remove(self.paths.wifi_change)
             self._nmcli("connection", "reload")
             again, _, _ = self._nmcli("--wait", str(CONNECT_WAIT), "connection", "up", "uuid", pending["before"],
                                       timeout=CONNECT_WAIT + 15)
@@ -256,6 +275,11 @@ class Wifi:
         others = [p for p in self._own_profiles() if p != path]
         # SAE takes a password only, not the 64 hex digits of a key.
         sae = key is not None and not HEX_KEY.fullmatch(key) and not hidden and self._only_wpa3(ssid)
+        if before is not None:
+            # Before the profile, which NetworkManager takes by itself after a restart.
+            os.makedirs(self.paths.var, exist_ok=True)
+            files.write_json(self.paths.wifi_change,
+                             {"ssid": ssid, "before": before, "profile": os.path.basename(path)})
         files.write_new(path, profile(ssid, key, connection_id, hidden, sae), 0o600)
         code, _, err = self._nmcli("connection", "load", path)
         if code == 0:
@@ -272,6 +296,7 @@ class Wifi:
             self._set("connected", ssid)
             return
         files.remove(path)
+        files.remove(self.paths.wifi_change)
         self._nmcli("connection", "reload")
         back = ""
         if before is not None:

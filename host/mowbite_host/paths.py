@@ -106,6 +106,8 @@ class Paths:
         self.firmware_pending = p + mowbite_boot.VAR + "/firmware.json"
         # Profiles of NetworkManager; the host writes its WLAN profiles there as mowbite-wifi-*.nmconnection.
         self.nm_connections = p + "/etc/NetworkManager/system-connections"
+        # A change of the WLAN that was not confirmed yet (wifi.py), there only meanwhile.
+        self.wifi_change = self.var + "/wifi-change.json"
         # The mobile modem (cellular.py): its pins, its settings and log (root only), the lock of its AT port, lpac.
         self.gpio = p + "/sys/class/gpio"
         self.cellular_dir = p + "/userdata/mowbite-cellular"

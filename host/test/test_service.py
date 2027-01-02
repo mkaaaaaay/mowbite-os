@@ -1558,6 +1558,39 @@ class WifiTest(CallsBase):
         with redirect_stdout(self.out):
             self.host.wifi.join()
 
+    # The mower or the host starts again before anything reached it: still back to the network before.
+    def test_a_network_not_reached_goes_back_after_a_restart(self):
+        self.set({"ssid": "Gast"})
+        again = wifi.Wifi(self.paths, self.commands)
+        self.assertTrue(again.changing())
+        self.assertEqual(again.status()["state"], "connected")
+        with redirect_stdout(self.out):
+            again.look(now=time.monotonic() + wifi.REACH_WAIT + 1)
+            again.join()
+        self.assertEqual(self.own(), [os.path.basename(self.old)])
+        self.assertEqual(self.commands.ran("nmcli", "--wait")[-1][3:7], ["connection", "up", "uuid", "1111-old"])
+        self.assertFalse(wifi.Wifi(self.paths, self.commands).changing())
+        # Reached after it: that network stays, and so it does after the next start.
+        self.set({"ssid": "Gast"})
+        again = wifi.Wifi(self.paths, self.commands)
+        again.reached()
+        again.look()
+        self.assertNotIn(os.path.basename(self.old), self.own())
+        self.assertEqual(len(self.own()), 1)
+        last = wifi.Wifi(self.paths, self.commands)
+        self.assertFalse(last.changing())
+        self.assertIsNone(last.status())
+
+    def test_a_change_that_is_over_leaves_no_note(self):
+        self.commands.on(["nmcli", "--wait"], (4, "", "Error"))
+        self.set({"ssid": "Gast"})
+        self.assertFalse(os.path.exists(self.paths.wifi_change))
+        os.makedirs(self.paths.var, exist_ok=True)
+        for note in ("{", '{"ssid": "x", "before": "1", "profile": "../hersteller.nmconnection"}'):
+            self.write(self.paths.wifi_change, note)
+            self.assertFalse(wifi.Wifi(self.paths, self.commands).changing())
+            self.assertIn(os.path.basename(self.foreign), self.profiles())
+
     # Without a connection before there is nothing to go back to.
     def test_without_a_connection_before(self):
         self.commands.on(["nmcli", "-t", "-f", "UUID,DEVICE"], (0, "2222:lo\n", ""))
