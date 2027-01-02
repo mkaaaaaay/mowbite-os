@@ -68,7 +68,7 @@ void UdpSocket::Close() {
   fd_ = -1;
 }
 
-bool UdpSocket::Bind(uint32_t ip, uint16_t port, bool reuse, std::string& error) {
+bool UdpSocket::Bind(uint32_t ip, uint16_t port, bool reuse, std::string& error, const std::string& interface) {
   Close();
   fd_ = ::socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
   if (fd_ < 0) {
@@ -78,6 +78,12 @@ bool UdpSocket::Bind(uint32_t ip, uint16_t port, bool reuse, std::string& error)
   int one = 1;
   if (reuse && ::setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one)) != 0) {
     error = mowbite_hold::ErrorText(errno);
+    Close();
+    return false;
+  }
+  if (!interface.empty() && ::setsockopt(fd_, SOL_SOCKET, SO_BINDTODEVICE, interface.c_str(),
+                                         static_cast<socklen_t>(interface.size() + 1)) != 0) {
+    error = interface + ": " + mowbite_hold::ErrorText(errno);
     Close();
     return false;
   }

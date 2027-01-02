@@ -36,6 +36,22 @@ TEST(Udp, LoopbackRoundTrip) {
   EXPECT_EQ(b.Receive(buffer, sizeof(buffer), from, 1000), 40);
 }
 
+TEST(Udp, OnlyWhatComesInOnItsInterface) {
+  const uint32_t loopback = 0x7F000001;
+  std::string error;
+  UdpSocket a, b;
+  ASSERT_TRUE(a.Bind(loopback, 0, false, error, "lo")) << error;
+  ASSERT_TRUE(b.Bind(loopback, 0, false, error)) << error;
+  const uint8_t data[1] = {1};
+  ASSERT_TRUE(b.Send(data, sizeof(data), {loopback, a.LocalPort()}));
+  uint8_t buffer[16];
+  Endpoint from;
+  EXPECT_EQ(a.Receive(buffer, sizeof(buffer), from, 1000), 1);
+  // The kernel does the rest: an interface it does not know is refused, never ignored.
+  EXPECT_FALSE(a.Bind(loopback, 0, false, error, "no-such-interface"));
+  EXPECT_NE(error.find("no-such-interface"), std::string::npos) << error;
+}
+
 TEST(Udp, SharedPort) {
   uint32_t any = 0;
   std::string error;

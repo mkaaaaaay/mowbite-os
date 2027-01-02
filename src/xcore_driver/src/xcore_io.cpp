@@ -347,7 +347,8 @@ bool XcoreIo::Open(double now) {
     return false;
   }
   uint32_t group_ip = 0;
-  if (!ParseIpv4(config_.group, group_ip) || !announcements_.Bind(group_ip, config_.group_port, true, error) ||
+  if (!ParseIpv4(config_.group, group_ip) ||
+      !announcements_.Bind(group_ip, config_.group_port, true, error, config_.interface) ||
       !announcements_.JoinGroup(config_.group, interface_ip, error)) {
     if (open_problem_.Allow(now)) {
       outbox_.log.Error(Format("Cannot listen to %s:%u on %s: %s", config_.group.c_str(), config_.group_port,
@@ -356,7 +357,7 @@ bool XcoreIo::Open(double now) {
     announcements_.Close();
     return false;
   }
-  if (!service_socket_.Bind(config_.bind_ip, 0, false, error)) {
+  if (!service_socket_.Bind(config_.bind_ip, 0, false, error, config_.interface)) {
     if (open_problem_.Allow(now)) {
       outbox_.log.Error(Format("Cannot bind to %s: %s", Ipv4Text(config_.bind_ip).c_str(), error.c_str()));
     }

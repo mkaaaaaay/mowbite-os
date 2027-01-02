@@ -38,7 +38,9 @@ class UdpSocket {
   UdpSocket& operator=(const UdpSocket&) = delete;
 
   // Bound to ip:port (0 picks a free port); the socket may share the port with other listeners when reuse is set.
-  bool Bind(uint32_t ip, uint16_t port, bool reuse, std::string& error);
+  // With interface only what comes in there is received: Linux takes datagrams to its address on every interface, so
+  // that somebody in the WLAN could send as the board.
+  bool Bind(uint32_t ip, uint16_t port, bool reuse, std::string& error, const std::string& interface = "");
   // Receives the group's datagrams on the interface with this address.
   bool JoinGroup(const std::string& group, uint32_t interface_ip, std::string& error);
   // Waits up to timeout_ms for a datagram; returns its size, 0 on timeout, -1 on error.
