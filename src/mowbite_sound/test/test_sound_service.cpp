@@ -765,6 +765,43 @@ TEST(SoundService, ABrokenStoreKeepsTheUploads) {
   EXPECT_EQ(std::string(std::istreambuf_iterator<char>(kept), {}), store);
 }
 
+// A later version wrote a tone and a situation this one does not know.
+TEST(SoundService, WhatIsNotKnownInTheStoreIsLeftOutAlone) {
+  TempDir dir;
+  FakeSink sink;
+  SoundConfig config{dir.path, 1.0, 60, 10.0};
+  config.ask_speaker = true;
+  const std::string sha(64, 'a');
+  const std::string file = R"({"source":"upload","size":3,"seconds":1.0,"sha256":")" + sha + R"("})";
+  const std::string store = R"({"schema":1,"volume":35,"talk":20,"speaker":"present","siren_tone":"NEW_TONE",)"
+                            R"("situations":{},"uploads":{"MOWING_START":)" + file +
+                            R"(,"NEW_SITUATION":)" + file + "}}";
+  fs::create_directories(dir.path + "/upload");
+  const std::string known = dir.path + "/upload/MOWING_START-" + sha.substr(0, 16) + ".wav";
+  const std::string unknown = dir.path + "/upload/NEW_SITUATION-" + sha.substr(0, 16) + ".wav";
+  for (const auto& wav : {known, unknown}) std::ofstream(wav) << "wav";
+  std::ofstream(dir.path + "/sounds.json") << store;
+  for (int start = 0; start < 3; ++start) {
+    SoundService service(config, &sink);
+    const std::string problem = service.Load();
+    EXPECT_EQ(problem.empty(), start > 0) << problem;
+    EXPECT_EQ(service.volume(), 35);
+    EXPECT_TRUE(service.HostSounds());
+    EXPECT_EQ(service.SetFiles({}), "");
+    EXPECT_TRUE(fs::exists(known)) << start;
+    EXPECT_TRUE(fs::exists(unknown)) << start;
+  }
+  std::ifstream kept(dir.path + "/sounds.json.bad");
+  EXPECT_EQ(std::string(std::istreambuf_iterator<char>(kept), {}), store);
+  // What came after it and is not named goes as before.
+  const std::string later = dir.path + "/upload/MOWING_START-0123456789abcdef.wav";
+  std::ofstream(later) << "wav";
+  fs::last_write_time(later, fs::file_time_type::clock::now() + std::chrono::hours(1));
+  SoundService service(config, &sink);
+  EXPECT_EQ(service.Load(), "");
+  EXPECT_FALSE(fs::exists(later));
+}
+
 namespace {
 
 // A vendor folder with <code>.mp3 files; the fake converter writes a WAV of seconds[mp3 content].

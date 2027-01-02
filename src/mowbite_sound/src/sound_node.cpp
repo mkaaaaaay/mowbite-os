@@ -133,7 +133,7 @@ class SoundNode : public rclcpp::Node {
     std::error_code error;
     std::filesystem::create_directories(config_.sound.dir, error);
     const std::string problem = service_.Load();
-    if (!problem.empty()) RCLCPP_ERROR(get_logger(), "%s; the vendor's sounds are taken again", problem.c_str());
+    if (!problem.empty()) RCLCPP_ERROR(get_logger(), "Sounds: %s; kept as sounds.json.bad", problem.c_str());
     const std::string os_problem = service_.MakeOsSounds();
     if (!os_problem.empty()) RCLCPP_ERROR(get_logger(), "Sounds of the OS not written: %s", os_problem.c_str());
     board_ = dynamic_cast<BoardSink*>(sink_.get());

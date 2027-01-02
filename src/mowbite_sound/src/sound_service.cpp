@@ -278,27 +278,40 @@ std::string SoundService::Load() {
   board_quiet_ = false;
   quiet_ = SoundQuiet{};
   siren_tone_ = mowbite_api::SirenTones().front();
-  const std::string problem = LoadStore();
+  bool in_part = false;
+  const std::string problem = LoadStore(&in_part);
+  const std::string bad = StorePath() + ".bad";
   std::error_code error;
   if (!problem.empty()) {
     // Kept for the user as sounds.json.bad, the uploads beside it as they are: the next save would replace it.
-    if (fs::exists(StorePath(), error)) fs::rename(StorePath(), StorePath() + ".bad", error);
+    if (in_part) {
+      const auto written = fs::last_write_time(StorePath(), error);
+      fs::copy_file(StorePath(), bad, fs::copy_options::overwrite_existing, error);
+      fs::last_write_time(bad, written, error);
+      Save();
+    } else if (fs::exists(StorePath(), error)) {
+      fs::rename(StorePath(), bad, error);
+    }
     return problem;
   }
   if (!fs::exists(StorePath(), error)) return problem;
-  // Files of the upload folder sounds.json does not name: leftovers of an upload or a crash.
+  const auto bad_written = fs::last_write_time(bad, error);
+  const bool has_bad = !error;
+  // Files of the upload folder sounds.json does not name: leftovers of an upload or a crash. Those of the time of a
+  // sounds.json.bad stay, it may name them.
   for (const auto& entry : fs::directory_iterator(UploadDir(), error)) {
     const std::string path = entry.path().string();
     const bool named = std::any_of(uploads_.begin(), uploads_.end(), [&](const auto& upload) {
       return path == UploadPath(UploadDir(), upload.first, upload.second.sha256, ".mp3") ||
              path == UploadPath(UploadDir(), upload.first, upload.second.sha256, ".wav");
     });
-    if (!named) RemoveQuietly(entry.path());
+    std::error_code unread;
+    if (!named && !(has_bad && fs::last_write_time(path, unread) <= bad_written)) RemoveQuietly(entry.path());
   }
   return problem;
 }
 
-std::string SoundService::LoadStore() {
+std::string SoundService::LoadStore(bool* in_part) {
   const std::string path = StorePath();
   std::string text;
   std::string error;
@@ -309,57 +322,55 @@ std::string SoundService::LoadStore() {
     case mowbite_hold::FileRead::kText: break;
   }
   const Json parsed = Json::parse(text, nullptr, false);
-  if (parsed.is_discarded() || !parsed.is_object() || parsed.value("schema", 0) != kStoreSchema) {
+  if (!parsed.is_object() || !parsed.contains("schema") || parsed["schema"] != kStoreSchema) {
     return path + " is not JSON of schema " + std::to_string(kStoreSchema);
   }
-  const Json volume = parsed.value("volume", Json());
-  const Json situations = parsed.value("situations", Json::object());
-  const Json uploads = parsed.value("uploads", Json::object());
-  if (!IsPercent(volume) || !situations.is_object() || !uploads.is_object()) {
-    return path + " has no volume 0 to 100, no situations or uploads that are no object";
-  }
+  // Another version may know more: what this one cannot read is left out, the rest stays.
+  std::vector<std::string> left_out;
+  const auto take = [&](const char* name, bool fits) {
+    if (parsed.contains(name) && !fits) left_out.push_back(name);
+    return parsed.contains(name) && fits;
+  };
+  const auto entries = [&](const char* name) {
+    return take(name, parsed.contains(name) && parsed[name].is_object()) ? parsed[name] : Json::object();
+  };
+  if (!parsed.contains("volume")) left_out.push_back("volume");
+  if (take("volume", IsPercent(parsed.value("volume", Json())))) volume_ = parsed["volume"].get<int>();
   // Missing in a sounds.json from before the talk had a volume of its own.
-  const Json talk = parsed.value("talk", Json(config_.talk));
-  if (!IsPercent(talk)) return path + ": talk is 0 to 100";
-  std::map<std::string, SoundFile> files;
+  if (take("talk", IsPercent(parsed.value("talk", Json())))) talk_ = parsed["talk"].get<int>();
+  const Json situations = entries("situations");
   for (const auto& [name, entry] : situations.items()) {
     const auto file = FileFromJson(entry);
-    if (!IsSituation(name) || !file) return path + ": " + name + " is not valid";
-    files[name] = *file;
+    if (IsSituation(name) && file) {
+      files_[name] = *file;
+    } else {
+      left_out.push_back(name);
+    }
   }
-  std::map<std::string, SoundFile> kept;
+  const Json uploads = entries("uploads");
   for (const auto& [name, entry] : uploads.items()) {
     const auto file = FileFromJson(entry);
-    if (!IsSituation(name) || !file || file->source != "upload") return path + ": upload " + name + " is not valid";
-    std::error_code error;
-    if (fs::is_regular_file(UploadPath(UploadDir(), name, file->sha256, ".wav"), error)) kept[name] = *file;
+    if (!IsSituation(name) || !file || file->source != "upload") {
+      left_out.push_back("upload " + name);
+      continue;
+    }
+    std::error_code missing;
+    if (fs::is_regular_file(UploadPath(UploadDir(), name, file->sha256, ".wav"), missing)) uploads_[name] = *file;
   }
-  std::optional<bool> speaker;
-  if (parsed.contains("speaker")) {
-    const Json& said = parsed["speaker"];
-    if (said != "present" && said != "absent") return path + ": speaker is present or absent";
-    speaker = said == "present";
-  }
-  const Json board_quiet = parsed.value("board_quiet", Json(false));
-  if (!board_quiet.is_boolean()) return path + ": board_quiet is true or false";
-  const Json tone = parsed.value("siren_tone", Json(mowbite_api::SirenTones().front()));
-  if (!IsSirenTone(tone)) return path + ": siren_tone is not known";
-  SoundQuiet quiet;
-  if (parsed.contains("quiet")) {
-    mowbite_time::QuietProblem problem;
-    const auto read = QuietFromJson(parsed["quiet"], &problem);
-    if (!read) return path + ": " + mowbite_time::QuietProblemData(problem).dump();
-    quiet = *read;
-  }
-  files_ = std::move(files);
-  uploads_ = std::move(kept);
-  volume_ = volume.get<int>();
-  talk_ = talk.get<int>();
-  speaker_ = speaker;
-  board_quiet_ = board_quiet.get<bool>();
-  quiet_ = quiet;
-  siren_tone_ = tone.get<std::string>();
-  return "";
+  const Json said = parsed.value("speaker", Json());
+  if (take("speaker", said == "present" || said == "absent")) speaker_ = said == "present";
+  const Json board_quiet = parsed.value("board_quiet", Json());
+  if (take("board_quiet", board_quiet.is_boolean())) board_quiet_ = board_quiet.get<bool>();
+  const Json tone = parsed.value("siren_tone", Json());
+  if (take("siren_tone", IsSirenTone(tone))) siren_tone_ = tone.get<std::string>();
+  mowbite_time::QuietProblem problem;
+  const auto quiet = parsed.contains("quiet") ? QuietFromJson(parsed["quiet"], &problem) : std::nullopt;
+  if (take("quiet", quiet.has_value())) quiet_ = *quiet;
+  if (left_out.empty()) return "";
+  *in_part = true;
+  std::string names;
+  for (const auto& name : left_out) names += (names.empty() ? "" : ", ") + name;
+  return path + ": not valid and left out: " + names;
 }
 
 std::string SoundService::SetFiles(std::map<std::string, SoundFile> files) {

@@ -163,8 +163,8 @@ class SoundService {
  public:
   SoundService(SoundConfig config, Sink* sink);
 
-  // Files, uploads and volume of sounds.json, removing upload files it does not name; why it is not usable, "" when it
-  // is fine or missing.
+  // Files, uploads and settings of sounds.json, removing upload files it does not name; what of it is not usable, ""
+  // when it is fine or missing. Then the file stays as sounds.json.bad.
   std::string Load();
   // The vendor's files after an import; writes sounds.json, "" or why it could not.
   std::string SetFiles(std::map<std::string, SoundFile> files);
@@ -266,7 +266,8 @@ class SoundService {
   // Bytes of all originals and WAVs but those of the upload of situation.
   int64_t StoredBytes(const std::string& situation) const;
   std::string StorePath() const;
-  std::string LoadStore();
+  // in_part: the rest was taken.
+  std::string LoadStore(bool* in_part);
   std::string Save();
 
   RpcOutcome List() const;

@@ -95,6 +95,10 @@ class BoardSink : public Sink {
   bool Has(const std::string& name) const;
   void Begin(Busy busy, const std::string& name, double now);
   void Retry(double now);
+  // Like Retry, and the other files come first: this one may never work.
+  void PutOff(double now, const std::string& why);
+  // Begins the next step, without the names put off; false when there is none.
+  bool Next(double now);
   // What was refused or given up is tried again at once.
   void ForgetFailures();
   // Frees the file kept for a put.
@@ -117,6 +121,10 @@ class BoardSink : public Sink {
   std::string encoded_bytes_;
   // Names not tried again until the sounds change.
   std::set<std::string> failed_;
+  // Names whose step failed: they wait until each other file had its turn.
+  std::set<std::string> put_off_;
+  // Names whose removal the driver took.
+  std::set<std::string> removed_;
   double retry_at_ = 0;
   double retry_s_ = kBoardRetry;
 };

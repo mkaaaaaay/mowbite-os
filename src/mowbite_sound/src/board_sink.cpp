@@ -91,6 +91,8 @@ void BoardSink::SetWanted(std::map<std::string, std::string> wanted, bool sync) 
 
 void BoardSink::ForgetFailures() {
   failed_.clear();
+  put_off_.clear();
+  removed_.clear();
   retry_at_ = 0;
   retry_s_ = kBoardRetry;
 }
@@ -111,6 +113,14 @@ void BoardSink::Retry(double now) {
   busy_ = Busy::kNone;
   retry_at_ = now + retry_s_;
   retry_s_ = std::min(retry_s_ * 2, kBoardRetryMax);
+}
+
+void BoardSink::PutOff(double now, const std::string& why) {
+  if (put_off_.insert(busy_name_).second) {
+    port_.log(busy_name_ + (busy_ == Busy::kRemoving ? " is not removed from" : " does not get to") +
+              " the speaker yet: " + why);
+  }
+  Retry(now);
 }
 
 void BoardSink::GiveUp(const std::string& name, const std::string& why) {
@@ -151,9 +161,10 @@ void BoardSink::EndMoving(double now) {
     if (encoded_name_ == busy_name_) DropEncoded();
   } else if (told && state_.last_code == "NO_SPACE") {
     GiveUp(busy_name_, "the storage of the device is full");
-  } else {
-    // MOVING or FAILED: the mower drove off or the device did not answer.
+  } else if (told && state_.last_code == "MOVING") {
     Retry(now);
+  } else {
+    PutOff(now, told ? state_.last_code : "the transfer did not end");
   }
 }
 
@@ -170,16 +181,22 @@ void BoardSink::OnEncoded(const std::string& name, std::optional<std::string> by
 
 void BoardSink::OnAnswer(const std::string& name, const std::string& code, double now) {
   if (name != busy_name_) return;
-  if (busy_ == Busy::kRemoving) {
+  if (busy_ == Busy::kRemoving && code.empty()) {
+    if (!removed_.insert(name).second) {
+      PutOff(now, "it is still there");
+      return;
+    }
     busy_ = Busy::kNone;
     retry_at_ = now + kBoardSettle;
-  } else if (busy_ == Busy::kAsking) {
+  } else if (busy_ == Busy::kRemoving || busy_ == Busy::kAsking) {
     if (code.empty()) {
       Begin(Busy::kMoving, name, now);
-    } else if (code == "INVALID" || code == "TOO_LARGE" || code == "NO_SPACE") {
+    } else if (code == "MOVING" || code == "BUSY") {
+      Retry(now);
+    } else if (busy_ == Busy::kAsking && (code == "INVALID" || code == "TOO_LARGE" || code == "NO_SPACE")) {
       GiveUp(name, "the driver answers " + code);
     } else {
-      Retry(now);
+      PutOff(now, "the driver answers " + code);
     }
   }
 }
@@ -194,7 +211,7 @@ void BoardSink::Tick(double now) {
       break;
     case Busy::kAsking:
     case Busy::kRemoving:
-      if (waited > kBoardAnswer) Retry(now);
+      if (waited > kBoardAnswer) PutOff(now, "no answer");
       break;
     case Busy::kMoving:
       // A transfer the state never showed ended before its first state, or was never begun.
@@ -207,15 +224,21 @@ void BoardSink::Tick(double now) {
       now < retry_at_) {
     return;
   }
+  if (Next(now) || put_off_.empty()) return;
+  put_off_.clear();
+  Next(now);
+}
+
+bool BoardSink::Next(double now) {
   // Removals first: they make room.
   for (const auto& file : state_.files) {
-    if (wanted_.count(file)) continue;
+    if (wanted_.count(file) || put_off_.count(file)) continue;
     Begin(Busy::kRemoving, file, now);
     port_.remove(file);
-    return;
+    return true;
   }
   for (const auto& [name, wav] : wanted_) {
-    if (Has(name) || failed_.count(name)) continue;
+    if (Has(name) || failed_.count(name) || put_off_.count(name)) continue;
     if (encoded_name_ != name) {
       Begin(Busy::kEncoding, name, now);
       port_.encode(name, wav);
@@ -223,8 +246,9 @@ void BoardSink::Tick(double now) {
       Begin(Busy::kAsking, name, now);
       port_.put(name, encoded_bytes_);
     }
-    return;
+    return true;
   }
+  return false;
 }
 
 }  // namespace mowbite_sound

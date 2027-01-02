@@ -228,6 +228,35 @@ TEST(BoardSink, GivesUpOnWhatCannotArriveUntilTheSoundsChange) {
   EXPECT_EQ(rig.Take(), (Calls{std::string("encode ") + kA + " /s/a2.wav"}));
 }
 
+TEST(BoardSink, AFileThatNeverWorksDoesNotHoldTheOthersUp) {
+  Rig rig;
+  const std::string c = "cccccccccccccccc.mp3";
+  rig.sink->SetWanted({{kA, "/s/a.wav"}, {kB, "/s/b.wav"}, {c, "/s/c.wav"}}, true);
+  std::vector<std::string> files = {"old.mp3"};
+  double now = 0;
+  rig.Board(files, now);
+  // old.mp3 stays though the driver takes its removal, and the transfer of A always fails.
+  for (; now < 3600; now += 1) {
+    rig.sink->Tick(now);
+    for (const auto& call : rig.Take()) {
+      const std::string name = call.substr(call.find(' ') + 1, call.find(".mp3") + 4 - call.find(' ') - 1);
+      if (call.rfind("remove", 0) == 0) {
+        rig.sink->OnAnswer(name, now < 1800 ? "" : "UNAVAILABLE", now);
+      } else if (call.rfind("encode", 0) == 0) {
+        rig.sink->OnEncoded(name, std::string("MP3"), "");
+      } else {
+        rig.sink->OnAnswer(name, "", now);
+        rig.Board(files, now, name);
+        if (name != kA) files.push_back(name);
+        rig.Board(files, now, "", name, name == kA ? "FAILED" : "");
+      }
+    }
+  }
+  EXPECT_EQ(files, (Calls{"old.mp3", kB, c}));
+  EXPECT_FALSE(rig.log.empty());
+  EXPECT_LT(rig.log.size(), 60u);
+}
+
 TEST(BoardSink, ALostAnswerOrABoardThatLeftDoesNotBlock) {
   Rig rig;
   rig.sink->SetWanted({{kA, "/s/a.wav"}}, true);
