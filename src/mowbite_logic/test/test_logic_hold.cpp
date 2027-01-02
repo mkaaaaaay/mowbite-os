@@ -312,6 +312,26 @@ TEST(LogicDataRollback, MowingWaitsForTheConfirmation) {
   EXPECT_TRUE(Enabled(core, "mowing.start"));
 }
 
+// The platform's body may be smaller than the one the user measured.
+TEST(LogicGeometryLost, MowingWaitsUntilTheDimensionsAreSavedAgain) {
+  TestCore core = Ready();
+  core.TakeEvents();
+  core.SetGeometryLost("it is no JSON object");
+  const auto events = core.TakeEvents();
+  const Event* lost = Find(events, "GEOMETRY_CHANGED");
+  ASSERT_NE(lost, nullptr);
+  EXPECT_EQ(lost->details["reason"], "GEOMETRY_LOST");
+  EXPECT_EQ(lost->details["severity"], "error");
+  EXPECT_TRUE(core.TakeActionsChanged());
+  EXPECT_EQ(core.StartProblem().code, "GEOMETRY_LOST");
+  EXPECT_FALSE(Enabled(core, "mowing.start"));
+  EXPECT_TRUE(core.DriveProblem().empty());
+  core.SetGeometryLost("");
+  EXPECT_TRUE(core.TakeEvents().empty());
+  EXPECT_TRUE(core.TakeActionsChanged());
+  EXPECT_TRUE(core.StartProblem().empty());
+}
+
 TEST(LogicDataRollback, ANoteWithoutConfirmLocksNothing) {
   TestCore core = Ready();
   core.SetDataRollback({{"from", 3}, {"to", 2}, {"backup", "backup-3"}, {"backup_of", 1767225600}, {"confirm", false}});

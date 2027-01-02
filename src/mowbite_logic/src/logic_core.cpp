@@ -771,6 +771,9 @@ Reason LogicCore::MowProblem(const std::vector<std::string>& tasks, bool need_he
     return Reason("DATA_ROLLBACK", "The data went back to an older backup: check the map and confirm it in the app")
         .With("backup_of", backup_of.is_number_integer() ? backup_of.get<int64_t>() : 0);
   }
+  if (geometry_lost_) {
+    return Reason("GEOMETRY_LOST", "The saved dimensions of the mower cannot be read: check and save them in the app");
+  }
   if (config_.mow_with_blade && !blade_allowed_) {
     return Reason("BLADE_NOT_RELEASED", "The driver does not let the blade turn (hw/capabilities blade_allowed): "
                                         "mowing with the blade does not start");
@@ -801,42 +804,6 @@ const std::string& LogicCore::JobId() const {
 std::string LogicCore::MowingAreaId() const {
   const JobArea* area = Mowing() ? mowing_.job().CurrentArea() : nullptr;
   return area ? area->id : "";
-}
-
-void LogicCore::GeometryChanged(const std::vector<std::string>& changed, const std::vector<std::string>& below_default,
-                                int version) {
-  const auto list = [](const std::vector<std::string>& names) {
-    std::string text;
-    for (const auto& name : names) text += (text.empty() ? "" : ", ") + name;
-    return text;
-  };
-  json details = json::object();
-  details["changed"] = changed;
-  details["below_default"] = below_default;
-  details["version"] = version;
-  std::string message = "The dimensions of the mower changed: " + list(changed);
-  if (below_default.empty()) {
-    details["severity"] = "info";
-  } else {
-    details["reason"] = "BELOW_DEFAULT";
-    details["severity"] = "warning";
-    message += ". " + list(below_default) + " below the platform's value: check the measurement";
-  }
-  if (!shape_outside_.empty()) {
-    std::vector<std::string> parts;
-    for (const auto& part : shape_outside_) parts.push_back(part.value("part", ""));
-    details["outside_shape"] = shape_outside_;
-    if (below_default.empty()) details["reason"] = "SHAPE_OUTSIDE";
-    details["severity"] = "warning";
-    message += ". The body leaves out " + list(parts) + " of the shape of the mower: check the outline";
-  }
-  details["message"] = message;
-  AddEvent("GEOMETRY_CHANGED", std::move(details));
-}
-
-void LogicCore::SetShapeOutside(const std::string& parts) {
-  const json parsed = json::parse(parts, nullptr, false);
-  shape_outside_ = parsed.is_array() ? parsed : json::array();
 }
 
 bool LogicCore::Idle() const {

@@ -130,6 +130,7 @@ bool LogicNode::CommitGeometryLocked(Geometry changed, const GeometryChange& cha
   if (!SaveGeometry(changed, error)) return false;
   geometry_ = std::move(changed);
   TellBody();
+  if (core_.View().GeometryLost()) core_.Call<&LogicCore::SetGeometryLost>("");
   if (geometry_.RecordedBody() != body_before) SendRecordedBody();
   // Only a value that is another now is news; a key entered with the platform's own value is not.
   if (!change.changed.empty()) {

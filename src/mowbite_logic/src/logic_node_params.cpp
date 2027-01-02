@@ -8,6 +8,11 @@
 #include "logic_node.h"
 
 namespace mowbite_logic {
+namespace {
+
+constexpr size_t kMaxGeometryBytes = 1 << 20;
+
+}  // namespace
 
 // <data_dir>/params/mower_logic.json, written like the checkpoint.
 std::string LogicNode::LogicParamsPath() const {
@@ -267,12 +272,12 @@ void LogicNode::LoadGeometryEntries() {
     RCLCPP_WARN(get_logger(), "No data_dir: what robot.geometry.set changes is gone after a restart");
     return;
   }
-  std::ifstream in(path);
-  if (!in) return;
-  std::stringstream text;
-  text << in.rdbuf();
+  std::string text;
   std::string why;
-  if (geometry_.Load(text.str(), &why)) {
+  const mowbite_hold::FileRead read = mowbite_hold::ReadSmallFile(path, kMaxGeometryBytes, &text, &why);
+  if (read == mowbite_hold::FileRead::kMissing) return;
+  if (read == mowbite_hold::FileRead::kTooLarge) why = "it is too large";
+  if (read == mowbite_hold::FileRead::kText && geometry_.Load(text, &why)) {
     RCLCPP_INFO(get_logger(), "Dimensions of the mower from %s (version %d)", path.c_str(), geometry_.version());
     if (!why.empty()) RCLCPP_WARN(get_logger(), "Left out of %s: %s", path.c_str(), why.c_str());
     if (const auto blade = geometry_.BladeOutside()) {
@@ -280,7 +285,9 @@ void LogicNode::LoadGeometryEntries() {
                   blade->message.c_str());
     }
   } else {
-    RCLCPP_ERROR(get_logger(), "%s is not valid (%s), the dimensions of the platform hold", path.c_str(), why.c_str());
+    RCLCPP_ERROR(get_logger(), "%s cannot be used (%s), the dimensions of the platform hold", path.c_str(),
+                 why.c_str());
+    core_.Call<&LogicCore::SetGeometryLost>(why.empty() ? "it cannot be read" : why);
   }
 }
 

@@ -463,6 +463,12 @@ class LogicCore {
   // The parts of robot_shape the body leaves out since the last robot.geometry.set, as the JSON list
   // [{"part", "by"}] (by in m); "[]" for none.
   void SetShapeOutside(const std::string& parts);
+  // The saved dimensions cannot be read and the platform's hold in their place: event GEOMETRY_CHANGED with the reason
+  // GEOMETRY_LOST, and MowProblem refuses with it until they are saved again (empty).
+  void SetGeometryLost(const std::string& why);
+  bool GeometryLost() const {
+    return geometry_lost_;
+  }
   // map/set_recorded_body failed after robot.geometry.set changed the body: event RECORDED_BODY_KEPT, the areas
   // recorded here keep the old body. areas: how many carry the id of this installation, below 0 when not known.
   void RecordedBodyKept(int areas, const std::string& code, const std::string& message);
@@ -929,6 +935,7 @@ class LogicCore {
   UndockingPart undocking_;
   DockingPart docking_part_;
   json shape_outside_ = json::array();
+  bool geometry_lost_ = false;
   GoingHomePart home_;
   SchedulePart schedule_;
   ContinuePart continue_;

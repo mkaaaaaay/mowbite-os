@@ -545,11 +545,18 @@ bool Geometry::Load(const std::string& text, std::string* why) {
     version = static_cast<int>(number.get<int64_t>());
   }
   Entries entries;
+  std::string left_out;
+  // A key a newer version wrote, after a way back to this one, does not cost the others.
+  const auto unknown = [&left_out](const std::string& name) {
+    if (FindKey(name)) return false;
+    left_out = name + " is no key of the geometry";
+    return true;
+  };
   if (parsed.contains("entries")) {
     if (!parsed["entries"].is_object()) return fail("entries is no object");
     for (const auto& item : parsed["entries"].items()) {
+      if (unknown(item.key())) continue;
       const GeometryKey* key = FindKey(item.key());
-      if (!key) return fail(item.key() + " is no key of the geometry");
       if (!key->settable) return fail(item.key() + " is the platform's alone");
       if (key->type == GeometryType::kNumber) {
         if (!item.value().is_number()) return fail(item.key() + " must be a number");
@@ -566,8 +573,8 @@ bool Geometry::Load(const std::string& text, std::string* why) {
   if (parsed.contains("confirmed")) {
     if (!parsed["confirmed"].is_object()) return fail("confirmed is no object");
     for (const auto& item : parsed["confirmed"].items()) {
-      const GeometryKey* key = FindKey(item.key());
-      if (!key || !key->settable) return fail(item.key() + " is no key the user confirms");
+      if (unknown(item.key())) continue;
+      if (!FindKey(item.key())->settable) return fail(item.key() + " is no key the user confirms");
       if (!item.value().is_number()) return fail("confirmed." + item.key() + " must be a number");
       confirmed[item.key()] = item.value().get<double>();
     }
@@ -582,7 +589,6 @@ bool Geometry::Load(const std::string& text, std::string* why) {
   // The keys the platform lets the user set.
   std::map<std::string, double> own_entries;
   std::map<std::string, double> own_confirmed;
-  std::string left_out;
   if (parsed.contains(kWheelSet)) {
     if (HasWheelSet(parsed[kWheelSet])) {
       entries.wheel_set = parsed[kWheelSet].get<std::string>();

@@ -734,6 +734,17 @@ TEST(Geometry, AFileWithoutVersionOrEntriesIsTaken) {
   EXPECT_FALSE(geometry.Get()["settings"]["antenna_x"]["stored"].get<bool>());
 }
 
+TEST(Geometry, AKeyOfANewerVersionIsLeftOutAndTheRestHolds) {
+  Geometry geometry = Tron();
+  std::string why;
+  ASSERT_TRUE(geometry.Load(R"({"version": 4, "entries": {"antenna_z": 1, "blade_ahead": 0.25},
+                                "confirmed": {"antenna_z": 1}})",
+                            &why));
+  EXPECT_EQ(why, "antenna_z is no key of the geometry");
+  EXPECT_DOUBLE_EQ(geometry.Value("blade_ahead"), 0.25);
+  EXPECT_EQ(geometry.version(), 4);
+}
+
 TEST(Geometry, AFileThatIsWrongChangesNothing) {
   Geometry geometry = Tron();
   ASSERT_TRUE(geometry.Set(Request(geometry, {{"blade_ahead", 0.25}})).ok);
@@ -747,7 +758,6 @@ TEST(Geometry, AFileThatIsWrongChangesNothing) {
       R"({"version": 1.5})",
       R"({"version": "1"})",
       R"({"entries": []})",
-      R"({"entries": {"antenna_z": 1}})",
       R"({"entries": {"wheel_radius": 0.1}})",
       R"({"entries": {"imu_pitch": 0.1}})",
       R"({"entries": {"blade_ahead": "x"}})",

@@ -53,7 +53,8 @@
               "CLOCK_UNSAFE",
               "DARK",
               "OBSTACLE",
-              "DATA_ROLLBACK"
+              "DATA_ROLLBACK",
+              "GEOMETRY_LOST"
             ],
             "type": "string"
           }
@@ -8762,10 +8763,11 @@
           "type": "array"
         },
         "reason": {
-          "description": "BELOW_DEFAULT when below_default is not empty, else SHAPE_OUTSIDE with outside_shape",
+          "description": "BELOW_DEFAULT when below_default is not empty, else SHAPE_OUTSIDE with outside_shape. GEOMETRY_LOST, without keys and with version 0, when the saved ones cannot be read",
           "enum": [
             "BELOW_DEFAULT",
-            "SHAPE_OUTSIDE"
+            "SHAPE_OUTSIDE",
+            "GEOMETRY_LOST"
           ],
           "type": "string"
         },
@@ -8774,10 +8776,11 @@
           "type": "string"
         },
         "severity": {
-          "description": "warning with a reason, else info",
+          "description": "warning with a reason, error for GEOMETRY_LOST, else info",
           "enum": [
             "info",
-            "warning"
+            "warning",
+            "error"
           ],
           "type": "string"
         },
@@ -9744,7 +9747,8 @@
             "CLOCK_UNSAFE",
             "DARK",
             "OBSTACLE",
-            "DATA_ROLLBACK"
+            "DATA_ROLLBACK",
+            "GEOMETRY_LOST"
           ],
           "type": "string"
         },
@@ -43070,6 +43074,25 @@
         "resume": "user",
         "severity": "warning"
       },
+      "GEOMETRY_LOST": {
+        "class": "cause",
+        "description": "The saved dimensions of the mower cannot be read and the platform's hold: nothing mows until they are saved again (robot.geometry.set)",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Prüfe die Maße in den Einstellungen und speichere sie.",
+            "help": "MowBite OS kann die gespeicherten Maße des Mähers nicht lesen und nutzt die ab Werk. Der Mäher mäht erst wieder, wenn sie gespeichert sind.",
+            "name": "Maße prüfen"
+          },
+          "en": {
+            "fix": "Check the dimensions in settings and save them.",
+            "help": "MowBite OS can't read the saved dimensions of the mower and uses the factory ones. The mower doesn't mow until they are saved.",
+            "name": "Check the dimensions"
+          }
+        }
+      },
       "SHAPE_OUTSIDE": {
         "class": "cause",
         "description": "The body leaves out a part of the shape of the mower: check the outline",
@@ -44690,6 +44713,25 @@
         },
         "resume": "user",
         "severity": "error"
+      },
+      "GEOMETRY_LOST": {
+        "class": "cause",
+        "description": "The saved dimensions of the mower cannot be read and the platform's hold: nothing mows until they are saved again (robot.geometry.set)",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Prüfe die Maße in den Einstellungen und speichere sie.",
+            "help": "MowBite OS kann die gespeicherten Maße des Mähers nicht lesen und nutzt die ab Werk. Der Mäher mäht erst wieder, wenn sie gespeichert sind.",
+            "name": "Maße prüfen"
+          },
+          "en": {
+            "fix": "Check the dimensions in settings and save them.",
+            "help": "MowBite OS can't read the saved dimensions of the mower and uses the factory ones. The mower doesn't mow until they are saved.",
+            "name": "Check the dimensions"
+          }
+        }
       },
       "HOLD": {
         "class": "cause",
