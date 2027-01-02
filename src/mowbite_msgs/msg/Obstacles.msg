@@ -26,6 +26,8 @@ string REASON_NO_SIGNAL=NO_SIGNAL
 string REASON_TOO_HOT=TOO_HOT
 string REASON_SELF_TEST=SELF_TEST
 string REASON_LOCKED_AFTER_CRASH=LOCKED_AFTER_CRASH
+# The sensor rests because the mower only stands (hw/standby_request).
+string REASON_STANDBY=STANDBY
 # Empty with sight.
 string reason
 # Why, in a few words for the log ("SoC 81 C").

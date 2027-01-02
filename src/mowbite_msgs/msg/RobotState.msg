@@ -47,6 +47,11 @@ string waiting_run
 # stops for what they see; off, it has them but obstacle_mode is below 2; none, it has none or they are not set up.
 # Blind with off and none.
 string rear_watch
+# awake; resting, the platform rests because the mower only stands (hw/standby_request); waking, it was asked to wake
+# and drives once it has.
+string standby
+# The command from home that runs once the mower is awake; empty without one.
+string waking_for
 # The mower stands and drives in announced_left s: by itself (schedule, continue or home) or for a command from away
 # (remote), and the command it does then; empty and 0 otherwise.
 string announced_by

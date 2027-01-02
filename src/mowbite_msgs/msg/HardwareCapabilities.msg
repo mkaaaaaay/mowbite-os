@@ -37,6 +37,9 @@ string[] obstacle_watch_sources
 uint8 obstacle_mode_max
 # hw/camera_shot (CameraShot.srv) gives a still image from shortly before a moment.
 bool camera_shots
+# The platform can rest while the mower only stands: it follows hw/standby_request and tells on hw/standby. False: the
+# setting standby has no effect.
+bool standby
 # How readily the obstacle sensors report an object, as the levels the platform has measured thresholds for, of
 # careful, normal, relaxed in this order; the logic names the one to use on hw/obstacle_sensitivity (std_msgs/String,
 # latched), a sensor takes anything else and no message as normal. A person or an animal is never reported less

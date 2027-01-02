@@ -1016,11 +1016,38 @@ qualified):
 | obstacle sensor | subscribes, latched | `hw/obstacle_sensitivity` | `std_msgs/String` |
 | obstacle sensor | subscribes, latched | `obstacles/photos_wanted`, `obstacles/photos_people` | `std_msgs/Bool` |
 | watch sensor | subscribes | `hw/rear_watch_request` | `std_msgs/Empty` |
+| any of them | subscribes, reliable, volatile | `hw/standby_request` | `std_msgs/Bool` |
+| one of them | publishes, latched | `hw/standby` | `std_msgs/Bool` |
 | any of them | publishes, latched | `bridge/sensor_info` | `SensorSpec` |
 | any of them | publishes | `bridge/sensor_value` | `SensorValue` |
 | any of them | subscribes, best effort, depth 1 | `hw/status` | `HardwareStatus` |
 
 None of these processes publishes or calls anything that drives the wheels or switches the blade.
+
+### 6.0 Standby (optional)
+
+A mower that only stands needs neither cameras nor full clocks. With `standby: true` in `hw/capabilities` the user gets
+the setting `standby` (off from the factory). After 10 min in which nobody was at the mower or in the app, the logic
+sends `true` on `hw/standby_request`, once a second and at once on every change; otherwise `false`.
+
+- Rest only while the last message is at most 3 s old and says `true`. A message that stays away means awake, so a
+  logic that stops leaves nothing switched off.
+- Tell on `hw/standby` whether the platform rests, from one process only. Repeat `true` once a second while it rests:
+  silent for 5 s the process is gone, and the platform counts as awake. Send `false` only once the clocks are back to
+  normal, and as the first message after a restart. It tells the rest, not the health: send `false` at most 10 s after
+  the request ended, also when a camera does not come back; that one then has no sight (`NO_SIGNAL`), and the mower goes
+  on slowly.
+- What a process switches has to come back without it as well: prefer governors that follow the load over fixed clocks.
+- Moving wheels, a blade that may turn, or an `hw/status` older than 1 s end the rest at once, whatever is asked.
+- An obstacle sensor that rests keeps sending `hw/obstacles` with `sight: false` and `STANDBY`; that causes no message
+  to the user. A camera that rests stays `available` on `hw/cameras`: opening its picture wakes it.
+- Never rest what stops the mower: driver, emergency stop, bumpers, lift sensors, IMU, watchdogs, and the rates on the
+  link to the motor board stay as they are.
+- Before you offer it, measure the power, the time until the sight is back, and at least 50 stops and starts of the
+  cameras.
+
+Before it drives, the logic sends `false` and waits at most 15 s for `hw/standby` and for the sight ahead. Without the
+sight it then drives slowly, as with sensors that fail; while the platform still rests it refuses to drive (`STANDBY`).
 
 ### 6.1 Lights
 
