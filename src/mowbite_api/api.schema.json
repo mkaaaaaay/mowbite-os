@@ -44157,13 +44157,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Warte, bis sie sich wieder meldet. Bleibt sie stumm, starte MowBite OS neu.",
-            "help": "Die Platine des Mähers meldet sich nicht. Das Messer wurde ausgeschaltet.",
+            "fix": "Halte Abstand, bis du siehst, dass das Messer steht. Bleibt die Platine stumm, starte MowBite OS neu.",
+            "help": "Die Platine des Mähers meldet sich nicht. Das Messer soll ausgehen, kann sich aber noch drehen.",
             "name": "Keine Verbindung zur Platine"
           },
           "en": {
-            "fix": "Wait until it reports again. If it stays silent, restart MowBite OS.",
-            "help": "The board of the mower isn't reporting. The blade was switched off.",
+            "fix": "Keep your distance until you can see that the blade has stopped. If the board stays silent, restart MowBite OS.",
+            "help": "The board of the mower isn't reporting. The blade was told to stop but may still be turning.",
             "name": "No connection to the board"
           }
         }
