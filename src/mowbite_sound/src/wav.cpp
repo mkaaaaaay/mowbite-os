@@ -63,6 +63,23 @@ Wav BackwardsTone() {
   return wav;
 }
 
+// Three even beeps of 1.1 s in all, louder than the one before a path backwards: the mower drives off by itself.
+Wav StartTone() {
+  constexpr uint32_t kRate = 16000;
+  constexpr double kPitch = 1200.0, kBeep = 0.25, kPause = 0.175, kFade = 0.01, kLevel = 24000.0;
+  const auto length = static_cast<uint32_t>(kBeep * kRate);
+  Wav wav;
+  wav.rate = kRate;
+  for (int beep = 0; beep < 3; ++beep) {
+    if (beep > 0) wav.samples.insert(wav.samples.end(), static_cast<size_t>(kPause * kRate), 0);
+    for (uint32_t i = 0; i < length; ++i) {
+      const double envelope = std::min(1.0, std::min(i, length - 1 - i) / (kFade * kRate));
+      wav.samples.push_back(static_cast<int16_t>(kLevel * envelope * std::sin(2.0 * M_PI * kPitch * i / kRate)));
+    }
+  }
+  return wav;
+}
+
 constexpr uint32_t kSirenRate = 16000;
 constexpr double kSirenLevel = 30000.0;
 
@@ -109,6 +126,7 @@ Wav SirenTone(const std::string& tone) {
 }
 
 std::optional<Wav> OsSound(const std::string& situation, const std::string& siren_tone) {
+  if (situation == "SCHEDULE_START") return StartTone();
   if (situation == "BACKWARDS_START") return BackwardsTone();
   if (situation == "SIREN") return SirenTone(siren_tone);
   return std::nullopt;

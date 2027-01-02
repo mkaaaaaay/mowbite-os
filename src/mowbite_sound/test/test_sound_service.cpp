@@ -1092,6 +1092,25 @@ TEST(SoundUpload, TheUserChoosesTheToneOfTheSiren) {
   EXPECT_EQ(f.List("SIREN")["sha256"], after["sha256"]);
 }
 
+// No mower drives off by itself in silence, also one of a board without sounds of its maker or a failed import.
+TEST(SoundUpload, AStartByItselfIsHeardWithoutASoundOfTheVendor) {
+  for (const bool os_sounds : {true, false}) {
+    UploadFixture f;
+    f.config.os_sounds = os_sounds;
+    SoundService service(f.config, &f.sink);
+    ASSERT_EQ(service.MakeOsSounds(), "");
+    double now = 1;
+    for (const char* type : {"SCHEDULE_START", "CONTINUE_START", "REMOTE_START", "DRIVE_ON_START", "HOME_START"}) {
+      const size_t before = f.sink.cues.size();
+      service.OnEvent(f.Event(type, {{"seconds", 10}}), now++);
+      ASSERT_EQ(f.sink.cues.size(), before + 1) << type;
+      EXPECT_EQ(f.sink.cues.back().situation, "SCHEDULE_START") << type;
+      EXPECT_EQ(f.sink.cues.back().path, f.dir.path + "/os/SCHEDULE_START.wav") << type;
+    }
+    EXPECT_EQ(service.ActiveWavs().size(), os_sounds ? 3u : 1u);
+  }
+}
+
 TEST(SoundUpload, AMowerThatNeverMeetsTheSituationsHasNoSoundOfTheOs) {
   UploadFixture f;
   f.config.os_sounds = false;
@@ -1099,7 +1118,7 @@ TEST(SoundUpload, AMowerThatNeverMeetsTheSituationsHasNoSoundOfTheOs) {
   EXPECT_EQ(service.Call("sound.list", {}, 0)->result["siren_tone"], Json());
   EXPECT_EQ(service.Call("sound.siren_tone", {{"tone", "horn"}}, 0)->data["reason"], "NO_FILE");
   EXPECT_EQ(service.MakeOsSounds(), "");
-  EXPECT_FALSE(fs::exists(f.dir.path + "/os"));
+  EXPECT_FALSE(fs::exists(f.dir.path + "/os/BACKWARDS_START.wav"));
   EXPECT_EQ(service.Call("sound.play", {{"situation", "BACKWARDS_START"}}, 0)->data["reason"], "NO_FILE");
 }
 

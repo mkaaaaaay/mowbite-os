@@ -140,7 +140,7 @@ class TestSound(unittest.TestCase):
         with_file = {s["name"]: s["file"]["source"] for s in listed["situations"] if s["file"]}
         # The vendor's, and the one the OS makes itself where the vendor has none.
         self.assertEqual(with_file, {**{name: "vendor" for name in CODES}, "BACKWARDS_START": "os",
-                                     "SIREN": "os"})
+                                     "SCHEDULE_START": "os", "SIREN": "os"})
         self.assertEqual(listed["volume"], 60)
         self.assertTrue(os.path.isfile(os.path.join(DATA_DIR, "sounds", "MOWING_START.wav")))
         # The first values after the start only set the scene.

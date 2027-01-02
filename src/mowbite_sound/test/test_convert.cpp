@@ -163,6 +163,19 @@ TEST(Wav, EveryToneOfTheSirenIsLoudAnotherOneAndGoesOnWithoutAClick) {
   EXPECT_EQ(SirenTone("").samples, SirenTone(mowbite_api::SirenTones().front()).samples);
 }
 
+TEST(Wav, TheStartOfTheOsIsHeardAndSoundsLikeNoOther) {
+  const auto start = OsSound("SCHEDULE_START");
+  ASSERT_TRUE(start);
+  EXPECT_NEAR(start->Seconds(), 1.1, 0.001);
+  int peak = 0;
+  for (const int16_t sample : start->samples) peak = std::max(peak, std::abs(static_cast<int>(sample)));
+  EXPECT_GT(peak, 20000);
+  // No click at either end.
+  EXPECT_LT(std::abs(static_cast<int>(start->samples.front())), 200);
+  EXPECT_LT(std::abs(static_cast<int>(start->samples.back())), 200);
+  EXPECT_NE(start->samples, OsSound("BACKWARDS_START")->samples);
+}
+
 TEST(Wav, TheSoundOfTheOsIsShortAndSoft) {
   EXPECT_FALSE(OsSound("MOWING_START"));
   const auto tone = OsSound("BACKWARDS_START");

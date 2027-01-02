@@ -210,6 +210,10 @@ class TestNx60iSound(unittest.TestCase):
         path = board_file(self.sha256["RAIN_DETECTED"])
         self.assertTrue(self.until(lambda: path in self.files(), 40), self.files())
         self.assertEqual([f for f in self.files() if not f.startswith(BOARD_DIR)], [])
+        # Without an upload the board announces a start by itself with the sound of the OS.
+        start = next(s["file"] for s in self.ok("sound.list")["situations"] if s["name"] == "SCHEDULE_START")
+        self.assertEqual(start["source"], "os")
+        self.assertTrue(self.until(lambda: board_file(start["sha256"]) in self.files(), 40), self.files())
         before = self.played_count()
         self.play_when_there("RAIN_DETECTED")
         played = self.played_since(before, lambda e: e["kind"] == "mp3")

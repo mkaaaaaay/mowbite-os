@@ -254,7 +254,8 @@ only with fresh corrections from the expected source, otherwise `RTK_FLOAT`.
   board must support that format. Nothing plays until the owner confirms a speaker via `sound.speaker`. If a mower
   leaves MowBite OS without the updater, its firmware sounds stay quiet unless you first tell the app there is no
   speaker and wait until `board_sounds` reports `own`. Pair this with `mowbite_sound` `output: hw` (NX60i,
-  `test_nx60i_sound.py`); a host sound card uses `output: alsa`. A mower without a rear sensor sets `os_sounds: false`.
+  `test_nx60i_sound.py`); a host sound card uses `output: alsa`. A mower without a rear sensor sets `os_sounds: false`;
+  the tone before a start by itself (`SCHEDULE_START`) it has nevertheless.
 - **Dock marker:** A dedicated process (Tron: `tron_rear`) that runs detection only while requested on
   `hw/dock_marker_request` and sends one image evaluation per message on `hw/dock_marker` (at least one message per
   `REPORT_PERIOD_S`, 1 s, in every state; each request holds for `REQUEST_HOLD_S`, 3 s), timestamped with capture time

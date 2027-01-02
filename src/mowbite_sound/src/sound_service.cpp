@@ -369,12 +369,13 @@ std::string SoundService::SetFiles(std::map<std::string, SoundFile> files) {
 
 std::string SoundService::MakeOsSounds() {
   os_.clear();
-  if (!config_.os_sounds) return "";
   const std::string dir = OsDir();
   std::error_code made;
   fs::create_directories(dir, made);
   std::string problems;
   for (const auto& situation : mowbite_api::SoundSituations()) {
+    // No mower drives off by itself without a sound before it.
+    if (!config_.os_sounds && situation.name != std::string("SCHEDULE_START")) continue;
     const std::optional<Wav> wav = OsSound(situation.name, siren_tone_);
     if (!wav) continue;
     const std::string error = MakeOsSound(situation.name, *wav);

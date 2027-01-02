@@ -138,7 +138,7 @@ struct SoundConfig {
   // Volume of the talk of the app (0 to 100) without one in sounds.json.
   int talk = 80;
   // The sounds the OS makes itself (OsSound); off where the mower never meets their situations (no sensor behind it
-  // for BACKWARDS_START).
+  // for BACKWARDS_START). The one before a start by itself (SCHEDULE_START) it always makes.
   bool os_sounds = true;
 };
 
@@ -168,8 +168,8 @@ class SoundService {
   std::string Load();
   // The vendor's files after an import; writes sounds.json, "" or why it could not.
   std::string SetFiles(std::map<std::string, SoundFile> files);
-  // Writes the sounds of the OS to <dir>/os where os_sounds is on; "" or why one could not be (that situation then has
-  // none of the OS).
+  // Writes the sounds of the OS to <dir>/os, without os_sounds only the one of SCHEDULE_START; "" or why one could not
+  // be (that situation then has none of the OS).
   std::string MakeOsSounds();
   const std::map<std::string, SoundFile>& files() const { return files_; }
   const std::map<std::string, SoundFile>& uploads() const { return uploads_; }
