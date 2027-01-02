@@ -4990,7 +4990,7 @@
     },
     "event.CHARGING_LOST": {
       "additionalProperties": false,
-      "description": "Charging stopped while the mower stood on the docking station; it stays there",
+      "description": "Charging stopped while the mower stood on the docking station. For NO_DOCK_CONTACT it may drive onto the contacts by itself once: DOCKING with CONTACT_LOST then follows, the tone comes before the drive",
       "properties": {
         "battery_percentage": {
           "description": "Charge of the battery",
@@ -41694,12 +41694,12 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Wische Schmutz von den Kontaktflächen an Mäher und Dock. Wackelt das Dock, verankere es fester.",
+            "fix": "Drücke zuerst STOP, sonst kann der Mäher von selbst wieder auf die Kontakte fahren. Wische dann Schmutz von den Kontaktflächen an Mäher und Dock. Wackelt das Dock, verankere es fester.",
             "help": "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren, oder der Mäher muss kurz zurücksetzen und noch einmal auf die Kontakte fahren.",
             "name": "Ladekontakte prüfen"
           },
           "en": {
-            "fix": "Wipe dirt off the contact plates on the mower and the dock. If the dock wobbles, anchor it more firmly.",
+            "fix": "Press STOP first, or the mower may drive back onto the contacts on its own. Then wipe dirt off the contact plates on the mower and the dock. If the dock wobbles, anchor it more firmly.",
             "help": "When docking, charging often starts late, the contact drops, or the mower has to back off and drive onto the contacts again.",
             "name": "Check the charging contacts"
           }

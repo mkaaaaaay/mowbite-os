@@ -1988,12 +1988,14 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
           {"Ladekontakte prüfen",
            "Beim Andocken beginnt das Laden oft spät, der Kontakt geht verloren, oder der Mäher muss kurz zurücksetzen "
            "und noch einmal auf die Kontakte fahren.",
-           "Wische Schmutz von den Kontaktflächen an Mäher und Dock. Wackelt das Dock, verankere es fester."}},
+           "Drücke zuerst STOP, sonst kann der Mäher von selbst wieder auf die Kontakte fahren. Wische dann Schmutz "
+           "von den Kontaktflächen an Mäher und Dock. Wackelt das Dock, verankere es fester."}},
          {"en",
           {"Check the charging contacts",
            "When docking, charging often starts late, the contact drops, or the mower has to back off and drive onto "
            "the contacts again.",
-           "Wipe dirt off the contact plates on the mower and the dock. If the dock wobbles, anchor it more firmly."}}}}},
+           "Press STOP first, or the mower may drive back onto the contacts on its own. Then wipe dirt off the contact "
+           "plates on the mower and the dock. If the dock wobbles, anchor it more firmly."}}}}},
       {"STATION_MOVED",
        {"The mower docked beside the recorded docking station several times in a row",
         {},
@@ -3027,7 +3029,7 @@ const std::vector<EventEntry>& Events() {
             Rated(true, {Text("action", "The step that was refused; point for an automatic point", true,
                               kRecordingActions)}),
             [] {
-              // An automatic point is taken again by itself once the position is accurate.
+              // An automatic point is taken again by itself once the position is accurate and the heading known.
               std::vector<ReasonEntry> reasons = {R("POSITION_ACCURACY", "warning", "auto", {{"action", "point"}}),
                                                   R("NO_HEADING", "warning", "auto", {{"action", "point"}}),
                                                   R("REVERSING", "info", "auto")};
@@ -3366,7 +3368,9 @@ const std::vector<EventEntry>& Events() {
             Notice({Number("current", "A", "The charge current", true),
                     Number("limit", "A", "The current that confirms charging", true),
                     Integer("battery_percentage", "%", "Charge of the battery", true)})),
-      Event("CHARGING_LOST", "logic", "Charging stopped while the mower stood on the docking station; it stays there",
+      Event("CHARGING_LOST", "logic",
+            "Charging stopped while the mower stood on the docking station. For NO_DOCK_CONTACT it may drive onto the "
+            "contacts by itself once: DOCKING with CONTACT_LOST then follows, the tone comes before the drive",
             Rated(true, {Integer("battery_percentage", "%", "Charge of the battery")}),
             User({{"NO_DOCK_CONTACT", "warning"}, {"NO_CHARGE_CURRENT", "warning"}}), "warning", "user"),
       Event("DOCK_RECORDED", "logic", "The docking station was recorded",
