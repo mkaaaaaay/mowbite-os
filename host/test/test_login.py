@@ -817,6 +817,27 @@ class Session(Base):
         self.assertIn("AUTH_DEVICE_REVOKED", self.world.types())
         self.refused("AUTH_EXPIRED", self.confirmed, one["user"], s_one, k_one, 1, "host.ssh")
 
+    def test_a_full_disk_leaves_nobody_in_whom_the_list_dropped(self):
+        for method in ("auth.revoke", "auth.change_password"):
+            self.login = self.make()
+            self.set()
+            one = self.sign_in("one")
+            two = self.sign_in("two")["user"]
+            session, keys = self.confirm(two)
+            save, self.login._save = self.login._save, lambda: (_ for _ in ()).throw(OSError("full"))
+            params = {"id": one["device_id"], "keep_devices": False, "salt": b64(self.salt),
+                      "verifier": b64(self.verifier), "kdf": KDF}
+            with self.assertRaises(OSError):
+                self.confirmed(two, session, keys, 1, method, params)
+            self.assertEqual(self.world.accounts, [two])
+            self.login.settle()
+            self.assertTrue(self.login.due())
+            self.login._save = save
+            self.login.settle()
+            self.assertFalse(self.login.due())
+            self.assertEqual([a["user"] for a in self.make().accounts()], [two])
+            os.remove(self.path)
+
     def test_confirm_throttle_is_per_account(self):
         self.set()
         one = self.sign_in("one")["user"]

@@ -221,7 +221,7 @@ class Login:
         self._starts = {}
         self._confirmations = {}
         self._last_seen = {}
-        self._applied = True
+        self._applied = self._saved = True
         self._load()
 
     # The list ------------------------------------------------------------------------------------------------------
@@ -294,6 +294,16 @@ class Login:
             {"schema": SCHEMA, "mower_id": self.mower_id, "state": self.state, "password": self.password,
              "accounts": self._accounts, "decoy": self._decoy, "tls_only": self._tls_only},
             indent=1, sort_keys=True) + "\n", mode=0o600)
+        self._saved = True
+
+    def _drop_now(self):
+        """Who was dropped from the list is out at the broker also when the disk does not take it: the caller hears of
+        it, and settle writes the list again."""
+        self._saved = False
+        try:
+            self._save()
+        finally:
+            self._apply()
 
     def _apply(self):
         self._applied = False
@@ -374,10 +384,16 @@ class Login:
         self.settle()
 
     def due(self):
-        """Whether the broker has not taken the list as it is now."""
-        return not self._applied
+        """Whether the broker or the disk has not taken the list as it is now."""
+        return not self._applied or not self._saved
 
     def settle(self):
+        if not self._saved:
+            try:
+                self._save()
+                print("login: the list is on the disk now", flush=True)
+            except OSError:
+                pass  # tried again on the next tick
         if self._applied:
             return
         try:
@@ -531,8 +547,7 @@ class Login:
         self.state = "set"
         self._tls_only = False
         self._close("used", self.clock())
-        self._save()
-        self._apply()
+        self._drop_now()
         return {"state": "set"}
 
     def _new_password(self, password):
@@ -628,8 +643,7 @@ class Login:
             return {"devices": self._listed(user)}
         if method == "auth.logout":
             self._drop(account)
-            self._save()
-            self._apply()
+            self._drop_now()
             return {}
         if method == "auth.confirm_start":
             return self._start(params, user)
@@ -722,8 +736,7 @@ class Login:
             if gone is None:
                 raise invalid("id")
             self._drop(gone)
-            self._save()
-            self._apply()
+            self._drop_now()
             return {}
         if method == "auth.grant_ha":
             name, key_hash = checked_name(params.get("name")), checked_key(params.get("key_hash"))
@@ -742,8 +755,7 @@ class Login:
                 for account in [a for a in self._accounts if a["kind"] == "device" and user_of(a) != user]:
                     self._drop(account)
             self._new_password(password)
-            self._save()
-            self._apply()
+            self._drop_now()
             return {}
         if method == "auth.disarm":
             self._rest()
