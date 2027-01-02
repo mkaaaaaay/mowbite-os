@@ -453,6 +453,45 @@ TEST_F(TrackerTest, APersonBesideTheMowerWhoMayHaveLeftHoldsItAWhile) {
   }
 }
 
+// Somebody else who was there beside them from the start and leaves lets nobody go.
+TEST_F(TrackerTest, APersonBesideTheMowerIsHeldWhenTheOtherOneLeaves) {
+  const auto two = [](double x, double y) {
+    return std::vector<Find>{Thing(Kind::kPerson, 1.2, 0.5), Thing(Kind::kPerson, x, y)};
+  };
+  Feed(1.0, two(1.6, -0.6));
+  Feed(1.2, two(1.6, -0.6));
+  ASSERT_EQ(tracker.tracks().size(), 2u);
+  const uint32_t id = tracker.tracks().begin()->first;
+  ASSERT_NEAR(tracker.TrackOf(id)->y, 0.5, 0.01);
+  Stand(0.0, 0.0, -45.0 * kDeg);
+  for (double t = 1.4; t < 90.0; t += 0.2) {
+    // Where they stood, as the turned mower sees it, and on ahead.
+    const double x = 1.556 + 0.3 * (t - 1.4);
+    Feed(t, x < 5.0 ? std::vector<Find>{Thing(Kind::kPerson, x, 0.707)} : std::vector<Find>{});
+    ASSERT_LE(tracker.tracks().size(), 2u);
+    tracker.Tick(t);
+  }
+  ASSERT_NE(tracker.TrackOf(id), nullptr);
+  EXPECT_TRUE(tracker.StatusAt(90.0).stop);
+}
+
+// A person partly too near for the view, whom nothing found for a while, is not the one who comes up behind them.
+TEST_F(TrackerTest, AnotherPersonDoesNotTakeThePersonPartlyTooNear) {
+  Feed(1.0, {Thing(Kind::kPerson, 1.0, 0.0)});
+  Feed(1.2, {Thing(Kind::kPerson, 1.0, 0.0)});
+  const uint32_t id = tracker.tracks().begin()->first;
+  const Frame frame = At(1.4, {});
+  const double near = frame.view.x + frame.view.range_min + 0.1;
+  Stand(tracker.TrackOf(id)->x - near, 0.0, 0.0);
+  const double x = tracker.TrackOf(id)->x;
+  for (double t = 1.4; t < 3.4; t += 0.2) Feed(t);
+  for (double t = 3.4; t < 9.0; t += 0.2) Feed(t, {Thing(Kind::kPerson, near + 1.2, 0.5)});
+  ASSERT_NE(tracker.TrackOf(id), nullptr);
+  EXPECT_NEAR(tracker.TrackOf(id)->x, x, 0.01);
+  EXPECT_EQ(tracker.tracks().size(), 2u);
+  EXPECT_TRUE(tracker.StatusAt(9.0).stop);
+}
+
 // Nor does another person take the one at the nose, too near for the view.
 TEST_F(TrackerTest, AnotherPersonDoesNotTakeThePersonAtTheNose) {
   Feed(1.0, {Thing(Kind::kPerson, 1.0, 0.0)});

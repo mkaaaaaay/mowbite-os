@@ -126,8 +126,8 @@ struct TrackerConfig {
   // while it lies in no stop zone: a place out of view is never free.
   double free_seen = 1.0;
   double track_timeout = 30.0;
-  // A person or animal beside the view may have left through it: s after the last find of its kind near its place it
-  // counts as gone, in the stop zone too.
+  // A person or animal beside the view may have left through it: s after the last find of its kind near its place,
+  // but for one that was found beside it before, it counts as gone, in the stop zone too.
   double passed_timeout = 60.0;
   // A miss counts only where the track lies inside the view with view_margin (m) and twice its spread to spare: a thing
   // the edge of the view cuts is not seen free.

@@ -447,6 +447,20 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
            });
   };
 
+  // m around a track that have to be in view for a look at its place. What the pose added beyond pose_spread_free would
+  // keep a track near the mower from ever being seen free.
+  const auto room = [&](const Track& track) {
+    const double sigma = std::min(LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy),
+                                  std::hypot(track.find_sigma, config_.pose_spread_free));
+    return track.radius + config_.view_margin + 2.0 * sigma;
+  };
+  // Whether the sensor cannot tell that the place of the track is free: beside the view or too near for it, or only
+  // partly in it and nothing found there for as long as a free place needs.
+  const auto hidden = [&](const Track& track, double bx, double by) {
+    if (!Facing(frame.view, bx, by) || TooNear(frame.view, bx, by)) return true;
+    return now - track.seen_at > config_.free_seen && !Inside(frame.view, bx, by, room(track));
+  };
+
   std::vector<uint32_t> matched;
   for (const Mapped& mapped : finds) {
     if (mapped.weak) break;
@@ -461,13 +475,13 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       if (!Compatible(track.kind, mapped.find->kind)) continue;
       if (std::find(matched.begin(), matched.end(), id) != matched.end()) continue;
       const bool same = track.kind == mapped.find->kind;
-      // A person or animal beside the view or too near for it is still there, whatever else the sensor finds near it:
-      // another one too, only a find at its very place is the same.
+      // A hidden person or animal is still there, whatever else the sensor finds near it: another one too, only a find
+      // at its very place is the same.
       const double tx = track.x - pose.x, ty = track.y - pose.y;
       const bool there = same && std::hypot(track.x - mapped.x, track.y - mapped.y) <= config_.match_distance;
       const double bx = c * tx + s * ty, by = -s * tx + c * ty;
       const double distance = apart(track, mapped);
-      if (Living(track.kind) && (!Facing(frame.view, bx, by) || TooNear(frame.view, bx, by))) {
+      if (Living(track.kind) && hidden(track, bx, by)) {
         if (same && std::isfinite(distance)) passed.push_back(&track);
         if (!there) continue;
       }
@@ -479,7 +493,8 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       }
     }
     for (Track* track : passed) {
-      if (track != best) track->passed_at = now;
+      // One that was there beside them already is somebody else.
+      if (track != best && !(best && best->first_seen <= track->last_seen)) track->passed_at = now;
     }
     if (!best) {
       Track track;
@@ -569,17 +584,13 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
       continue;
     }
     const double dx = track.x - pose.x, dy = track.y - pose.y;
-    // What the pose added beyond pose_spread_free would keep a track near the mower from ever being seen free.
-    const double sigma = std::min(LargerSigma(track.cov_xx, track.cov_xy, track.cov_yy),
-                                  std::hypot(track.find_sigma, config_.pose_spread_free));
-    const double spare = config_.view_margin + 2.0 * sigma;
     const ViewSector& looked = track.kind == Kind::kUnknown ? by_shape : frame.view;
     const double bx = c * dx + s * dy, by = -s * dx + c * dy;
     const bool toward = std::any_of(frame.unplaced.begin(), frame.unplaced.end(), [&](const Bearing& bearing) {
-      return Compatible(track.kind, bearing.kind) && Toward(frame.view, bearing, bx, by, track.radius + spare);
+      return Compatible(track.kind, bearing.kind) && Toward(frame.view, bearing, bx, by, room(track));
     });
     if (toward) track.passed_at = -1.0;
-    if (!Inside(looked, bx, by, track.radius + spare)) {
+    if (!Inside(looked, bx, by, room(track))) {
       if (track.viewed_by.empty() || track.viewed_by == frame.source) {
         track.in_view = false;
         track.free_since = -1.0;
