@@ -974,6 +974,31 @@ TEST_F(SchedulerTest, ARunCalledOffOnItsWayOutEndsOnceItMows) {
   }
 }
 
+// STOP while the start is on its way: the logic may take it only after the stop, so the run ends with the answer.
+TEST_F(SchedulerTest, AStopBeforeTheAnswerEndsTheRun) {
+  for (const bool told_first : {false, true}) {
+    Make(File());
+    const Output out = TickAt(kMonday, "10:00");
+    ASSERT_TRUE(out.start);
+    const std::string run_id = out.start->run_id;
+    scheduler_->OnRestStop();
+    EXPECT_FALSE(scheduler_->TakeOutput().drop) << "the logic does not have it yet";
+    // Its state may come before the answer.
+    if (told_first) Status(run_id, Phase::kAnnouncing);
+    else scheduler_->OnStartAnswer(run_id, true, "", nullptr);
+    const Output answered = scheduler_->TakeOutput();
+    ASSERT_TRUE(answered.drop);
+    EXPECT_EQ(answered.drop->run_id, run_id);
+    EXPECT_TRUE(answered.drop->area_ids.empty());
+    scheduler_->OnDropAnswer(run_id, false);
+    EXPECT_TRUE(TickAt(kMonday, "10:00", 20).drop) << "until the logic takes it";
+    scheduler_->OnDropAnswer(run_id, true);
+    Status(run_id, Phase::kEnded, "CANCELED", "rpc");
+    EXPECT_EQ(Words(), (Lines{"start_canceled rpc"}));
+    EXPECT_FALSE(TickAt(kMonday, "10:01").start);
+  }
+}
+
 // A run that mows goes on when the schedule is switched off or its plan changed.
 TEST_F(SchedulerTest, SwitchedOffWhileItMowsTheRunGoesOn) {
   Make(File());

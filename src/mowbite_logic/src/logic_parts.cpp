@@ -979,7 +979,8 @@ void LogicCore::OnAppAction() {
 
 void LogicCore::OnRestStop() {
   OnAppAction();
-  remote_.Cancel(CoreAccess(*this), "rpc");
+  // mowbite_safety holds a mower that starts as an emergency; the announced start ends here as well.
+  CommandCancels();
   undocking_.StopLeaveCheck(CoreAccess(*this), Reason("STOPPED", "STOP was pressed"));
   continue_.Stop(CoreAccess(*this), "rpc");
 }

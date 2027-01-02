@@ -215,6 +215,7 @@ class Scheduler {
     bool mowing = false;
     bool drop_open = false;  // DropTasks sent, not accepted yet
     bool called_off = false;  // before it mowed its plan went, was paused or the schedule switched off
+    bool stopped = false;    // STOP came before the answer to StartRun
     bool continued = false;  // the logic goes on with it by itself, after charging, rain or heat
     double drop_at = 0;      // mono of the last DropTasks
     Phase phase = Phase::kNone;

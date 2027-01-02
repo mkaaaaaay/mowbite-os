@@ -215,6 +215,8 @@ void Scheduler::EndWait(const char* battery_word, const char* hold_word) {
 }
 
 void Scheduler::OnRestStop() {
+  // The start is on its way to the logic, which may take it after this stop.
+  if (run_ && run_->asked) run_->stopped = run_->drop_open = true;
   if (!waiting_ && !pending_) return;
   Log("start_canceled", "rpc", nullptr, waiting_ ? waiting_->key : pending_->key);
   waiting_.reset();
@@ -627,7 +629,8 @@ void Scheduler::DropPaused() {
   const Date today = schedule.zone.ToLocal(facts_.wall).date;
   run_->drop_at = facts_.mono;
   // An end of all still open goes before the areas paused.
-  if (run_->called_off || PausedAll(schedule, today) || (wait_drop_.open && wait_drop_.run_id == run_->run_id)) {
+  if (run_->called_off || run_->stopped || PausedAll(schedule, today) ||
+      (wait_drop_.open && wait_drop_.run_id == run_->run_id)) {
     out_.drop = DropRequest{run_->run_id, {}};
     run_->drop_open = true;
     return;

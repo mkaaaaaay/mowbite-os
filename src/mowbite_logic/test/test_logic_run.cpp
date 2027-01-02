@@ -403,6 +403,7 @@ TEST(ScheduleAnnouncement, EachSourceCancelsIt) {
   EXPECT_EQ(canceled([](TestCore& core) { core.AbortCalibration(Reason("STOPPED", "by hand")); }), "rpc");
   EXPECT_EQ(canceled([](TestCore& core) { core.RefuseCalibration(Reason("NO_ROOM", "no room")); }), "rpc");
   EXPECT_EQ(canceled([](TestCore& core) { core.CheckDockBeforeDrive(1.0, 0.0); }), "rpc");
+  EXPECT_EQ(canceled([](TestCore& core) { core.OnRestStop(); }), "rpc");
   EXPECT_EQ(canceled([](TestCore& core) { core.RefuseDrive(Reason("PLANNER_MISSING", "no planner")); }), "rpc");
 }
 
