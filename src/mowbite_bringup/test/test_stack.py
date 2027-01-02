@@ -213,8 +213,10 @@ def test_a_process_that_ends_for_a_restart_of_the_os_ends_the_launch(tmp_path, m
 def test_a_start_removes_the_note_of_the_restart_before(tmp_path):
     asked = tmp_path / stack.RESTART_NOTE
     asked.write_text("{}")
-    nodes = stack.components(["a.yaml"], "g.yaml", str(tmp_path), "127.0.0.1", "1883", "")
-    stack.container_and_planner(nodes, str(tmp_path), ["a.yaml"], LOGGER)
+    files = [str(tmp_path / "a.yaml")]
+    (tmp_path / "a.yaml").write_text("")
+    nodes = stack.components(files, "g.yaml", str(tmp_path), "127.0.0.1", "1883", "")
+    stack.container_and_planner(nodes, str(tmp_path), files, LOGGER)
     assert not asked.exists()
 
 
@@ -321,8 +323,10 @@ def test_a_start_by_hand_removes_the_note_of_the_watch(tmp_path):
 
 
 def test_the_watch_of_the_container_expects_its_nodes(tmp_path):
-    nodes = stack.components(["a.yaml"], "g.yaml", str(tmp_path), "127.0.0.1", "1883", "")
-    actions = stack.container_and_planner(nodes, str(tmp_path), ["a.yaml"], LOGGER)
+    files = [str(tmp_path / "a.yaml")]
+    (tmp_path / "a.yaml").write_text("")
+    nodes = stack.components(files, "g.yaml", str(tmp_path), "127.0.0.1", "1883", "")
+    actions = stack.container_and_planner(nodes, str(tmp_path), files, LOGGER)
     container, = [a for a in actions if isinstance(a, ComposableNodeContainer)]
     env = {"".join(p.text for p in key): "".join(p.text for p in value)
            for key, value in container.process_description.additional_env}

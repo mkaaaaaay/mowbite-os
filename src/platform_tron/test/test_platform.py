@@ -185,6 +185,10 @@ def test_the_file_of_the_mower_comes_last(launched, tmp_path):
     assert str(device) not in driver_files()
     device.write_text("tron_mcu:\n  ros__parameters:\n    wheel_distance: 0.4\n")
     assert driver_files()[:4] == [layers.STACK, PLATFORM_FILE, PLATFORM_FILE, str(device)]
+    # Under /** rcl would let the section of the driver in an earlier file win, here the one of the setup program.
+    (tmp_path / "tron.setup.yaml").write_text("tron_mcu:\n  ros__parameters:\n    allow_blade: true\n")
+    device.write_text("/**:\n  ros__parameters:\n    allow_blade: false\n")
+    assert driver_files()[-1]["allow_blade"] is False
 
 
 # hw/capabilities offers normal and each level tron_stereo has an object score for, also one of the file of the mower.

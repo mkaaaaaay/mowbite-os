@@ -288,6 +288,20 @@ def parameters(paths, node):
     return merged([sections(path) for path in paths], node)
 
 
+def process_values(paths, node):
+    """What to hand the node of a process of its own on top of these files, so that the later file wins there as well
+    (the components get it that way). rcl puts the files together section by section in the order the sections first
+    come: what a later file says under /** would lose to the section of the node in an earlier one."""
+    loaded = [sections(path) for path in paths]
+    by_section = {}
+    for file_sections in loaded:
+        for section, values in file_sections:
+            by_section.setdefault(section, {}).update(values)
+    by_rcl = merged([list(by_section.items())], node)
+    return {key: value for key, value in merged(loaded, node).items()
+            if kind(by_rcl[key]) != kind(value) or by_rcl[key] != value}
+
+
 def placeholder(value):
     """The value is the placeholder, alone or as the one item of a list."""
     return value == PLACEHOLDER or value == [PLACEHOLDER]

@@ -176,7 +176,8 @@ def parts(start):
     # the port in the node's own section of the files would win.
     # The driver reads the hold of an update itself, also without the logic and right after its own restart.
     model = stereo_model(arg("stereo_model"), logger)
-    mcu_values = {"port": arg("mcu_port"), "hold_file": start.hold_file, "journal_dir": start.journal,
+    mcu_values = {**start.process_values(DRIVER), "port": arg("mcu_port"), "hold_file": start.hold_file,
+                  "journal_dir": start.journal,
                   "stop_clear_mark": start.data_file(start.data_store.STOP_CLEAR_MARK_FILE),
                   "read_only": hardware == "read", "obstacle_sensitivities": obstacle_sensitivities(start, model)}
     # hw/camera_shot and hw/standby come from tron_stereo, which runs only with the hardware and its switch; without it

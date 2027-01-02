@@ -522,8 +522,9 @@ def own_process(make, name, data_dir, logger, restarts=CONTAINER_RESTARTS, oom_s
 def camera_service(files, data_dir, logger, **limits):
     return own_process(
         lambda prefix: Node(package="mowbite_camera", executable="mowbite_camera_node", name="mowbite_camera",
-                            namespace="/", parameters=[*files, {"data_dir": data_dir}], output="screen",
-                            prefix=prefix, exec_name="mowbite_camera"),
+                            namespace="/", parameters=[*files, {**layers.process_values(files, "mowbite_camera"),
+                                                                "data_dir": data_dir}],
+                            output="screen", prefix=prefix, exec_name="mowbite_camera"),
         "camera", data_dir, logger, **limits)
 
 
@@ -531,8 +532,8 @@ def camera_service(files, data_dir, logger, **limits):
 def net_service(files, data_dir, logger):
     return own_process(
         lambda prefix: Node(package="mowbite_net", executable="mowbite_net_node", name=NET, namespace="/",
-                            parameters=[*files, {"data_dir": data_dir}], output="screen", prefix=prefix,
-                            exec_name="mowbite_net"),
+                            parameters=[*files, {**layers.process_values(files, NET), "data_dir": data_dir}],
+                            output="screen", prefix=prefix, exec_name="mowbite_net"),
         "net", data_dir, logger)
 
 
@@ -570,7 +571,8 @@ def container_and_planner(nodes, data_dir, files, logger, oom_score_adj=""):
     # planner.calib.evaluate reads a recording.
     calib_root = os.path.join(data_dir, "calibration") if data_dir else ""
     planner = Node(package="mowbite_planner_os", executable="mowbite_planner_os_node", name=PLANNER,
-                   namespace="/", parameters=[*files, {"data_dir": data_dir, "calib_root": calib_root}],
+                   namespace="/", parameters=[*files, {**layers.process_values(files, PLANNER), "data_dir": data_dir,
+                                                       "calib_root": calib_root}],
                    output="screen", respawn=True, respawn_delay=5.0)
     return [*container(nodes, data_dir, logger, oom_score_adj), *oom_score(planner, oom_score_adj, logger), planner,
             *net_service(files, data_dir, logger)]
@@ -626,6 +628,10 @@ class Start:
     def parameters(self, node):
         """What the files give the node of this name."""
         return layers.parameters(self.files, node)
+
+    def process_values(self, node, files=None):
+        """What a process of its own gets on top of the files (layers.process_values), for a node in namespace /."""
+        return layers.process_values(self.files if files is None else files, node)
 
     def own_process(self, make, name, **limits):
         return own_process(make, name, self.data_dir, self.logger, **limits)

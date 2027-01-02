@@ -113,6 +113,21 @@ def test_a_later_file_and_a_later_section_win(tmp_path):
     assert layers.parameters([first, second], "other") == {"x": 1, "y": 4}
 
 
+# rcl of Jazzy puts the files of a process together by section, each in the place it first came (measured 02.01.2027):
+# what a file kept by hand says under /** loses to the section of the node in an earlier file.
+def test_a_process_gets_what_a_later_file_says_for_every_node(tmp_path):
+    first = write(tmp_path / "a.yaml", "/**:\n  ros__parameters:\n    limit: 1\n    x: 1\ndriver:\n"
+                                       "  ros__parameters:\n    limit: 2\n    n: 1\n")
+    found = write(tmp_path / "setup.yaml", "driver:\n  ros__parameters:\n    allow_blade: true\n")
+    hand = write(tmp_path / "hand.yaml", "/**:\n  ros__parameters:\n    allow_blade: false\n    limit: 3\n"
+                                         "    n: 1.0\n    x: 3\n")
+    assert layers.process_values([first, found, hand], "driver") == {"allow_blade": False, "limit": 3, "n": 1.0}
+    assert layers.process_values([first, found, hand], "other") == {}
+    assert layers.process_values([first, found], "driver") == {}
+    own = write(tmp_path / "own.yaml", "driver:\n  ros__parameters:\n    limit: 4\n")
+    assert layers.process_values([first, found, own], "driver") == {}
+
+
 def test_the_ports_of_the_nodes_by_the_last_file(tmp_path):
     platform = write(tmp_path / "platform.yaml", "mcu:\n  ros__parameters:\n    port: /dev/ttyS9\ngnss:\n"
                                                  "  ros__parameters:\n    port: /dev/ttyS4\ncamera:\n"

@@ -54,7 +54,8 @@ def parts(start):
     # by hand in data_dir (ticks_per_meter, wheel_distance, the values of the safety measurement), if there
     # are any, then what is given here: the battery voltages of the logic and the arguments.
     driver_files = [arg("driver_params")] + [path for path in (start.setup_file, start.device) if path]
-    overrides = {"hold_file": start.hold_file, **logic_params.battery_voltages(start.parameters("mowbite_logic"))}
+    overrides = {**start.process_values(DRIVER, driver_files), "hold_file": start.hold_file,
+                 **logic_params.battery_voltages(start.parameters("mowbite_logic"))}
     overrides.update(start.datum)
     for name in ("interface", "bind_ip"):
         if arg(name):

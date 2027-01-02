@@ -23,13 +23,17 @@ platform = stack.platform_module("nx60i", os.path.join(HERE, ".."))
 
 
 @pytest.fixture
-def drivers(start, monkeypatch):  # noqa: F811
+def drivers(start, monkeypatch, tmp_path):  # noqa: F811
     """drivers(**arguments) builds the stack with the files of this tree and gives the parameters of the driver for
     its first start and for a restart; drivers.starts are the calls of stack.restarting."""
     monkeypatch.setattr(stack, "restarting", lambda make, *args, **kwargs: [make(0), make(1)])
 
+    driver_file = tmp_path / "driver.yaml"
+    driver_file.write_text("/**:\n  ros__parameters:\n    x: 1\n"
+                           "xcore_driver:\n  ros__parameters:\n    ticks_per_meter: 300.0\n")
+
     def launched(**arguments):
-        built = start("nx60i", platform, platform_config=PLATFORM_FILE, driver_params="driver.yaml", **arguments)
+        built = start("nx60i", platform, platform_config=PLATFORM_FILE, driver_params=str(driver_file), **arguments)
         launched.starts = built.restarting
         return [k["parameters"] for k in built.nodes if k["name"] == platform.DRIVER]
     return launched
@@ -53,14 +57,19 @@ def test_the_driver_gets_the_battery_of_the_logic_and_the_hold(drivers, tmp_path
 
 
 def test_the_file_of_the_mower_comes_after_the_one_of_the_driver(drivers, tmp_path):
-    assert drivers()[0][:-1] == ["driver.yaml"]
+    driver_file = str(tmp_path / "driver.yaml")
+    assert drivers()[0][:-1] == [driver_file]
     device = tmp_path / "nx60i.yaml"
     device.write_text("xcore_driver:\n  ros__parameters:\n    wheel_distance: 0.36\nmowbite_logic:\n"
                       "  ros__parameters:\n    battery_empty_voltage: 24.9\n")
     first = drivers()[0]
-    assert first[:-1] == ["driver.yaml", str(device)]
+    assert first[:-1] == [driver_file, str(device)]
     # The logic and the board keep the same voltage.
     assert first[-1]["battery_empty_voltage"] == 24.9
+    # Under /** rcl would let the section of the driver in the earlier file win.
+    assert "ticks_per_meter" not in first[-1]
+    device.write_text("/**:\n  ros__parameters:\n    ticks_per_meter: 310.0\n")
+    assert drivers()[0][-1]["ticks_per_meter"] == 310.0
 
 
 def test_arguments_go_to_the_driver(drivers, tmp_path):
