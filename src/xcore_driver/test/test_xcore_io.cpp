@@ -21,12 +21,13 @@ using namespace xcore;
 
 namespace {
 
-// A board with the emergency service on the loopback, with `sound` also the file and the sound service: announces
-// them, acknowledges the claims, sends the heartbeats, answers calls and notes when the host's emergency input
-// arrives.
+// A board with the emergency service on the loopback, with `sound` also the file and the sound service, with `drives`
+// those a mower needs to drive: announces them, acknowledges the claims, sends the heartbeats, answers calls and notes
+// when the host's emergency input arrives.
 class LoopbackBoard {
  public:
-  explicit LoopbackBoard(uint16_t group_port, bool sound = false) : group_port_(group_port), sound_(sound) {
+  explicit LoopbackBoard(uint16_t group_port, bool sound = false, bool drives = false)
+      : group_port_(group_port), sound_(sound), drives_(drives) {
     std::string error;
     EXPECT_TRUE(socket_.Bind(0x7F000001, 0, false, error)) << error;
     sender_ = ::socket(AF_INET, SOCK_DGRAM, 0);
@@ -57,6 +58,10 @@ class LoopbackBoard {
   void HangSound(bool on) {
     sound_hangs_ = on;
   }
+  // While set the drive service sends nothing, as if it hung.
+  void HangDrive(bool on) {
+    drive_hangs_ = on;
+  }
   // Claims of a service so far.
   size_t claims(uint16_t service_id) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -71,6 +76,7 @@ class LoopbackBoard {
  private:
   std::vector<uint16_t> Services() const {
     if (sound_) return {kEmergencyService, kFileService, kSoundService};
+    if (drives_) return {kEmergencyService, kDiffDriveService, kMetaService};
     return {kEmergencyService};
   }
 
@@ -106,6 +112,8 @@ class LoopbackBoard {
     Writer w;
     if (packet.header.service_id == kSoundService) {
       w.U8(1);
+    } else if (packet.header.service_id == kMetaService) {
+      w.U16(1);
     } else if (packet.header.arg1 == files::kFnStats) {
       for (uint32_t value : {16000000u, 0u, 16000000u, 4096u}) w.U32(value);
     } else if (packet.header.arg1 == files::kFnList) {
@@ -136,8 +144,13 @@ class LoopbackBoard {
       if (now >= next_heartbeat) {
         next_heartbeat = now + 0.2;
         for (uint16_t id : Services()) {
-          if (id != kSoundService || !sound_hangs_) Reply(id, MessageType::kHeartbeat, 0);
+          if (id == kSoundService && sound_hangs_) continue;
+          if (id == kDiffDriveService && drive_hangs_) continue;
+          Reply(id, MessageType::kHeartbeat, 0);
         }
+        Writer none;
+        none.U16(0);
+        if (drives_) Reply(kEmergencyService, MessageType::kData, 0, emergency::kOutReason, none.Take());
       }
       Endpoint from;
       const long n = socket_.Receive(buffer, sizeof(buffer), from, 10);
@@ -173,11 +186,13 @@ class LoopbackBoard {
 
   uint16_t group_port_;
   bool sound_;
+  bool drives_;
   UdpSocket socket_;
   int sender_ = -1;
   std::optional<Endpoint> host_;
   std::atomic<bool> running_{true};
   std::atomic<bool> sound_hangs_{false};
+  std::atomic<bool> drive_hangs_{false};
   std::thread thread_;
   std::mutex mutex_;
   std::vector<double> inputs_;
@@ -253,6 +268,40 @@ TEST(XcoreIo, KeepsThePeriodWhileTheOutputHangs) {
 }
 
 // A file on its way to the board changes nothing for the emergency input: same period, no late tick.
+// The drive service falls silent while the mower drives: it does not go on by itself once the service is back.
+TEST(XcoreIo, AServiceLostWhileDrivingLatches) {
+  IoConfig config = LoopbackConfig();
+  config.services[kDiffDriveService] = {};
+  config.services[kMetaService] = {};
+  LoopbackBoard board(config.group_port, false, true);
+  ControlConfig control;
+  control.imu_timeout_s = 0;
+  control.ticks_timeout_s = 0;
+  control.inputs_timeout_s = 0;
+  XcoreIo io(config, control, InputMap{});
+  io.Start();
+  const auto until = [&](double seconds, const std::function<bool()>& done) {
+    const double end = MonotonicSeconds() + seconds;
+    while (MonotonicSeconds() < end) {
+      io.OnCmdVel(0.1, 0);
+      if (done()) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+  };
+  ASSERT_TRUE(until(10, [&] { return !io.Snapshot().status.blocked; })) << io.Snapshot().status.emergency_reason;
+  until(0.3, [] { return false; });
+  board.HangDrive(true);
+  ASSERT_TRUE(until(5, [&] { return io.Snapshot().status.blocked; }));
+  board.HangDrive(false);
+  until(3, [] { return false; });
+  const auto status = io.Snapshot().status;
+  EXPECT_TRUE(status.latched);
+  EXPECT_EQ(status.emergency_reason & reason::kServiceNotReady, 0u);
+  EXPECT_NE(status.emergency_reason & reason::kTimeoutHighLevel, 0u);
+  io.Stop();
+}
+
 TEST(XcoreIo, KeepsThePeriodDuringATransfer) {
   IoConfig config = LoopbackConfig();
   config.sound = true;

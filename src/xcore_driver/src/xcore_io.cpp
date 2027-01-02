@@ -446,7 +446,9 @@ void XcoreIo::Loop() {
       std::vector<LinkEvent> events;
       {
         std::lock_guard<std::mutex> lock(mutex_);
-        Link().OnAnnouncement(buffer, static_cast<size_t>(n), from.ip, MonotonicSeconds(), events);
+        now = MonotonicSeconds();
+        Link().OnAnnouncement(buffer, static_cast<size_t>(n), from.ip, now, events);
+        NoteLostServices(events, now);
       }
       HandleEvents(events);
     }
@@ -503,6 +505,7 @@ void XcoreIo::HandleDatagram(const uint8_t* data, size_t size, const Endpoint& f
       }
     }
     if (!gps.outputs.empty() && last_rtcm_s_) gps.correction_age_s = now - *last_rtcm_s_;
+    NoteLostServices(events, now);
   }
   HandleEvents(events);
   const bool any = !twists.empty() || !imu.empty() || !gps.outputs.empty();
@@ -525,6 +528,7 @@ void XcoreIo::Tick(double now) {
     if (major_ == std::nullopt && next_rpc_s_ && now >= *next_rpc_s_) AskFirmware(now);
     // Silent or ended nothing goes out: the link would count configurations and requests as sent.
     if (!control_.Silent(now) && !muted_) datagrams = Link().Tick(now, events);
+    NoteLostServices(events, now);
     control_.SetServicesReady(Link().AllRunning() && major_ == config_.expected_major,
                               !major_ || *major_ == config_.expected_major);
     for (const auto& value : control_.Tick(now)) {
@@ -600,6 +604,14 @@ void XcoreIo::AskFirmware(double now) {
   if (!asked) next_rpc_s_ = now + kRpcRetryS;
 }
 
+void XcoreIo::NoteLostServices(const std::vector<LinkEvent>& events, double now) {
+  for (const auto& e : events) {
+    if (e.kind == LinkEvent::Kind::kLost || e.kind == LinkEvent::Kind::kRestarted) {
+      control_.OnServiceRestart(e.service_id, now);
+    }
+  }
+}
+
 void XcoreIo::HandleEvents(const std::vector<LinkEvent>& events) {
   using Kind = LinkEvent::Kind;
   bool capabilities = false;
@@ -620,7 +632,6 @@ void XcoreIo::HandleEvents(const std::vector<LinkEvent>& events) {
           lines.push_back({mowbite_outbox::LogLine::Level::kWarn,
                            Format("Service %s (%u) %s: %s", name, e.service_id,
                                   e.kind == Kind::kLost ? "lost" : "restarted", e.text.c_str())});
-          control_.OnServiceRestart(e.service_id, now);
           if (e.service_id == kMetaService) {
             // The board may come back with other firmware.
             major_.reset();

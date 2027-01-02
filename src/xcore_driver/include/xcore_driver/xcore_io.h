@@ -180,6 +180,10 @@ class XcoreIo {
   void AskFirmware(double now);
   // The link while the service socket is open; called with mutex_ held.
   XcoreLink& Link();
+  // Tells the control of lost and restarted services, in the lock the events came under: before a tick of it stops the
+  // wheels and the blade for the missing service and no longer knows that they ran. Called with mutex_ held.
+  void NoteLostServices(const std::vector<LinkEvent>& events, double now);
+  // The log lines and everything else.
   void HandleEvents(const std::vector<LinkEvent>& events);
   void Mark(const char* where) const;
   bool OnFirmwareAnswer(const LinkEvent& e, double now);
