@@ -25,6 +25,7 @@ from paho.mqtt.properties import Properties
 
 from geometry_msgs.msg import TwistStamped
 from mowbite_msgs.msg import HardwareCapabilities, RobotState, RpcMethods, RpcRequest, RpcResponse
+from mowbite_msgs.srv import RemoteStop
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import Imu
 
@@ -327,6 +328,25 @@ class TestBridgeMqtt5(unittest.TestCase):
         with self.listener.lock:
             on_map = [t for t, _, _ in self.listener.got[heard:] if t in ("map/json", "robot_state/json", "x")]
         self.assertEqual(on_map, [])
+
+    def test_4_a_stop_waits_for_mowbite_safety(self):
+        """A bridge that started alone has not found safety/stop yet: the stop goes out once it is there."""
+        def told():
+            with self.listener.lock:
+                return [json.loads(p) for t, p, _ in self.listener.got if t == "mowbite/stop/response/early"]
+        self.old.publish("mowbite/stop", json.dumps({"client": "early"}), qos=1)
+        time.sleep(1.5)
+        self.assertEqual(told(), [])
+        asked = []
+
+        def stop(request, response):
+            asked.append(request.client)
+            response.stopped = response.first = True
+            return response
+        service = self.echo.node.create_service(RemoteStop, "/a/safety/stop", stop)
+        self.addCleanup(self.echo.node.destroy_service, service)
+        self.assertEqual([t["stopped"] for t in wait_for(told, 3)], [True])
+        self.assertEqual(asked, ["early"])
 
     def check_fallback(self, name):
         five = client("five_" + name, BROKERS[name], 5, "rpc/response/#")

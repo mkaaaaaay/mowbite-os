@@ -438,6 +438,7 @@ class BridgeNode : public rclcpp::Node {
     tick_timer_ = create_wall_timer(kTickPeriod, [this] {
       Locked("tick", [&] {
         core_.Tick(WallNow());
+        SendWaitingStops();
         ExpireStops();
       });
     });
@@ -750,9 +751,8 @@ class BridgeNode : public rclcpp::Node {
       m.data = std::move(event);
       host_event_pub_->publish(m);
     }
-    std::vector<std::string> unsent;
     for (auto& client : out.stops) {
-      if (!SendStop(client)) unsent.push_back(std::move(client));
+      if (!SendStop(client)) waiting_stops_.push_back({std::move(client), 0, std::chrono::steady_clock::now()});
     }
     for (const auto& line : out.logs) {
       if (line.level >= kLogWarn) {
@@ -761,10 +761,6 @@ class BridgeNode : public rclcpp::Node {
         RCLCPP_INFO(get_logger(), "%s", line.text.c_str());
       }
     }
-    // Their answers hold no further stops: one more round at most.
-    if (unsent.empty()) return;
-    for (const auto& client : unsent) core_.OnStopAnswer(client, std::nullopt, WallNow());
-    Flush();
   }
 
   // With mutex_ held: false when mowbite_safety does not offer safety/stop.
@@ -787,6 +783,20 @@ class BridgeNode : public rclcpp::Node {
         });
     open_stops_.push_back({client, sent.request_id, std::chrono::steady_clock::now()});
     return true;
+  }
+
+  // With mutex_ held: a bridge that started alone finds mowbite_safety only a moment later; a stop waits for it up to
+  // kStopWait.
+  void SendWaitingStops() {
+    const auto now = std::chrono::steady_clock::now();
+    while (!waiting_stops_.empty()) {
+      const OpenStop& first = waiting_stops_.front();
+      if (!SendStop(first.client)) {
+        if (now - first.sent <= kStopWait) return;
+        core_.OnStopAnswer(first.client, std::nullopt, WallNow());
+      }
+      waiting_stops_.erase(waiting_stops_.begin());
+    }
   }
 
   // With mutex_ held: stops mowbite_safety left unanswered for kStopWait.
@@ -977,13 +987,14 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr app_access_pub_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr app_seen_pub_;
   rclcpp::Client<srv::RemoteStop>::SharedPtr stop_client_;
-  // Stops sent to safety/stop, oldest first.
+  // Stops sent to safety/stop, oldest first, and those that wait for it to be there, with the time they came.
   struct OpenStop {
     std::string client;
     int64_t request_id;
     std::chrono::steady_clock::time_point sent;
   };
   std::vector<OpenStop> open_stops_;
+  std::vector<OpenStop> waiting_stops_;
   std::vector<rclcpp::SubscriptionBase::SharedPtr> subscriptions_;
   rclcpp::TimerBase::SharedPtr position_timer_;
   rclcpp::TimerBase::SharedPtr save_timer_;
