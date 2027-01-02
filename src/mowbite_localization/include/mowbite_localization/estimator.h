@@ -161,8 +161,8 @@ class Estimator {
   bool TakeAligned();
   // Courses dropped because they point away from the track of the fixes, since the last call.
   int TakeCourseRejections();
-  // A lift or a gap of the gyro longer than max_imu_gap since the last TakeDisturbed: whatever the gyro alone carries
-  // on is off.
+  // A lift, a gap of the gyro longer than max_imu_gap or of the wheels longer than wheel_timeout since the last
+  // TakeDisturbed: whatever gyro and wheels alone carry on is off.
   bool disturbed() const { return disturbed_; }
   void TakeDisturbed() { disturbed_ = false; }
 

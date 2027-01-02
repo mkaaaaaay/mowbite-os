@@ -144,7 +144,6 @@ class LocalizationNode : public rclcpp::Node {
           RCLCPP_INFO(get_logger(), "GPS limits: accuracy %.3f m, timeout %.1f s", msg->max_position_accuracy,
                       msg->gps_timeout);
         });
-    // The ticks per m the driver computes the wheel speeds with; robot.geometry holds the true ones.
     // A lift that ends: the mower may have been carried with the gyro tilted.
     status_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
         "hw/status", 10, [this](mowbite_msgs::msg::HardwareStatus::ConstSharedPtr msg) {
@@ -164,6 +163,7 @@ class LocalizationNode : public rclcpp::Node {
             contact_call_s_ = now;
           }
         });
+    // The ticks per m the driver computes the wheel speeds with; robot.geometry holds the true ones.
     caps_sub_ = create_subscription<mowbite_msgs::msg::HardwareCapabilities>(
         "hw/capabilities", LatchedQos(1), [this](mowbite_msgs::msg::HardwareCapabilities::ConstSharedPtr msg) {
           std::lock_guard<std::mutex> lock(mutex_);

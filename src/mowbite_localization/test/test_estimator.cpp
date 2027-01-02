@@ -2212,6 +2212,16 @@ TEST(Estimator, AfterALiftThePositionIsUnknownUntilTheNextFix) {
   EXPECT_TRUE(w.est.disturbed());
 }
 
+TEST(Estimator, WithoutWheelReportsWhatTheyCarryOnIsOff) {
+  World w;
+  w.Aligned();
+  const double last = w.t;
+  while (w.t < last + 0.45) w.est.AddImu(w.t += 0.01, 0.0);
+  EXPECT_FALSE(w.est.disturbed());
+  while (w.t < last + 0.6) w.est.AddImu(w.t += 0.01, 0.0);
+  EXPECT_TRUE(w.est.disturbed());
+}
+
 // Wheels that stopped reporting: the mower may drive on, so the position gets less accurate as if it did.
 TEST(Estimator, StaleWheelsMakeThePositionLessAccurate) {
   World w;

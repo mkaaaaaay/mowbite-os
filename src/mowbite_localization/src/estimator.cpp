@@ -65,6 +65,7 @@ bool Estimator::AddImu(double t, double rate) {
     return false;
   }
   const bool fresh = wheel_time_ && t - *wheel_time_ <= config_.wheel_timeout;
+  if (wheel_time_ && !fresh) disturbed_ = true;
   const double speed = fresh ? wheel_speed_ : 0.0;
   const double wheel_turn = fresh ? wheel_turn_ : 0.0;
   // Without a fresh wheel report nobody knows the mower stands: the gyro offset is neither measured nor followed.
