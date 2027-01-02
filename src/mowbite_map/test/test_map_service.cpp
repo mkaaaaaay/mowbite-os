@@ -785,6 +785,9 @@ TEST(MapDatum, AMapWithoutARecordedDatumIsNotTrusted) {
   EXPECT_FALSE(area.ok);
   EXPECT_NE(area.message.find("send it again with map.replace"), std::string::npos) << area.message;
   EXPECT_FALSE(service.SetDock({0, 0}, 0).ok);
+  const auto edited = service.ReplaceChecked(AppMap().dump(), "");
+  EXPECT_FALSE(edited.ok);
+  EXPECT_NE(edited.message.find("send it again with map.replace"), std::string::npos) << edited.message;
   // ... but sending the whole map again ties it, even if it is the very same map.
   ASSERT_TRUE(service.Call("map.replace", json::array({AppMap()}))->ok);
   EXPECT_EQ(service.status().datum, DatumState::kMatch);
@@ -849,6 +852,14 @@ TEST(MapDatum, AnUnboundMapNamesTheDatumRecordedBefore) {
   EXPECT_NE(again.status().reason.find("1000.00 m from the datum in use"), std::string::npos)
       << again.status().reason;
   EXPECT_TRUE(HasEvent(Checked(again.TakeEvents()), "unbound"));
+  // Sent again, renamed or not, it is not tied to a datum 1 km off; nor by an edit of the planner.
+  const auto refused = again.Call("map.replace", json::array({AppMap()}));
+  EXPECT_FALSE(refused->ok);
+  EXPECT_NE(refused->message.find("send an empty map first"), std::string::npos) << refused->message;
+  EXPECT_FALSE(again.ReplaceChecked(AppMap().dump(), "").ok);
+  EXPECT_FALSE(again.status().mowing_allowed);
+  const json empty = json::parse(R"({"areas": [], "docking_stations": []})");
+  ASSERT_TRUE(again.Call("map.replace", json::array({empty}))->ok);
   ASSERT_TRUE(again.Call("map.replace", json::array({AppMap()}))->ok);
   EXPECT_EQ(again.status().datum, DatumState::kMatch);
   EXPECT_TRUE(again.status().reason.empty());

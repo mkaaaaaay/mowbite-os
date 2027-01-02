@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <ctime>
 #include <random>
+#include <string_view>
 
 #include <openssl/evp.h>
 
@@ -387,6 +388,14 @@ RpcOutcome MapService::ReplaceMap(const json& map, const char* change, bool own)
                                     "\" of map/json): it is from before the update that turned the map to grid "
                                     "north, or from another program");
   }
+  // A map without a datum is not tied to the one in use by an edit of the planner, nor while the last one recorded
+  // says that it lies elsewhere. A backup brings its own (map.backup.restore).
+  if (!own && !parsed.map->Empty() && status_.datum == DatumState::kUnbound) {
+    if (lost_ && DistanceM(*lost_, *current_) > tolerance_m_) {
+      return Failure(kRpcRefused, status_.reason + ". Set datum_lat and datum_long back, or send an empty map first");
+    }
+    if (change == std::string_view("planner")) return Failure(kRpcRefused, Refusal(*parsed.map, false));
+  }
   KeepOpen(own, &*parsed.map);
   const size_t areas = parsed.map->areas.size();
   RpcOutcome outcome = Commit(std::move(*parsed.map), true, change);
@@ -743,7 +752,7 @@ RpcOutcome MapService::Commit(MapData candidate, bool replaces, const char* chan
     const Datum datum = bind ? *current_ : *recorded_;
     const std::string datum_error = store_.SaveDatum(datum, Sha256Hex(text_));
     if (!datum_error.empty()) {
-      if (recorded_) lost_ = recorded_;
+      lost_ = datum;
       recorded_.reset();
       Refresh();
       return Failure(kRpcInternal, "Stored the map but not its datum: " + datum_error);
