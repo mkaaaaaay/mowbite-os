@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <mowbite_component/node_options.h>
@@ -50,6 +51,10 @@ constexpr auto kSlowPeriod = std::chrono::seconds(1);
 constexpr auto kShotWait = std::chrono::seconds(3);
 // Events kept while the bridge is not there yet.
 constexpr size_t kMaxPendingEvents = 32;
+// Above these the mower moves (m/s, rad/s); it moved lately while that is less than kMovedLatelyS ago.
+constexpr double kStillSpeed = 0.02;
+constexpr double kStillTurnRate = 0.05;
+constexpr double kMovedLatelyS = 60.0;
 constexpr char kSightSensor[] = "os_obstacle_sight";
 // The folder of the photos of emergencies in data_dir; data_store.py keeps it out of backups by this name.
 constexpr char kEmergencyFolder[] = "emergency_photos";
@@ -196,6 +201,9 @@ class ObstaclesNode : public rclcpp::Node {
         });
     odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>("odom", 10, [this](const nav_msgs::msg::Odometry& m) {
       local_.OnMotion(Seconds(m.header.stamp), m.twist.twist.linear.x, m.twist.twist.angular.z, Steady());
+      if (std::abs(m.twist.twist.linear.x) > kStillSpeed || std::abs(m.twist.twist.angular.z) > kStillTurnRate) {
+        moved_at_ = Steady();
+      }
     });
     params_sub_ = create_subscription<std_msgs::msg::String>(
         "bridge/params", LatchedQos(50), [this](const std_msgs::msg::String& msg) { OnParams(msg.data); });
@@ -436,8 +444,11 @@ class ObstaclesNode : public rclcpp::Node {
     const FrameResult result = tracker_.OnFrame(frame, now);
     if (result.no_pose) {
       no_pose_++;
-      RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s without a pose (%llu left out so far)",
-                           msg.source.c_str(), static_cast<unsigned long long>(no_pose_));
+      // A mower that stands indoors has no pose for hours and misses nothing.
+      if (moved_at_ && now - *moved_at_ < kMovedLatelyS) {
+        RCLCPP_WARN_THROTTLE(get_logger(), steady_clock_, 60000, "Frames of %s without a pose (%llu left out so far)",
+                             msg.source.c_str(), static_cast<unsigned long long>(no_pose_));
+      }
     }
     if (result.late) {
       late_++;
@@ -570,6 +581,8 @@ class ObstaclesNode : public rclcpp::Node {
   const TrackerConfig config_;
   Tracker tracker_;
   LocalTracker local_;
+  // When the odometry last showed a motion.
+  std::optional<double> moved_at_;
   // Frames left out since the start, for the log.
   uint64_t no_pose_ = 0;
   uint64_t unreadable_ = 0;
