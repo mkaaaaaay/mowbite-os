@@ -248,7 +248,14 @@ class Journal::Impl {
     zstd_ = ZSTD_createCCtx();
     ZSTD_CCtx_setParameter(zstd_, ZSTD_c_compressionLevel, 3);
     stats_.run_dir = run_dir_;
-    writer_ = std::thread([this] { Run(); });
+    // The process of a core goes on without its journal.
+    writer_ = std::thread([this] {
+      try {
+        Run();
+      } catch (const std::exception& e) {
+        SetProblem(std::string("the writer ended: ") + e.what());
+      }
+    });
     return true;
   }
 
@@ -410,13 +417,15 @@ class Journal::Impl {
         PutRecord(prefix_, kJournalStream, kDefine, MonotonicNs(), definition.data(), definition.size());
       }
     }
-    if (HasAny(pending_gap_)) {
-      PutCbor(prefix_, kGap, GapJson(pending_gap_, pending_why_));
-      pending_gap_.fill(0);
-    }
+    const auto noted = pending_gap_;
+    if (HasAny(noted)) PutCbor(prefix_, kGap, GapJson(noted, pending_why_));
     if (HasAny(dropped)) PutCbor(suffix_, kGap, GapJson(dropped, "buffer full"));
     if (prefix_.empty() && size == 0 && suffix_.empty()) return;
-    WriteBlock({{prefix_.data(), prefix_.size()}, {data, size}, {suffix_.data(), suffix_.size()}});
+    if (WriteBlock({{prefix_.data(), prefix_.size()}, {data, size}, {suffix_.data(), suffix_.size()}})) {
+      for (size_t i = 0; i < kMaxStreams; ++i) pending_gap_[i] -= noted[i];
+    } else {
+      Lose(nullptr, 0, dropped, problem_);
+    }
   }
 
   static bool HasAny(const std::array<uint64_t, kMaxStreams>& counts) {
@@ -435,10 +444,17 @@ class Journal::Impl {
   // Records that are not written: counted by stream for the gap record of the next block.
   void Lose(const uint8_t* data, size_t size, const std::array<uint64_t, kMaxStreams>& dropped,
             const std::string& why) {
-    std::array<uint64_t, kMaxStreams> counts = dropped;
+    std::array<uint64_t, kMaxStreams> counts{};
     CountRecords(data, size, counts);
-    for (size_t i = 0; i < kMaxStreams; ++i) pending_gap_[i] += counts[i];
     pending_why_ = why;
+    std::lock_guard<std::mutex> lock(stats_mutex_);
+    for (size_t i = 0; i < kMaxStreams; ++i) {
+      pending_gap_[i] += dropped[i] + counts[i];
+      // UpdateStreamStats counted dropped already.
+      total_dropped_[i] += counts[i];
+      stats_.dropped += counts[i];
+    }
+    for (auto& stream : stats_.streams) stream.dropped = total_dropped_[stream.stream];
   }
 
   json GapJson(const std::array<uint64_t, kMaxStreams>& counts, const std::string& why) const {
@@ -466,7 +482,8 @@ class Journal::Impl {
     size_t size;
   };
 
-  void WriteBlock(const std::vector<Part>& parts) {
+  // False when the block was not written: its records are lost and the segment is closed.
+  bool WriteBlock(const std::vector<Part>& parts) {
     size_t raw = 0;
     for (const auto& part : parts) raw += part.size;
     block_.resize(kBlockHeaderSize + ZSTD_compressBound(raw));
@@ -482,7 +499,7 @@ class Journal::Impl {
         if (ZSTD_isError(left)) {
           Fail(std::string("zstd: ") + ZSTD_getErrorName(left));
           CloseLosing(parts, problem_);
-          return;
+          return false;
         }
       } while (mode == ZSTD_e_end ? left != 0 : in.pos < in.size);
     }
@@ -509,9 +526,10 @@ class Journal::Impl {
       // The segment may end in a broken block now: it is closed, the next one with a gap is tried check_s from now.
       Fail(std::string("write: ") + std::strerror(write_error));
       CloseLosing(parts, problem_);
-      return;
+      return false;
     }
     segment_bytes_ += total;
+    return true;
   }
 
   // Closes the segment after a block that was not written; its records go into the gap of the next segment.
@@ -570,12 +588,22 @@ class Journal::Impl {
 
   // Closes the segment with the statistics and an end record, synced to the disk.
   void EndSegment(const std::string& reason) {
-    if (fd_ < 0) return;
     std::vector<uint8_t> tail;
+    if (fd_ < 0) {
+      // The end of a run is written also when a full disk closed its last segment already.
+      prefix_.clear();
+      if (reason != kEndExit || segment_index_ == 0 || !OpenSegment()) return;
+      tail = prefix_;
+      std::lock_guard<std::mutex> lock(mutex_);
+      for (const auto& definition : definitions_) {
+        PutRecord(tail, kJournalStream, kDefine, MonotonicNs(), definition.data(), definition.size());
+      }
+    }
+    if (HasAny(pending_gap_)) PutCbor(tail, kGap, GapJson(pending_gap_, pending_why_));
     PutCbor(tail, kStats, StatsJson());
     PutCbor(tail, kEnd, {{"reason", reason}});
-    WriteBlock({{tail.data(), tail.size()}});
-    if (fd_ < 0) return;
+    if (!WriteBlock({{tail.data(), tail.size()}})) return;
+    pending_gap_.fill(0);
     const double start = Seconds();
     fsync(fd_);
     CloseSegment();
@@ -603,8 +631,8 @@ class Journal::Impl {
             {"streams", streams}};
   }
 
-  // Whole old runs first, then the oldest closed segments of this run; the age limit the same way, for old runs only
-  // with times of a set clock and of another boot, for this run by the steady clock. A run that ended without a
+  // Whole old runs first, then the oldest closed segments of the running ones; the age limit the same way, for old runs
+  // only with times of a set clock and of another boot, for this run by the steady clock. A run that ended without a
   // segment goes by the age of its folder.
   void KeepLimits() {
     std::vector<std::string> runs;
@@ -626,7 +654,7 @@ class Journal::Impl {
     const auto this_boot = [&](const std::vector<FileInfo>& segments) {
       json head;
       return !boot.empty() && !segments.empty() && ReadSegmentHead(segments.front().path, &head, nullptr) &&
-             head.value("boot_id", "") == boot;
+             head.contains("boot_id") && head["boot_id"] == boot;
     };
     const double max_bytes = options_.max_mb * 1e6;
     struct Run {
@@ -636,6 +664,8 @@ class Journal::Impl {
       std::vector<FileInfo> segments;
       uint64_t bytes = 0;
       std::time_t newest = 0;
+      // Segments from the start that the limits take.
+      size_t given = 0;
     };
     std::vector<Run> found;
     double total = 0;
@@ -662,17 +692,31 @@ class Journal::Impl {
       RemoveRun(run.path);
       total -= static_cast<double>(run.bytes);
     }
+    // What the running ones give up: the oldest closed segments of those over their share, so that a process that
+    // writes little keeps its history. Each process comes to the same list and removes its own part of it.
+    const auto active = std::count_if(found.begin(), found.end(), [](const Run& run) { return run.active; });
+    const double share = max_bytes / 2 / static_cast<double>(std::max<std::ptrdiff_t>(1, active));
+    while (total > max_bytes) {
+      Run* next = nullptr;
+      for (auto& run : found) {
+        // The open segment is the last one; it stays.
+        if (!run.active || run.given + 1 >= run.segments.size() || static_cast<double>(run.bytes) <= share) continue;
+        if (!next || run.segments[run.given].mtime < next->segments[next->given].mtime) next = &run;
+      }
+      if (!next) break;
+      const uint64_t bytes = next->segments[next->given++].bytes;
+      next->bytes -= bytes;
+      total -= static_cast<double>(bytes);
+    }
     for (auto& run : found) {
       if (!run.own) continue;
       size_t removed = 0;
-      // The open segment is the last one; it stays.
       for (size_t i = 0; i + 1 < run.segments.size(); ++i) {
         const auto& file = run.segments[i];
         const auto closed = closed_s_.find(file.path);
         const bool own_aged = closed != closed_s_.end() && Seconds() - closed->second > max_age_s;
-        if (total <= max_bytes && !own_aged) break;
+        if (i >= run.given && !own_aged) break;
         if (unlink(file.path.c_str()) == 0) {
-          total -= static_cast<double>(file.bytes);
           closed_s_.erase(file.path);
           ++removed;
         }

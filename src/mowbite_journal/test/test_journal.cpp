@@ -4,6 +4,7 @@
 #include <sys/time.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <zstd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -18,8 +19,10 @@
 #include <variant>
 
 #include "mowbite_journal/anonymize.h"
+#include "mowbite_journal/format.h"
 #include "mowbite_journal/journaled.h"
 #include "mowbite_journal/replay.h"
+#include "mowbite_journal/run_index.h"
 #include "mowbite_journal/timeline.h"
 
 namespace fs = std::filesystem;
@@ -349,10 +352,62 @@ TEST_F(JournalTest, OldRunsGoFirstAndRunningOnesStay) {
   EXPECT_TRUE(fs::exists(dir_ / "20260103T000000Z_busy_3"));
 }
 
+// A segment with one block that holds only this head.
+void WriteHead(const fs::path& path, const json& head) {
+  const auto cbor = json::to_cbor(head);
+  std::vector<uint8_t> raw(kRecordHeaderSize);
+  PutRecordHeader(raw.data(), {kJournalStream, kHead, 1, static_cast<uint32_t>(cbor.size())});
+  raw.insert(raw.end(), cbor.begin(), cbor.end());
+  std::vector<uint8_t> packed(ZSTD_compressBound(raw.size()));
+  packed.resize(ZSTD_compress(packed.data(), packed.size(), raw.data(), raw.size(), 1));
+  const uint32_t sizes[2] = {static_cast<uint32_t>(raw.size()), static_cast<uint32_t>(packed.size())};
+  fs::create_directories(path.parent_path());
+  std::ofstream out(path, std::ios::binary);
+  out.write(kMagic, 4);
+  out.write(reinterpret_cast<const char*>(&kFormatVersion), 4);
+  out.write(reinterpret_cast<const char*>(sizes), sizeof(sizes));
+  out.write(reinterpret_cast<const char*>(packed.data()), static_cast<std::streamsize>(packed.size()));
+}
+
 // Sets the modification time of path to t (unix s).
 void Touch(const fs::path& path, std::time_t t) {
   const timeval times[2] = {{t, 0}, {t, 0}};
   ASSERT_EQ(utimes(path.c_str(), times), 0) << path;
+}
+
+// Another process with much data is over the budget: this one keeps its history. Alone over it, its oldest go.
+TEST_F(JournalTest, TheOldestOfTheRunsOverTheirShareGo) {
+  const fs::path other = dir_ / "20260101T000000Z_other_1";
+  fs::create_directories(other);
+  for (const char* name : {"000000.mbj", "000001.mbj", "000002.mbj"}) {
+    std::ofstream(other / name) << std::string(300000, 'x');
+    Touch(other / name, std::time(nullptr) + 3600);
+  }
+  const int held = open((other / "lock").c_str(), O_WRONLY | O_CREAT, 0644);
+  ASSERT_EQ(flock(held, LOCK_EX), 0);
+  options_.segment_s = 0.1;
+  options_.flush_s = 0.05;
+  options_.max_mb = 0.7;
+  std::string error;
+  const auto segments = [&](size_t count) {
+    auto journal = Journal::Create(options_, &error);
+    EXPECT_TRUE(journal) << error;
+    Journaled<toy::Toy> core(journal.get(), toy::ToyConfig{});
+    EXPECT_TRUE(WaitFor(
+        [&] {
+          core.Call<&toy::Toy::Add>(1.0);
+          return journal->GetStats().segments >= count;
+        },
+        5.0));
+    return fs::path(journal->GetStats().run_dir) / "000000.mbj";
+  };
+  EXPECT_TRUE(fs::exists(segments(4)));
+  EXPECT_TRUE(fs::exists(other / "000000.mbj")) << "only its own process removes them";
+  close(held);
+  options_.dir = (dir_ / "alone").string();
+  fs::create_directories(options_.dir);
+  options_.max_mb = 0.002;
+  EXPECT_FALSE(fs::exists(segments(8)));
 }
 
 // Age counts only for times of a set clock; a run without a segment goes by the age of its folder.
@@ -413,6 +468,54 @@ TEST_F(JournalTest, AWriteErrorIsTriedAgainAfterTheCheckTime) {
   const Stats stats = journal->GetStats();
   EXPECT_EQ(stats.problem.rfind("write: ", 0), 0u) << stats.problem;
   EXPECT_EQ(stats.segments, segments);
+}
+
+// What is lost up to the end stands in the journal, and the end itself: a run without it counts as a crash.
+TEST_F(JournalTest, LossesAtTheEndAreAGap) {
+  options_.flush_s = 0.05;
+  options_.check_s = 30;
+  std::string error;
+  auto journal = Journal::Create(options_, &error);
+  ASSERT_TRUE(journal) << error;
+  {
+    Journaled<toy::Toy> core(journal.get(), toy::ToyConfig{});
+    ASSERT_TRUE(WaitFor(
+        [&] {
+          core.Call<&toy::Toy::Add>(1.0);
+          return journal->GetStats().packed_bytes > 64;
+        },
+        2.0));
+    rlimit before{};
+    ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &before), 0);
+    rlimit small = before;
+    small.rlim_cur = 64;
+    const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+    setrlimit(RLIMIT_FSIZE, &small);
+    EXPECT_TRUE(WaitFor(
+        [&] {
+          core.Call<&toy::Toy::Add>(1.0);
+          return journal->GetStats().dropped > 0;
+        },
+        2.0));
+    setrlimit(RLIMIT_FSIZE, &before);
+    std::signal(SIGXFSZ, handler);
+  }
+  journal.reset();
+  const CheckReport report = CheckRuns(dir_.string(), registry_);
+  EXPECT_EQ(report.outcome, CheckOutcome::kNotReplayable);
+  EXPECT_NE(report.lines.back().find("gap in the journal (write: "), std::string::npos) << report.lines.back();
+  EXPECT_TRUE(InspectRun(ListRuns(dir_.string()).at(0), true).ended);
+}
+
+// A file of another or damaged origin: its head is no reason to end the process of a core.
+TEST_F(JournalTest, AnOldRunWithABrokenHeadGoes) {
+  const fs::path old = dir_ / "20260101T000000Z_old_1";
+  WriteHead(old / "000000.mbj", {{"boot_id", 5}});
+  Touch(old / "000000.mbj", std::time(nullptr) - 20 * 86400);
+  std::string error;
+  auto journal = Journal::Create(options_, &error);
+  ASSERT_TRUE(journal) << error;
+  EXPECT_TRUE(WaitFor([&] { return !fs::exists(old); }, 2.0));
 }
 
 TEST_F(JournalTest, ARunWithoutItsFirstSegmentIsNotReplayable) {

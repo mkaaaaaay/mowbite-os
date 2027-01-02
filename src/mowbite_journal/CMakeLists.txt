@@ -31,7 +31,7 @@ install(TARGETS mowbite_journal
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(mowbite_journal_test test/test_journal.cpp)
-  target_link_libraries(mowbite_journal_test mowbite_journal)
+  target_link_libraries(mowbite_journal_test mowbite_journal PkgConfig::ZSTD)
   ament_add_gtest(mowbite_journal_index_test test/test_run_index.cpp test/test_tar.cpp)
   target_link_libraries(mowbite_journal_index_test mowbite_journal)
 endif()
