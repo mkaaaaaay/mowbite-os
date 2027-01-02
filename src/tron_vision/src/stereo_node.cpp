@@ -27,6 +27,7 @@ constexpr double kReportPeriod = 1.0;
 constexpr double kWatchLimit = 2.0;
 constexpr auto kFailedWait = std::chrono::milliseconds(200);
 constexpr double kListenRetryS = 5.0;
+constexpr double kMovedLatelyS = 60.0;
 // Values of the parameter model: the vendor's model of the files, the own one with its values under own., the vendor's
 // with the own one beside it, which only reports, or both, where persons and animals of either are obstacles.
 constexpr char kVendor[] = "vendor";
@@ -283,6 +284,7 @@ void StereoNode::OnStatus(const mowbite_msgs::msg::HardwareStatus& msg) {
   const MowerView mower{true, MonotonicSeconds(), mowbite_msgs::BladeMayTurn(msg), msg.moving};
   std::lock_guard<std::mutex> lock(mower_mutex_);
   mower_ = mower;
+  if (mower.moving) moved_at_ = mower.received_at;
 }
 
 // The RTSP port is tried again until it is had. Without the obstacles the loop starts with it: until then the camera
@@ -431,6 +433,11 @@ void StereoNode::AnswerShot(const mowbite_msgs::srv::CameraShot::Request& reques
   response.jpeg = std::move(shot.jpeg);
 }
 
+bool StereoNode::MovedLately(double now) {
+  std::lock_guard<std::mutex> lock(mower_mutex_);
+  return moved_at_ && now - *moved_at_ < kMovedLatelyS;
+}
+
 void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   // The frame was taken this long before now on the monotonic clock of the driver.
   const rclcpp::Time stamp = this->now() - rclcpp::Duration::from_seconds(std::max(0.0, now - report.taken));
@@ -438,8 +445,9 @@ void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   sent_stamps_.emplace_back(report.taken, stamp);
   while (sent_stamps_.size() > kSentStamps) sent_stamps_.pop_front();
   const ObstacleStatus& core = obstacles_->Status();
-  // At most once a minute: how often the model saw a person or an animal the camera could not place.
-  if (core.unplaced > logged_unplaced_ && now - unplaced_logged_at_ >= 60.0) {
+  // At most once a minute and only while the mower drives: how often the model saw a person or an animal the camera
+  // could not place.
+  if (core.unplaced > logged_unplaced_ && now - unplaced_logged_at_ >= 60.0 && MovedLately(now)) {
     RCLCPP_WARN(get_logger(), "%lu persons or animals seen without a place so far, the last: %s",
                 static_cast<unsigned long>(core.unplaced), core.last.c_str());
     logged_unplaced_ = core.unplaced;

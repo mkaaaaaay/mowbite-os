@@ -70,6 +70,8 @@ class StereoNode : public rclcpp::Node {
   void Report(const StereoStatus& status, double now);
   void PublishCamera(const StereoStatus& status);
   void PublishObstacles(const ObstacleReport& report, double now);
+  // The wheels were commanded to move within the last minute.
+  bool MovedLately(double now);
   void AnswerShot(const mowbite_msgs::srv::CameraShot::Request& request,
                   mowbite_msgs::srv::CameraShot::Response& response);
 
@@ -113,6 +115,7 @@ class StereoNode : public rclcpp::Node {
   // From the ROS thread to the loop thread.
   std::mutex mower_mutex_;
   MowerView mower_;
+  std::optional<double> moved_at_;
   LogGate log_gate_{60.0};
   std::string reported_state_;
   std::string logged_record_;
