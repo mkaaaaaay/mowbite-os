@@ -72,6 +72,9 @@ struct ControlConfig {
   // off, which only tests of other checks do: CheckControlConfig refuses it.
   double imu_timeout_s = 0.5;
   double ticks_timeout_s = 1.0;
+  // The board tells its inputs every 0.2 s and on every change. Without them for this long nobody knows of a lift or a
+  // touch: motion and blade are blocked (TIMEOUT_INPUTS). 0 as above.
+  double inputs_timeout_s = 1.0;
   // Wheels against the command, checked until uncommanded_window_s after the last drive setpoint other than 0: a wheel
   // above uncommanded_speed for uncommanded_time_s, uncommanded_after_s or more after that setpoint, latches; so does a
   // wheel above overspeed_factor times the fastest commandable wheel speed for overspeed_time_s. Later, pushing the
@@ -334,6 +337,7 @@ class XcoreControl {
   void CheckStall(double now);
   bool TelemetryStale(double now) const;
   bool ImuStale(double now) const;
+  bool InputsStale(double now) const;
   uint32_t Reason(double now) const;
   bool InputActive(const std::vector<int>& indices) const;
   bool BumperActive() const;
@@ -375,6 +379,7 @@ class XcoreControl {
   std::optional<double> next_emergency_s_;
 
   std::optional<uint64_t> active_inputs_;
+  std::optional<double> last_inputs_s_;
   std::optional<double> last_bump_s_;
   // The touch began going backwards.
   bool bump_back_ = false;

@@ -39,6 +39,10 @@ struct NamedInput {
   std::string role;
 };
 
+// ms, the longest the board may wait before it latches: no known mower needs more.
+constexpr uint16_t kStopDelayMax = 100;
+constexpr uint16_t kLiftDelayMax = 2500;
+
 struct InputConfig {
   std::vector<GpioInput> gpio;
   std::vector<NamedInput> named;
@@ -53,6 +57,9 @@ std::vector<GpioInput> CandidateInputs(const std::vector<std::string>& lines);
 // nullopt with a message if the variant (robot_firmware) is unknown, a value is out of what the board accepts, or a driver of the inputs is not one the variant
 // registers: the board skips such inputs without giving them an index, so every later index would be wrong.
 std::optional<std::string> CheckInputConfig(const InputConfig& config, const std::string& variant);
+// nullopt with a message if the table leaves the mower without a stop or a lift the board latches itself: one input of
+// each at least, each with the reason of its role and no later than kStopDelayMax or kLiftDelayMax.
+std::optional<std::string> CheckSafetyInputs(const InputConfig& config);
 // The JSON the input service expects: GPIO inputs first, then the named inputs and the cover settings driver by
 // driver. Each object takes the next index of the mask, a setting too.
 std::string InputConfigJson(const InputConfig& config);

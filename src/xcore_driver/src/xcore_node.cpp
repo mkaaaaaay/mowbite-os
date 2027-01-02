@@ -429,7 +429,9 @@ class XcoreNode : public rclcpp::Node {
       config.gpio = xcore::CandidateInputs(candidates);
       config.learning = true;
     }
-    if (auto problem = xcore::CheckInputConfig(config, variant)) throw std::invalid_argument("inputs: " + *problem);
+    auto problem = xcore::CheckInputConfig(config, variant);
+    if (!problem && !learn) problem = xcore::CheckSafetyInputs(config);
+    if (problem) throw std::invalid_argument("inputs: " + *problem);
     return config;
   }
 
@@ -477,6 +479,7 @@ class XcoreNode : public rclcpp::Node {
     c.imu_fresh_s = declare_parameter("imu_fresh", c.imu_fresh_s);
     c.imu_timeout_s = declare_parameter("imu_timeout", c.imu_timeout_s);
     c.ticks_timeout_s = declare_parameter("ticks_timeout", c.ticks_timeout_s);
+    c.inputs_timeout_s = declare_parameter("inputs_timeout", c.inputs_timeout_s);
     c.uncommanded_speed = declare_parameter("uncommanded_speed", c.uncommanded_speed);
     c.uncommanded_after_s = declare_parameter("uncommanded_after", c.uncommanded_after_s);
     c.uncommanded_window_s = declare_parameter("uncommanded_window", c.uncommanded_window_s);

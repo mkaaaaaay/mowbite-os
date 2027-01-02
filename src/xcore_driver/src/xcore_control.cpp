@@ -57,6 +57,11 @@ double CappedLimit(const char* name, double value, double cap) {
   return std::min(value, cap);
 }
 
+bool XcoreControl::InputsStale(double now) const {
+  return config_.inputs_timeout_s > 0 &&
+         (!last_inputs_s_ || now - *last_inputs_s_ > config_.inputs_timeout_s + kTimeEpsilon);
+}
+
 double BatteryFraction(double voltage, double empty, double full) {
   return std::clamp((voltage - empty) / (full - empty), 0.0, 1.0);
 }
@@ -85,6 +90,7 @@ void CheckControlConfig(const ControlConfig& c) {
       {"imu_fresh", c.imu_fresh_s, 0, true, 2, false},
       {"imu_timeout", c.imu_timeout_s, 0, true, 2, false},
       {"ticks_timeout", c.ticks_timeout_s, 0, true, 3, false},
+      {"inputs_timeout", c.inputs_timeout_s, 0.2, true, 3, false},
       {"uncommanded_speed", c.uncommanded_speed, 0, true, 1, false},
       {"uncommanded_after", c.uncommanded_after_s, 0, false, 10, false},
       {"uncommanded_window", c.uncommanded_window_s, c.uncommanded_after_s, false, 60, false},
@@ -509,7 +515,10 @@ std::optional<WheelTwist> XcoreControl::OnOutput(uint16_t service_id, uint16_t c
       }
       break;
     case kInputService:
-      if (channel_id == input::kOutActive && value.size() == 8) active_inputs_ = Reader(value).U64();
+      if (channel_id == input::kOutActive && value.size() == 8) {
+        active_inputs_ = Reader(value).U64();
+        last_inputs_s_ = now;
+      }
       WatchBumper(now);
       break;
     default:
@@ -560,6 +569,7 @@ void XcoreControl::OnServiceRestart(uint16_t service_id, double now) {
       break;
     case kInputService:
       active_inputs_.reset();
+      last_inputs_s_.reset();
       break;
     case kImuService:
       last_imu_s_.reset();
@@ -837,6 +847,7 @@ uint32_t XcoreControl::Reason(double now) const {
   if (config_.learn_inputs) bits |= kReasonInputsLearning | kReasonLatch;
   if (TelemetryStale(now)) bits |= heard_ ? kReasonTimeoutInputs : kReasonBoardNotHeard;
   if (ImuStale(now)) bits |= kReasonImuTimeout;
+  if (heard_ && InputsStale(now)) bits |= kReasonTimeoutInputs;
   if (!services_ready_) bits |= reason::kServiceNotReady;
   if (!firmware_compatible_) bits |= kReasonFirmwareIncompatible;
   return bits;

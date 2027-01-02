@@ -72,9 +72,10 @@ struct Fixture {
   static ControlConfig Config() {
     ControlConfig c;
     c.allow_blade = true;
-    // Both have tests of their own; the others send neither IMU nor ticks.
+    // All have tests of their own; the others send neither IMU nor ticks nor the inputs regularly.
     c.imu_timeout_s = 0;
     c.ticks_timeout_s = 0;
+    c.inputs_timeout_s = 0;
     return c;
   }
   void Board(uint16_t reason, double now) {
@@ -275,6 +276,46 @@ TEST(XcoreControl, ALiftBetweenTwoRenewalsIsToldWithTheNext) {
   f.control.OnOutput(kInputService, input::kOutActive, U64(0), 0, 0.6);
   f.Board(0, 0.6);
   EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0.6), BladeResult::kOk);
+}
+
+// Whether the mower is lifted or touches something nobody knows while the board is silent about its inputs.
+TEST(XcoreControl, NothingMovesWithoutTheInputs) {
+  ControlConfig config = Fixture::Config();
+  config.inputs_timeout_s = 1.0;
+  Fixture f(config);
+  const auto inputs = [&](double now) { f.control.OnOutput(kInputService, input::kOutActive, U64(0), 0, now); };
+  double t = 0;
+  // Drives on until then; whether the last setpoint moves the wheels.
+  const auto moves = [&](double until) {
+    bool moving = false;
+    for (; t < until + 1e-9; t += 0.02) {
+      f.Board(0, t);
+      f.control.OnCmdVel(0.2, 0, t);
+      for (const auto& v : Of(f.control.Tick(t), kDiffDriveService)) moving = TwistOf(v)[0] != 0;
+    }
+    return moving;
+  };
+  uint32_t bits = 0;
+  // Not told yet.
+  EXPECT_EQ(f.control.SetBlade({true, 50, 0, 1}, 0, &bits), BladeResult::kBlocked);
+  EXPECT_EQ(bits, kReasonTimeoutInputs);
+  EXPECT_FALSE(moves(0));
+  inputs(0.1);
+  EXPECT_EQ(f.control.SetBlade({true, 50, 0, 2}, 0.1), BladeResult::kOk);
+  EXPECT_TRUE(moves(0.2));
+  EXPECT_TRUE(moves(1.1));
+  EXPECT_TRUE(f.control.Status(1.1).blade_on);
+  // Other services go on, the inputs do not.
+  EXPECT_FALSE(moves(1.3));
+  EXPECT_FALSE(f.control.Status(1.3).blade_on);
+  EXPECT_EQ(f.control.Status(1.3).emergency_reason, kReasonTimeoutInputs);
+  // Told again it goes on by itself, and is blocked at once when their service starts anew.
+  inputs(1.3);
+  EXPECT_EQ(f.control.Status(1.3).emergency_reason, 0u);
+  EXPECT_TRUE(moves(1.6));
+  f.control.OnServiceRestart(kInputService, 1.6);
+  EXPECT_FALSE(moves(1.8));
+  EXPECT_EQ(f.control.Status(1.8).emergency_reason, kReasonTimeoutInputs);
 }
 
 // The board latches a single bumper sensor only after 0.5 s.

@@ -209,6 +209,31 @@ std::optional<std::string> CheckInputConfig(const InputConfig& config, const std
   return std::nullopt;
 }
 
+std::optional<std::string> CheckSafetyInputs(const InputConfig& config) {
+  bool stop = false;
+  bool lift = false;
+  const auto check = [&](const auto& in, const std::string& name) -> std::optional<std::string> {
+    const bool stops = in.role == "stop";
+    if (!stops && in.role != "lift") return std::nullopt;
+    if (in.reason != in.role) return name + " has the role " + in.role + " and not its emergency reason";
+    const int most = stops ? kStopDelayMax : kLiftDelayMax;
+    if (in.delay_ms > most) {
+      return name + " waits " + std::to_string(in.delay_ms) + " ms, at most " + std::to_string(most);
+    }
+    (stops ? stop : lift) = true;
+    return std::nullopt;
+  };
+  for (const auto& in : config.gpio) {
+    if (auto problem = check(in, in.line)) return problem;
+  }
+  for (const auto& in : config.named) {
+    if (auto problem = check(in, in.driver + ":" + in.id)) return problem;
+  }
+  if (!stop) return "no input with the role stop";
+  if (!lift) return "no input with the role lift";
+  return std::nullopt;
+}
+
 std::vector<GpioInput> CandidateInputs(const std::vector<std::string>& lines) {
   std::vector<GpioInput> inputs;
   inputs.reserve(lines.size());

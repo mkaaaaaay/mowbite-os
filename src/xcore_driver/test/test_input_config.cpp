@@ -185,3 +185,36 @@ TEST(Heatshrink, EncodeUsesBackReferences) {
   far += "0123456789";
   EXPECT_EQ(HeatshrinkDecode(HeatshrinkEncode(far)), far);
 }
+
+// Every stop and lift of the table makes the board itself latch, and in time.
+TEST(InputConfig, SafetyInputs) {
+  EXPECT_FALSE(CheckSafetyInputs(Nx60i()));
+  const auto refused = [](size_t i, const char* reason, uint16_t delay_ms) {
+    InputConfig c = Nx60i();
+    c.gpio[i].reason = reason;
+    c.gpio[i].delay_ms = delay_ms;
+    return CheckSafetyInputs(c).has_value();
+  };
+  EXPECT_TRUE(refused(1, "", 10));
+  EXPECT_TRUE(refused(1, "lift", 10));
+  EXPECT_FALSE(refused(1, "stop", 100));
+  EXPECT_TRUE(refused(1, "stop", 101));
+  EXPECT_TRUE(refused(2, "", 2500));
+  EXPECT_TRUE(refused(2, "stop", 10));
+  EXPECT_TRUE(refused(2, "lift", 2501));
+  // A bumper the board does not latch on stops the wheels through the driver.
+  EXPECT_FALSE(refused(4, "", 0));
+  for (const char* role : {"stop", "lift"}) {
+    InputConfig c = Nx60i();
+    for (auto& in : c.gpio) {
+      if (in.role == role) in.role = "";
+    }
+    EXPECT_TRUE(CheckSafetyInputs(c)) << role;
+  }
+  EXPECT_TRUE(CheckSafetyInputs(InputConfig{}));
+  InputConfig sabo;
+  sabo.named = {{"sabo", "sensor/stop_top", "stop", 50, "stop"}, {"sabo", "sensor/lift_fl", "lift", 2500, "lift"}};
+  EXPECT_FALSE(CheckSafetyInputs(sabo));
+  sabo.named[0].delay_ms = 60000;
+  EXPECT_TRUE(CheckSafetyInputs(sabo));
+}
