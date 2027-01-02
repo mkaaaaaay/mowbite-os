@@ -34,6 +34,7 @@
 #include "mowbite_logic/recording_part.h"
 #include "mowbite_logic/release_part.h"
 #include "mowbite_logic/remote_part.h"
+#include "mowbite_logic/standby_part.h"
 #include "mowbite_logic/schedule_part.h"
 #include "mowbite_logic/setup_part.h"
 #include "mowbite_logic/unattended_part.h"
@@ -401,6 +402,15 @@ class LogicCore {
   // (REMOTE_START, announced_s in the result; AlignDone after it), and emergency.reset is refused with HOME_ONLY once
   // STOP or a lift was in the emergency (RemotePart, G101 and G102).
   CommandOutcome RemoteCommand(const std::string& name, const json& params, const Reason& node_problem);
+  // The standby of the platform while the mower only stands (StandbyPart): the setting, standby of hw/capabilities,
+  // hw/standby, whether someone watches a camera, and that someone uses the app. StandbyAsked goes out on
+  // hw/standby_request.
+  void SetStandby(bool on);
+  void OnStandbyOffered(bool offered);
+  void OnStandbyState(bool resting);
+  void OnWatched(bool watched);
+  void OnSomeone();
+  bool StandbyAsked() const;
   // undocking.start with away: the host asks on the spot for someone who is not there.
   static bool FromAway(const std::string& name, const json& params);
   // Whether the emergency at the end before was one to release only at home; told before the first report.
@@ -686,10 +696,15 @@ class LogicCore {
   int EmergencyReason() const;
   static const char* StateName(State state);
   std::string CurrentStateName() const;
-  // Each empty if nothing stands in the way: BUSY; EMERGENCY or NO_SAFETY_MEASUREMENT; NO_POSITION,
+  // Each empty if nothing stands in the way: BUSY; EMERGENCY, NO_SAFETY_MEASUREMENT or STANDBY; NO_POSITION,
   // POSITION_ACCURACY or NO_HEADING (on the docking station the stricter accuracy of the reference check and no
   // heading); NO_DOCK or DOCK_UNREACHABLE; what else keeps mowing or a drive from starting, busy or not.
   Reason Busy() const;
+  // BUSY while the mower wakes from standby, for what starts a drive and does not wait for it (RemotePart::Announce).
+  Reason WakingProblem() const;
+  void WatchStandby(double now_s);
+  CommandOutcome Ask(const std::string& name, const json& params, const Reason& node_problem, bool away);
+  CommandOutcome RunAsked(const std::string& name, const json& params, const Reason& node_problem);
   Reason Unsafe() const;
   Reason AccuracyReason(float accuracy, double limit) const;
   Reason PositionProblem(bool need_heading = true) const;
@@ -919,6 +934,7 @@ class LogicCore {
   ContinuePart continue_;
   UnattendedPart unattended_;
   RemotePart remote_;
+  StandbyPart standby_;
   // The time of the last tick.
   double tick_s_ = 0;
   ObstaclePart obstacle_part_;

@@ -47,6 +47,7 @@ LogicCore::LogicCore(const LogicConfig& config)
       recording_(RecorderConfigOf(config)),
       docking_part_(config.charge, config.marker),
       home_(HomeRules()),
+      standby_(config.standby_wait),
       obstacle_part_(config.obstacle),
       local_obstacles_(config.obstacle) {
   docking_part_.learner().SetLimits(config.dock.learn);
@@ -263,7 +264,7 @@ ActionResult LogicCore::OnAction(const std::string& action_id) {
   return ActionResult::kRejected;
 }
 
-CommandOutcome LogicCore::Command(const std::string& name, const json& params, const Reason& node_problem) {
+CommandOutcome LogicCore::RunAsked(const std::string& name, const json& params, const Reason& node_problem) {
   const bool announced = remote_.Announced();
   OnTouched();
   // Switching the blade off and keeping it alive cancel nothing else; what ends the wait to go on stops its
@@ -383,7 +384,7 @@ Reason LogicCore::RunCommand(const mowbite_api::Command& command, const json& pa
       // comes in between, it does not go on by itself. Where it would not drive there is nothing to announce.
       const bool drives = CanDock() && dock_ && Unsafe().empty() && !DockContact() && !held_away;
       if (mowing_.pause() != 0 && drives && remote_.Announce(CoreAccess(*this), out)) {
-        Pause(kPauseManual, Reason("MANUAL", "Mowing ended from away"));
+        Pause(kPauseManual, Reason("MANUAL", remote_.Runs() ? "Mowing ended from away" : "Mowing ended"));
         return {};
       }
       const std::string by = client_ == kButtonClient ? "at the mower" : "by the app";
@@ -473,6 +474,7 @@ void LogicCore::OnCapabilities(bool safety_measured, bool charge_stop) {
 
 Reason LogicCore::DriveProblem() const {
   Reason why = Busy();
+  if (why.empty()) why = WakingProblem();
   if (why.empty()) why = HoldProblem();
   return why.empty() ? MoveProblem() : why;
 }
@@ -604,7 +606,7 @@ std::optional<AnnouncedData> LogicCore::Announced() const {
     return AnnouncedData{std::move(by), std::move(command), static_cast<int>(std::ceil(std::max(0.0, left)))};
   };
   const auto& run = schedule_.run();
-  if (remote_.Announced()) return in("remote", remote_.Command(), remote_.Left());
+  if (remote_.AnnouncedAway()) return in("remote", remote_.Command(), remote_.Left());
   if (run && run->phase == RunPhase::kAnnouncing) {
     return in(run->continued ? "continue" : "schedule", "mowing.start", run->announce_until - tick_s_);
   }
@@ -622,8 +624,10 @@ RobotStateData LogicCore::RobotState() const {
   if (state_ == State::kCalibrating) s.sub_state = "CALIBRATING";
   if (state_ == State::kSetup) s.sub_state = "SETUP";
   if (state_ == State::kAligning) s.sub_state = "ALIGNING";
+  s.standby = standby_.Name();
+  if (remote_.Announced() && !remote_.AnnouncedAway()) s.waking_for = remote_.Command();
   s.starting = state_ == State::kIdle && (schedule_.run() || undocking_.DockCheckPending() ||
-                                          unattended_.Announced() || remote_.Announced());
+                                          unattended_.Announced() || remote_.Announced() || remote_.Due());
   s.waiting = continue_.Data(CoreFacts(*this));
   if (!s.waiting) s.waiting = unattended_.Data(CoreFacts(*this));
   s.announced = Announced();
@@ -701,6 +705,7 @@ bool LogicCore::PoseFixed() const {
 Reason LogicCore::Busy() const {
   if (state_ == State::kIdle) {
     if (remote_.Announced()) {
+      if (!remote_.AnnouncedAway()) return Reason("BUSY", "The mower wakes from standby").With("state", "waking");
       return Reason("BUSY", "The mower is busy: a command from away is announced").With("state", "announcing");
     }
     if (undocking_.dock_check() == DockCheck::kNone) return {};
@@ -720,7 +725,7 @@ Reason LogicCore::Unsafe() const {
     return Reason("NO_SAFETY_MEASUREMENT",
                   "No safety measurement of this platform (hw/capabilities): mowing and driving are blocked");
   }
-  return {};
+  return standby_.Problem();
 }
 
 Reason LogicCore::StartProblem(const std::vector<std::string>& tasks, bool need_heading) const {
@@ -870,6 +875,7 @@ void LogicCore::OnTick(double now_s) {
     RefuseReset(Reason("STILL_ACTIVE", "The emergency stays: " + EmergencyReasonNames(reason_))
                     .With("bits", mowbite_api::EmergencyNameList(reason_)));
   }
+  WatchStandby(now_s);
   WatchAnnouncement();
   remote_.Tick(CoreAccess(*this), now_s);
   continue_.Watch(CoreAccess(*this), now_s);
@@ -881,7 +887,7 @@ void LogicCore::OnTick(double now_s) {
   WatchHeldWay(now_s);
   alarm_.Watch(CoreAccess(*this), now_s);
   if (active && active->phase == RunPhase::kAnnouncing &&
-      now_s >= active->announce_until) {
+      now_s >= active->announce_until && !standby_.Waking()) {
     EndAnnouncement(now_s);
   }
   if (state_ == State::kDocking) TickDocking(now_s);

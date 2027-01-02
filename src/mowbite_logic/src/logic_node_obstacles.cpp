@@ -26,6 +26,7 @@ ObstacleSample ToSample(const mowbite_msgs::msg::ObstacleStatus& msg) {
   ObstacleSample sample;
   sample.sight = msg.sight;
   sample.slow = msg.slow;
+  sample.no_pose = !msg.sight && msg.reason == "NO_POSE";
   sample.watch_sight = msg.watch_sight;
   sample.watch_reason = msg.watch_reason;
   sample.watch_source = msg.watch_source;
@@ -54,6 +55,7 @@ void LogicNode::SetUpObstacles() {
     std::lock_guard<std::mutex> lock(mutex_);
     PublishGateLocked();
     RequestWatchLocked();
+    RequestStandbyLocked();
   });
   const auto volatile_qos = rclcpp::QoS(rclcpp::KeepLast(10)).reliable().durability_volatile();
   watch_request_pub_ = create_publisher<std_msgs::msg::Empty>("hw/rear_watch_request", volatile_qos);
@@ -70,6 +72,16 @@ void LogicNode::RequestWatchLocked() {
   if (watch_requested_ && now - *watch_requested_ < DockMarkerMsg::REQUEST_PERIOD_S) return;
   watch_requested_ = now;
   watch_request_pub_->publish(std_msgs::msg::Empty());
+}
+
+// Called with the mutex held.
+void LogicNode::OnObstacleCapabilitiesLocked(const mowbite_msgs::msg::HardwareCapabilities& msg) {
+  obstacle_mode_max_ = msg.obstacle_mode_max;
+  ApplyObstacleModeLocked();
+  obstacle_sensitivities_ = msg.obstacle_sensitivities;
+  TellObstacleSensitivityLocked();
+  const std::string watch = msg.obstacle_watch_sources.empty() ? "" : msg.obstacle_watch_sources.front();
+  if (watch != core_.View().ObstacleWatch()) core_.Call<&LogicCore::SetObstacleWatch>(watch);
 }
 
 void LogicNode::OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg) {

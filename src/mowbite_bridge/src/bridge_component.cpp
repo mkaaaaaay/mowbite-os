@@ -31,6 +31,7 @@
 #include <rclcpp_components/register_node_macro.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #include "mowbite_api/catalog.h"
@@ -193,10 +194,13 @@ RobotStateView View(const msg::RobotState& m) {
   v.pause_kind = m.pause_kind;
   if (!m.waiting_for.empty()) v.waiting = WaitingView{m.waiting_for, m.waiting_since, m.waiting_from, m.waiting_until};
   if (!m.announced_by.empty()) v.announced = AnnouncedView{m.announced_by, m.announced_command, m.announced_left};
+  v.starting = m.starting;
   v.emergency = m.emergency;
   v.emergency_reason = m.emergency_reason;
   v.emergency_home_only = m.emergency_home_only;
   if (!m.rear_watch.empty()) v.rear_watch = m.rear_watch;
+  if (!m.standby.empty()) v.standby = m.standby;
+  v.waking_for = m.waking_for;
   v.is_charging = m.is_charging;
   v.rain_detected = m.rain_detected;
   v.blade_running = m.blade_running;
@@ -327,6 +331,7 @@ class BridgeNode : public rclcpp::Node {
     host_updated_pub_ = create_publisher<std_msgs::msg::Bool>("host/updated", Latched(1));
     host_event_pub_ = create_publisher<std_msgs::msg::String>("host/event", rclcpp::QoS(50));
     app_access_pub_ = create_publisher<std_msgs::msg::String>("bridge/app_access", Latched(1));
+    app_seen_pub_ = create_publisher<std_msgs::msg::Empty>("bridge/app_seen", 1);
     stop_client_ = create_client<srv::RemoteStop>("safety/stop");
 
     Subscribe<msg::RobotState>("bridge/robot_state", rclcpp::QoS(10), [this](const msg::RobotState& m) {
@@ -390,7 +395,7 @@ class BridgeNode : public rclcpp::Node {
                        StopRelease(m.stop_release_free_s, m.stop_release_hold_s, m.stop_release_max_hold_s),
                        BladeHeight(m.blade_height_control, m.blade_height_min_mm, m.blade_height_max_mm,
                                    m.blade_height_default_mm),
-                       Board(m.board, m.board_variant));
+                       Board(m.board, m.board_variant), m.standby);
       std::lock_guard<std::mutex> lock(motion_mutex_);
       wheel_distance_ = m.wheel_distance;
     });
@@ -729,6 +734,7 @@ class BridgeNode : public rclcpp::Node {
       m.data = std::move(*out.app_access);
       app_access_pub_->publish(m);
     }
+    if (out.app_seen) app_seen_pub_->publish(std_msgs::msg::Empty());
     if (out.host_cellular) {
       std_msgs::msg::String m;
       m.data = std::move(*out.host_cellular);
@@ -969,6 +975,7 @@ class BridgeNode : public rclcpp::Node {
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr host_updated_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr host_event_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr app_access_pub_;
+  rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr app_seen_pub_;
   rclcpp::Client<srv::RemoteStop>::SharedPtr stop_client_;
   // Stops sent to safety/stop, oldest first.
   struct OpenStop {

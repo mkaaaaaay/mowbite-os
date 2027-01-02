@@ -167,6 +167,8 @@ struct LogicConfig {
   // never; the last time it still begins.
   double unattended_wait = 900.0;
   double unattended_last = 3600.0;
+  // s the mower only stood and nobody was at it until the platform may rest (StandbyPart).
+  double standby_wait = 600.0;
   // After the reference check the mower leaves the station before mowing or a drive starts, straight against the way
   // in: forwards with the contacts behind base_link, else backwards (PlanLeave).
   UndockConfig undock;
@@ -314,6 +316,10 @@ struct RobotStateData {
   bool emergency_home_only = false;
   // ObstaclePart::RearWatch.
   std::string rear_watch = "none";
+  // StandbyPart::Name.
+  std::string standby = "awake";
+  // The command from home that waits until it is awake.
+  std::string waking_for;
 };
 
 // What a sensor value means, numbered as in mowbite_msgs/SensorSpec.

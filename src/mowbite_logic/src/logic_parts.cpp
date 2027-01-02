@@ -972,6 +972,7 @@ Reason LogicCore::WrongState() const {
 }
 
 void LogicCore::OnAppAction() {
+  standby_.Use();
   docking_part_.OnAppAction();
   unattended_.Touched(CoreAccess(*this), "rpc");
 }
@@ -1044,11 +1045,19 @@ std::string LogicCore::RangeProblem(const std::string& name, const json& params,
   return "owner must be a name of 1 to " + std::to_string(mowbite_hold::kMaxHoldOwner) + " bytes";
 }
 
-CommandOutcome LogicCore::RemoteCommand(const std::string& name, const json& params, const Reason& node_problem) {
-  remote_.Begin(name, params);
-  CommandOutcome out = Command(name, params, node_problem);
+CommandOutcome LogicCore::Command(const std::string& name, const json& params, const Reason& node_problem) {
+  return Ask(name, params, node_problem, false);
+}
+
+CommandOutcome LogicCore::Ask(const std::string& name, const json& params, const Reason& node_problem, bool away) {
+  remote_.Begin(name, params, away);
+  CommandOutcome out = RunAsked(name, params, node_problem);
   remote_.End();
   return out;
+}
+
+CommandOutcome LogicCore::RemoteCommand(const std::string& name, const json& params, const Reason& node_problem) {
+  return Ask(name, params, node_problem, true);
 }
 
 void LogicCore::RestoreHomeOnly(bool home_only) {
@@ -1056,6 +1065,7 @@ void LogicCore::RestoreHomeOnly(bool home_only) {
 }
 
 void LogicCore::OnTouched() {
+  standby_.Use();
   remote_.Cancel(CoreAccess(*this), "rpc");
   unattended_.Touched(CoreAccess(*this), "rpc");
 }
@@ -1137,6 +1147,7 @@ Reason LogicCore::ManualCommand(const std::string& name, const json& params, Com
     if (!config_.manual_mowing) return Reason("NOT_OFFERED", "This mower has no manual mowing");
     if (manual) return Reason("ALREADY_THERE", "In manual mowing already");
     Reason why = Busy();
+    if (why.empty()) why = WakingProblem();
     if (why.empty() && emergency_) why = Reason("EMERGENCY", "Emergency: reset it first");
     if (why.empty()) why = HoldProblem();
     if (!why.empty()) return why;

@@ -365,8 +365,8 @@ class LogicNode : public rclcpp::Node {
   void OnUndockOutcome(const UndockOutcome& outcome);
   static geometry_msgs::msg::Point ToPoint(const Point2& p);
   void Step();
-  // robot_state at once when state, sub-state or starting changed, so that mowbite_safety never sees a started job as
-  // idle.
+  // robot_state at once when what StateKey holds changed, so that mowbite_safety never sees a started job as idle and
+  // the app sees at once that the mower is about to drive.
   void PublishStateIfChangedLocked();
   void Halt(const Effect& effect);
   void Act(const Effect& effect);
@@ -385,6 +385,11 @@ class LogicNode : public rclcpp::Node {
   // The hold for obstacles (logic_node_obstacles.cpp): obstacles/status into the core, logic/drive_gate for the
   // follower, hw/rear_watch_request for the watch sensors, obstacles/action for the list.
   void SetUpObstacles();
+  // The standby of the platform (logic_node_standby.cpp).
+  void SetUpStandby();
+  void RequestStandbyLocked();
+  void OnStandbyStateLocked(bool resting);
+  void OnObstacleCapabilitiesLocked(const mowbite_msgs::msg::HardwareCapabilities& msg);
   void OnObstacleStatus(const mowbite_msgs::msg::ObstacleStatus& msg);
   void OnLocalObstacles(const mowbite_msgs::msg::ObstacleStatus& msg);
   void PublishGateLocked();
@@ -723,8 +728,13 @@ class LogicNode : public rclcpp::Node {
   double charge_timeout_s_ = 2.0;
 
   rclcpp::Publisher<mowbite_msgs::msg::RobotState>::SharedPtr robot_state_pub_;
-  // State, sub-state and starting of the last robot_state sent.
-  std::optional<std::tuple<std::string, std::string, bool, bool>> sent_state_;
+  // State, sub-state, starting, whether it is announced, standby and waking_for.
+  using StateKey = std::tuple<std::string, std::string, bool, bool, std::string, std::string>;
+  static StateKey KeyOf(const RobotStateData& s) {
+    return {s.state, s.sub_state, s.starting, s.announced.has_value(), s.standby, s.waking_for};
+  }
+  // Of the last robot_state sent.
+  std::optional<StateKey> sent_state_;
   rclcpp::Publisher<mowbite_msgs::msg::ActionList>::SharedPtr actions_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorSpec>::SharedPtr sensor_info_pub_;
   rclcpp::Publisher<mowbite_msgs::msg::SensorValue>::SharedPtr sensor_value_pub_;
@@ -810,6 +820,16 @@ class LogicNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::DriveGate>::SharedPtr gate_pub_;
   rclcpp::Publisher<std_msgs::msg::Empty>::SharedPtr watch_request_pub_;
   std::optional<double> watch_requested_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr standby_pub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr standby_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr watched_sub_;
+  rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr app_seen_sub_;
+  // The last hw/standby and when it came.
+  bool platform_rests_ = false;
+  double rest_told_ = 0;
+  // The last hw/standby_request and when; when an open app was told to the core.
+  std::optional<std::pair<bool, double>> standby_told_;
+  std::optional<double> app_seen_;
   rclcpp::Publisher<mowbite_msgs::msg::ObstacleAction>::SharedPtr obstacle_action_pub_;
   rclcpp::TimerBase::SharedPtr gate_timer_;
   // Docking by the dock marker: the requests and when the last went out, the measurements, the pose in the station

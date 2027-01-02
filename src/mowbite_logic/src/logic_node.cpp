@@ -335,12 +335,8 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
           rain_sensor_ = msg->rain_sensor;
           has_buttons_ = msg->button_hold_s > 0;
           TellRainWithoutSensor();
-          obstacle_mode_max_ = msg->obstacle_mode_max;
-          ApplyObstacleModeLocked();
-          obstacle_sensitivities_ = msg->obstacle_sensitivities;
-          TellObstacleSensitivityLocked();
-          const std::string watch = msg->obstacle_watch_sources.empty() ? "" : msg->obstacle_watch_sources.front();
-          if (watch != core_.View().ObstacleWatch()) core_.Call<&LogicCore::SetObstacleWatch>(watch);
+          core_.Call<&LogicCore::OnStandbyOffered>(msg->standby);
+          OnObstacleCapabilitiesLocked(*msg);
         }
         Step();
       });
@@ -403,6 +399,7 @@ LogicNode::LogicNode(const rclcpp::NodeOptions& options)
   SetUpRuns();
   SetUpDocking();
   SetUpObstacles();
+  SetUpStandby();
   // What the core has for the node waits for the first callback; the actions go out at once.
   PublishActions();
   PublishIdleIfChanged();
@@ -1504,7 +1501,7 @@ void LogicNode::OnStateTimer() {
   // The state after Step: one taken before it could undo what Step just sent.
   std::lock_guard<std::mutex> lock(mutex_);
   const RobotStateData state = core_.View().RobotState();
-  sent_state_.emplace(state.state, state.sub_state, state.starting, state.announced.has_value());
+  sent_state_ = KeyOf(state);
   robot_state_pub_->publish(ToMessage(state));
 }
 
@@ -1995,8 +1992,8 @@ void LogicNode::Step() {
 // Called with the mutex held.
 void LogicNode::PublishStateIfChangedLocked() {
   const RobotStateData state = core_.View().RobotState();
-  if (sent_state_ == std::tuple(state.state, state.sub_state, state.starting, state.announced.has_value())) return;
-  sent_state_.emplace(state.state, state.sub_state, state.starting, state.announced.has_value());
+  if (sent_state_ == KeyOf(state)) return;
+  sent_state_ = KeyOf(state);
   robot_state_pub_->publish(ToMessage(state));
 }
 

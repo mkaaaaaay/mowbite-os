@@ -27,6 +27,7 @@ Reason SetupPart::OnSetupMotion(CoreAccess core, bool active, const std::string&
     EndSetup(core, std::nullopt);
   }
   Reason why = core.Busy();
+  if (why.empty()) why = core.WakingProblem();
   if (why.empty()) why = core.HoldProblem();
   if (why.empty() && core.emergency()) why = Reason("EMERGENCY", "Emergency: reset it first");
   if (why.empty() && (core.DockContact() || (core.hw().telemetry_ok && core.hw().dock_contact_raw))) {

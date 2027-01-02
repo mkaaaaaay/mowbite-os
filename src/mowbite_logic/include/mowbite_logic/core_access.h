@@ -96,6 +96,9 @@ class CoreFacts {
   bool ScheduleRuns() const;
   // The command that runs came from away (RemotePart).
   bool FromAway() const;
+  // The mower wakes from standby: no drive begins yet; as a reason for what does not wait for it.
+  bool Waking() const;
+  Reason WakingProblem() const;
   std::optional<RunPhase> ContinuePhase() const;
   // Why this run may not start now, as if it came from the schedule.
   Reason RunProblem(const ScheduleRun& run, double now_s) const;
@@ -142,7 +145,7 @@ class CoreAccess : public CoreFacts {
   void GoHome(const Reason& why);
   void OnRefusedOutside(const Reason& why);
   void OnDockingWithoutPosition(const Reason& why);
-  // A command from away would set the standing mower going (RemotePart): true when it is announced instead.
+  // A command would set the standing mower going (RemotePart): true when it is announced or waits instead.
   bool AnnounceRemote(CommandOutcome* out);
   ObstaclePart& obstacle_part();
   // The run that goes on with the open job: its announcement begins, it ends without a word to the user, and the areas

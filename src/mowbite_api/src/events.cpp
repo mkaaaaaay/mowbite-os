@@ -1910,6 +1910,17 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
        {"A sensor the calibration needs does not report",
         {Number("rate", "1/s", "How often it reports"), Limit("1/s")}}},
       {"SLOPE", {"The ground is too steep", {Number("slope", "deg", "Slope of the ground"), Limit("deg")}}},
+      {"STANDBY",
+       {"The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        {},
+        {{"de",
+          {"Mäher nicht aufgewacht",
+           "Der Mäher ist nicht rechtzeitig aus dem Ruhemodus aufgewacht.",
+           "Versuche es noch einmal. Hilft das nicht, starte den Mäher neu."}},
+         {"en",
+          {"Mower didn't wake up",
+           "The mower didn't wake up from sleep mode in time.",
+           "Try again. If that doesn't help, restart the mower."}}}}},
       {"START_NOT_OK",
        {"The first start of a newly written system is not good yet; the message lists what fails",
         {},
@@ -2549,6 +2560,18 @@ std::vector<ReasonEntry> SightReasons() {
     reasons.push_back(R(code, "warning", "auto", {{"at_start", true}}));
     reasons.push_back(R(code, "info", "auto"));
   }
+  reasons.push_back(R("STANDBY", "warning", "auto", {{"at_start", true}}));
+  // No fault while it stands.
+  reasons.push_back(WithTexts(
+      R("STANDBY", "info", "auto"),
+      {{"de",
+        {"Mäher ruht",
+         "Der Mäher ruht und seine Kameras sind aus. Vor dem Losfahren schaltet er sie wieder ein.",
+         "Du musst nichts tun."}},
+       {"en",
+        {"Mower in sleep mode",
+         "The mower is in sleep mode and its cameras are off. It will turn them back on before it sets off.",
+         "You don't need to do anything."}}}));
   return reasons;
 }
 
@@ -2946,6 +2969,7 @@ const std::vector<EventEntry>& Events() {
                   {"STILL_STOPPING", "info"},
                   {"EMERGENCY", "error"},
                   {"NO_SAFETY_MEASUREMENT", "error"},
+                  {"STANDBY", "warning"},
                   {"STORAGE_NOT_WRITABLE", "error"},
                   {"MAP_UNKNOWN", "error"},
                   {"MAP_FRAME_OPEN", "warning"},
@@ -2979,6 +3003,7 @@ const std::vector<EventEntry>& Events() {
                   {"ALREADY_THERE", "info"},
                   {"EMERGENCY", "error"},
                   {"NO_SAFETY_MEASUREMENT", "error"},
+                  {"STANDBY", "warning"},
                   {"STORAGE_NOT_WRITABLE", "error"},
                   {"MAP_UNKNOWN", "error"},
                   {"MAP_FRAME_OPEN", "warning"},
@@ -3036,6 +3061,7 @@ const std::vector<EventEntry>& Events() {
                   {"STILL_STOPPING", "info"},
                   {"EMERGENCY", "error"},
                   {"NO_SAFETY_MEASUREMENT", "error"},
+                  {"STANDBY", "warning"},
                   {"STORAGE_NOT_WRITABLE", "error"},
                   {"MAP_UNKNOWN", "error"},
                   {"MAP_MISMATCH", "error"},
@@ -3075,6 +3101,7 @@ const std::vector<EventEntry>& Events() {
                   {"SLOPE", "warning"},
                   {"EMERGENCY", "error"},
                   {"NO_SAFETY_MEASUREMENT", "error"},
+                  {"STANDBY", "error"},
                   {"OBSTACLE", "warning"},
                   {"CALIBRATION_MISSING", "error"},
                   {"SENSOR_MISSING", "error"},
@@ -3108,6 +3135,7 @@ const std::vector<EventEntry>& Events() {
                   {"PLANNER_MISSING", "error"},
                   {"EMERGENCY", "error"},
                   {"NO_SAFETY_MEASUREMENT", "error"},
+                  {"STANDBY", "error"},
                   {"STORAGE_NOT_WRITABLE", "error"},
                   {"NOT_ALLOWED", "error"},
                   {"INVALID", "error"},
@@ -3236,7 +3264,11 @@ const std::vector<EventEntry>& Events() {
       Event("MOW_MOTOR_SPINUP_FAILED", "logic", "The blade did not come up to speed; mowing pauses"),
       Event("UNDOCKED", "logic", "The mower left the docking station"),
       Event("UNDOCKING_FAILED", "logic", "Leaving the docking station failed; the mower stays where it stopped",
-            Rated(true), User({{"path_failed", "error"}, {"no_gps", "error"}, {"NO_SAFETY_MEASUREMENT", "error"}}),
+            Rated(true),
+            User({{"path_failed", "error"},
+                  {"no_gps", "error"},
+                  {"NO_SAFETY_MEASUREMENT", "error"},
+                  {"STANDBY", "error"}}),
             "error", "user"),
       Event("DOCKING", "logic", "The mower goes home to the docking station; the reason tells why", Rated(true),
             {R("MANUAL", "info", "user"), R("BATTERY_CRITICAL", "warning", "user"),
@@ -3573,7 +3605,8 @@ const std::vector<EventEntry>& Events() {
             Notice({Nullable(Integer("obstacle_id", "", "The entry, null for all", true))})),
       Event("OBSTACLE_SIGHT", "obstacles",
             "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with "
-            "at_start as a job starts while they do not see. Only while obstacle_mode is show or more",
+            "at_start as a job starts while they do not see. Only while obstacle_mode is show or more. A mower that "
+            "rests (STANDBY) sends none, neither as it falls asleep nor as it wakes",
             {Bool("ok", "All of them see"), Text("reason", "Why not, only without ok (x-reasons)"),
              Text("source", "The sensor without sight, only without ok"),
              Bool("at_start", "Only true: a job starts without sight; reason and source as in vision.obstacles.list",

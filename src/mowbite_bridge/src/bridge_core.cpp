@@ -134,7 +134,10 @@ void MqttVersion::OnConnected() {
 
 BridgeCore::BridgeCore(BridgeConfig config)
     : config_(std::move(config)), params_(config_.params_json), tag_(RandomId(8) + "/") {
-  local_["rpc.ping"] = [](const Json&) { return Json("pong"); };
+  local_["rpc.ping"] = [this](const Json&) {
+    out_.app_seen = true;
+    return Json("pong");
+  };
   local_["rpc.methods"] = [this](const Json&) { return Json(methods_.All()); };
   local_["rpc.app_methods"] = [this](const Json&) {
     return Json(app_rpc_ ? methods_.App() : std::vector<std::string>{});
@@ -143,7 +146,7 @@ BridgeCore::BridgeCore(BridgeConfig config)
     return SystemInfo(config_.software_version, platform_, mqtt_version_, stop_release_, blade_height_,
                       config_.update_path, config_.openmower_names,
                       config_.data_rollback ? config_.data_rollback() : Json(), setup_wifi_gesture_, board_,
-                      setting_notices_, map_frame_open_);
+                      setting_notices_, map_frame_open_, standby_);
   };
   local_["sensors.list"] = [this](const Json& params) { return SensorList(sensors_, readings_, params); };
   local_["logs.recent"] = [this](const Json& params) { return warnings_.Recent(params); };
@@ -629,8 +632,9 @@ void BridgeCore::OnMap(const std::string& text) {
 }
 
 void BridgeCore::OnPlatform(const std::string& platform, const Json& stop_release, const Json& blade_height,
-                            const Json& board) {
+                            const Json& board, bool standby) {
   platform_ = platform;
+  standby_ = standby;
   board_ = board;
   stop_release_ = stop_release;
   blade_height_ = blade_height;

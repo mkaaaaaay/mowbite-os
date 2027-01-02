@@ -529,6 +529,14 @@ bool CoreFacts::FromAway() const {
   return read_->remote_.Runs();
 }
 
+bool CoreFacts::Waking() const {
+  return read_->standby_.Waking();
+}
+
+Reason CoreFacts::WakingProblem() const {
+  return read_->WakingProblem();
+}
+
 bool CoreAccess::AnnounceRemote(CommandOutcome* out) {
   return core_->remote_.Announce(*this, out);
 }

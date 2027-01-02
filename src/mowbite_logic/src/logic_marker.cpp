@@ -158,6 +158,7 @@ void DockingPart::OnDockPose(CoreAccess core, const DockPoseSample& pose) {
 
 Reason DockingPart::StartDockingTest(CoreAccess core, const Reason& node_problem, int runs) {
   Reason why = DockStartProblem(core);
+  if (why.empty()) why = core.WakingProblem();
   if (why.empty() && !MarkerSource(core)) {
     why = Reason("MARKER_UNAVAILABLE", "This mower has no dock marker (marker_range 0): no docking test");
   }

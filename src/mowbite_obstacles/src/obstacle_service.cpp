@@ -370,7 +370,9 @@ void ObstacleService::Tick(double now) {
     it = pending_.erase(it);
     Seen(entry);
   }
-  if (!(sight_ == told_) && now - sight_since_ >= config_.sight_settle) {
+  // Resting is no loss of sight: what was told before stays.
+  const bool rests = sight_.reason == "STANDBY";
+  if (!(sight_ == told_) && !rests && now - sight_since_ >= config_.sight_settle) {
     told_ = sight_;
     if (mode() != Mode::kOff) {
       Json details = {{"ok", sight_.ok}};

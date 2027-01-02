@@ -33,6 +33,7 @@ std::vector<Reason> CalibrationPart::CalibrationProblems(CoreFacts core, double 
     problems.push_back(why);
   };
   add(core.Busy());
+  add(core.WakingProblem());
   add(core.HoldProblem());
   add(core.Unsafe());
   if (core.DockContact()) add(Reason("ON_DOCK", "The mower is on the docking station: calibrate on the lawn"));

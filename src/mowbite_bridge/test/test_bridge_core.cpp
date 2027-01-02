@@ -252,6 +252,15 @@ TEST_F(Core, RequestErrorsAreAnsweredAndMetaNever) {
   EXPECT_TRUE(core_.Take().mqtt.empty());
 }
 
+// An open app calls rpc.ping; what only reads tells nobody, as Home Assistant does.
+TEST_F(Core, OnlyAPingTellsThatAnAppIsOpen) {
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"rpc.ping","id":"1"})", false);
+  EXPECT_TRUE(core_.Take().app_seen);
+  EXPECT_FALSE(core_.Take().app_seen);
+  core_.OnMqtt("rpc/request", R"({"jsonrpc":"2.0","method":"system.info","id":"1"})", false);
+  EXPECT_FALSE(core_.Take().app_seen);
+}
+
 // B8
 TEST_F(Core, LocalMethods) {
   EXPECT_EQ(Call(core_, "rpc.ping").dump(), R"({"jsonrpc":"2.0","result":"pong","id":"1"})");
@@ -262,7 +271,8 @@ TEST_F(Core, LocalMethods) {
   EXPECT_EQ(info.dump(), R"({"name":"mowbite-os","version":"1.2.3","platform":"","board":null,"schema":)" +
                              std::to_string(DataSchema()) + R"(,"api":)" + std::to_string(mowbite_api::kApi) +
                              R"(,"api_break":)" + std::to_string(mowbite_api::kApiBreak) +
-                             R"(,"mqtt":5,"map_frame":"utm","map_frame_open":0,"stop_release":null,"blade_height":null,)"
+                             R"(,"mqtt":5,"map_frame":"utm","map_frame_open":0,"standby":false,)"
+                             R"("stop_release":null,"blade_height":null,)"
                              R"("update_path":null,)"
                              R"("names":"openmower","data_rollback":null,"setting_notices":[],)"
                              R"("setup_wifi_gesture":null})");
@@ -274,6 +284,8 @@ TEST_F(Core, LocalMethods) {
   EXPECT_TRUE(tron["board"].is_null());
   core_.OnPlatform("yardforce_nx60i", Json(), Json(), Board("xcore", "YardForce"));
   EXPECT_EQ(Call(core_, "system.info")["result"]["board"].dump(), R"({"type":"xcore","variant":"YardForce"})");
+  core_.OnPlatform("airseekers_tron", Json(), Json(), Json(), true);
+  EXPECT_EQ(Call(core_, "system.info")["result"]["standby"], true);
   core_.OnPlatform("airseekers_tron", StopRelease(0.0, 0.0, 0.0));
   EXPECT_TRUE(Call(core_, "system.info")["result"]["stop_release"].is_null());
   EXPECT_TRUE(Call(core_, "system.info")["result"]["blade_height"].is_null());

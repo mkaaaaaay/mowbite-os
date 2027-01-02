@@ -501,6 +501,24 @@ TEST_F(ServiceTest, TheSightIsToldOnceItSettles) {
   EXPECT_TRUE(Types().empty());
 }
 
+// The sensor rests while the mower only stands, and wakes again: no loss of sight. One that stays blind then is.
+TEST_F(ServiceTest, AStandbyIsNoLossOfSight) {
+  service->SetMode(1);
+  service->SetSight(false, "STANDBY", "stereo", kT);
+  service->Tick(kT + 100.0);
+  EXPECT_EQ(service->SightText(), "STANDBY");
+  service->SetSight(true, "", "", kT + 101.0);
+  service->Tick(kT + 110.0);
+  EXPECT_TRUE(Types().empty());
+  service->SetSight(false, "STANDBY", "stereo", kT + 111.0);
+  service->Tick(kT + 120.0);
+  service->SetSight(false, "COVERED", "stereo", kT + 121.0);
+  service->Tick(kT + 124.0);
+  const auto events = service->TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].second["reason"], "COVERED");
+}
+
 TEST_F(ServiceTest, TheSensorShowsTheSightOrOff) {
   EXPECT_EQ(service->SightText(), "off");
   service->SetMode(1);

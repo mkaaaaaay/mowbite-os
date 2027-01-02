@@ -156,6 +156,8 @@ class CameraService {
   std::map<std::string, std::string> WebrtcSources() const;
   // The views someone watches over mjpeg (ViewOf).
   std::vector<std::string> MjpegCameras() const;
+  // Someone watches a camera or is about to.
+  bool Watched() const;
 
   // The sessions of the stream server that hold a place, the sender of the talk among them.
   std::vector<std::string> WebrtcSessions() const;

@@ -29,6 +29,7 @@
               "STILL_STOPPING",
               "EMERGENCY",
               "NO_SAFETY_MEASUREMENT",
+              "STANDBY",
               "STORAGE_NOT_WRITABLE",
               "MAP_UNKNOWN",
               "MAP_FRAME_OPEN",
@@ -2044,6 +2045,10 @@
         "sub_state": {
           "description": "current_sub_state of robot_state right after the command",
           "type": "string"
+        },
+        "waking": {
+          "description": "Only true: the mower wakes from standby first (standby of robot_state), then it checks again and drives, at most 15 s later",
+          "type": "boolean"
         }
       },
       "required": [
@@ -4148,6 +4153,7 @@
             "SLOPE",
             "EMERGENCY",
             "NO_SAFETY_MEASUREMENT",
+            "STANDBY",
             "OBSTACLE",
             "CALIBRATION_MISSING",
             "SENSOR_MISSING",
@@ -4384,6 +4390,7 @@
             "STILL_STOPPING",
             "EMERGENCY",
             "NO_SAFETY_MEASUREMENT",
+            "STANDBY",
             "STORAGE_NOT_WRITABLE",
             "MAP_UNKNOWN",
             "MAP_MISMATCH",
@@ -7923,6 +7930,7 @@
             "PLANNER_MISSING",
             "EMERGENCY",
             "NO_SAFETY_MEASUREMENT",
+            "STANDBY",
             "STORAGE_NOT_WRITABLE",
             "NOT_ALLOWED",
             "INVALID",
@@ -8175,6 +8183,7 @@
             "ALREADY_THERE",
             "EMERGENCY",
             "NO_SAFETY_MEASUREMENT",
+            "STANDBY",
             "STORAGE_NOT_WRITABLE",
             "MAP_UNKNOWN",
             "MAP_FRAME_OPEN",
@@ -9711,6 +9720,7 @@
             "STILL_STOPPING",
             "EMERGENCY",
             "NO_SAFETY_MEASUREMENT",
+            "STANDBY",
             "STORAGE_NOT_WRITABLE",
             "MAP_UNKNOWN",
             "MAP_FRAME_OPEN",
@@ -10204,7 +10214,7 @@
     },
     "event.OBSTACLE_SIGHT": {
       "additionalProperties": false,
-      "description": "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with at_start as a job starts while they do not see. Only while obstacle_mode is show or more",
+      "description": "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with at_start as a job starts while they do not see. Only while obstacle_mode is show or more. A mower that rests (STANDBY) sends none, neither as it falls asleep nor as it wakes",
       "properties": {
         "at_start": {
           "description": "Only true: a job starts without sight; reason and source as in vision.obstacles.list",
@@ -10229,7 +10239,8 @@
             "NO_POSE",
             "TOO_HOT",
             "SELF_TEST",
-            "LOCKED_AFTER_CRASH"
+            "LOCKED_AFTER_CRASH",
+            "STANDBY"
           ],
           "type": "string"
         },
@@ -12871,7 +12882,8 @@
           "enum": [
             "path_failed",
             "no_gps",
-            "NO_SAFETY_MEASUREMENT"
+            "NO_SAFETY_MEASUREMENT",
+            "STANDBY"
           ],
           "type": "string"
         },
@@ -16882,6 +16894,10 @@
         "sub_state": {
           "description": "current_sub_state of robot_state right after the command",
           "type": "string"
+        },
+        "waking": {
+          "description": "Only true: the mower wakes from standby first (standby of robot_state), then it checks again and drives, at most 15 s later",
+          "type": "boolean"
         }
       },
       "required": [
@@ -16919,6 +16935,10 @@
         "sub_state": {
           "description": "current_sub_state of robot_state right after the command",
           "type": "string"
+        },
+        "waking": {
+          "description": "Only true: the mower wakes from standby first (standby of robot_state), then it checks again and drives, at most 15 s later",
+          "type": "boolean"
         }
       },
       "required": [
@@ -17249,6 +17269,10 @@
         "sub_state": {
           "description": "current_sub_state of robot_state right after the command",
           "type": "string"
+        },
+        "waking": {
+          "description": "Only true: the mower wakes from standby first (standby of robot_state), then it checks again and drives, at most 15 s later",
+          "type": "boolean"
         }
       },
       "required": [
@@ -20748,6 +20772,19 @@
             "null"
           ]
         },
+        "standby": {
+          "description": "Whether the cameras and clocks of the mower rest, because it only stands (setting standby). resting: they do. waking: something woke it, a drive begins once it is awake. awake, or missing before api 159",
+          "enum": [
+            "awake",
+            "resting",
+            "waking"
+          ],
+          "type": "string"
+        },
+        "starting": {
+          "description": "1 while the mower is IDLE with a start on its way: announced, waiting until the mower is awake (waking_for), or checking its position on the station. Missing before api 159",
+          "type": "integer"
+        },
         "task_count": {
           "description": "While mowing the number of areas in the list of the job, otherwise -1",
           "type": "integer"
@@ -20799,6 +20836,21 @@
             "object",
             "null"
           ]
+        },
+        "waking_for": {
+          "description": "The command that was answered with waking and runs once the mower is awake, null without one or before api 159. Any command, key, stop, emergency or hold drops it for good; where it cannot run in the end, its refusal comes as an event (MOWING_REFUSED, DRIVE_REFUSED), as with STANDBY",
+          "enum": [
+            "mowing.start",
+            "mowing.continue",
+            "mowing.abort",
+            "docking.start",
+            "undocking.start",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -20818,6 +20870,7 @@
         "pause_kind",
         "waiting",
         "announced",
+        "starting",
         "emergency",
         "emergency_reason",
         "emergency_home_only",
@@ -20826,6 +20879,8 @@
         "hardware",
         "blade_running",
         "rear_watch",
+        "standby",
+        "waking_for",
         "pose"
       ],
       "type": "object"
@@ -25730,6 +25785,10 @@
             "null"
           ]
         },
+        "standby": {
+          "description": "The platform can rest while the mower only stands: /logic/standby has an effect",
+          "type": "boolean"
+        },
         "stop_release": {
           "additionalProperties": false,
           "description": "Releasing the emergency with STOP at the mower: free for free_s, held for hold_s, let go before max_hold_s; null or missing where the platform has no such release",
@@ -26154,6 +26213,10 @@
         "sub_state": {
           "description": "current_sub_state of robot_state right after the command",
           "type": "string"
+        },
+        "waking": {
+          "description": "Only true: the mower wakes from standby first (standby of robot_state), then it checks again and drives, at most 15 s later",
+          "type": "boolean"
         }
       },
       "required": [
@@ -37438,11 +37501,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:158",
+  "$id": "urn:mowbite-os:api:159",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 158,
+  "x-api": 159,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -39249,7 +39312,7 @@
       "result": "#/$defs/rpc.methods.result"
     },
     "rpc.ping": {
-      "description": "Answers pong",
+      "description": "Answers pong. An app that is open calls it every 20 s: the mower then does not go to standby, or wakes",
       "home_only": false,
       "node": "mowbite_bridge",
       "offered": "",
@@ -40393,6 +40456,25 @@
         "resume": "user",
         "severity": "warning"
       },
+      "STANDBY": {
+        "class": "cause",
+        "description": "The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Versuche es noch einmal. Hilft das nicht, starte den Mäher neu.",
+            "help": "Der Mäher ist nicht rechtzeitig aus dem Ruhemodus aufgewacht.",
+            "name": "Mäher nicht aufgewacht"
+          },
+          "en": {
+            "fix": "Try again. If that doesn't help, restart the mower.",
+            "help": "The mower didn't wake up from sleep mode in time.",
+            "name": "Mower didn't wake up"
+          }
+        }
+      },
       "STOPPED": {
         "class": "symptom",
         "description": "Stopped by the app or by the logic",
@@ -40640,6 +40722,25 @@
         },
         "resume": "user",
         "severity": "warning"
+      },
+      "STANDBY": {
+        "class": "cause",
+        "description": "The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Versuche es noch einmal. Hilft das nicht, starte den Mäher neu.",
+            "help": "Der Mäher ist nicht rechtzeitig aus dem Ruhemodus aufgewacht.",
+            "name": "Mäher nicht aufgewacht"
+          },
+          "en": {
+            "fix": "Try again. If that doesn't help, restart the mower.",
+            "help": "The mower didn't wake up from sleep mode in time.",
+            "name": "Mower didn't wake up"
+          }
+        }
       },
       "STILL_STOPPING": {
         "class": "cause",
@@ -41862,6 +41963,25 @@
         "resume": "user",
         "severity": "warning"
       },
+      "STANDBY": {
+        "class": "cause",
+        "description": "The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Versuche es noch einmal. Hilft das nicht, starte den Mäher neu.",
+            "help": "Der Mäher ist nicht rechtzeitig aus dem Ruhemodus aufgewacht.",
+            "name": "Mäher nicht aufgewacht"
+          },
+          "en": {
+            "fix": "Try again. If that doesn't help, restart the mower.",
+            "help": "The mower didn't wake up from sleep mode in time.",
+            "name": "Mower didn't wake up"
+          }
+        }
+      },
       "STOPPED": {
         "class": "symptom",
         "description": "Stopped by the app or by the logic",
@@ -42226,6 +42346,25 @@
         },
         "resume": "user",
         "severity": "warning"
+      },
+      "STANDBY": {
+        "class": "cause",
+        "description": "The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Versuche es noch einmal. Hilft das nicht, starte den Mäher neu.",
+            "help": "Der Mäher ist nicht rechtzeitig aus dem Ruhemodus aufgewacht.",
+            "name": "Mäher nicht aufgewacht"
+          },
+          "en": {
+            "fix": "Try again. If that doesn't help, restart the mower.",
+            "help": "The mower didn't wake up from sleep mode in time.",
+            "name": "Mower didn't wake up"
+          }
+        }
       },
       "STILL_STOPPING": {
         "class": "cause",
@@ -44748,6 +44887,25 @@
         "resume": "user",
         "severity": "warning"
       },
+      "STANDBY": {
+        "class": "cause",
+        "description": "The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "warning",
+        "texts": {
+          "de": {
+            "fix": "Versuche es noch einmal. Hilft das nicht, starte den Mäher neu.",
+            "help": "Der Mäher ist nicht rechtzeitig aus dem Ruhemodus aufgewacht.",
+            "name": "Mäher nicht aufgewacht"
+          },
+          "en": {
+            "fix": "Try again. If that doesn't help, restart the mower.",
+            "help": "The mower didn't wake up from sleep mode in time.",
+            "name": "Mower didn't wake up"
+          }
+        }
+      },
       "STILL_STOPPING": {
         "class": "cause",
         "description": "The last drive is still stopping",
@@ -44990,6 +45148,32 @@
             "fix": "Wait until the test is done.",
             "help": "The camera tests itself once after the start. That only works while the mower stands with the blade off.",
             "name": "Self-test"
+          }
+        },
+        "when": [
+          {
+            "at_start": true,
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
+      },
+      "STANDBY": {
+        "class": "cause",
+        "description": "The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        "fields": {},
+        "resume": "auto",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Du musst nichts tun.",
+            "help": "Der Mäher ruht und seine Kameras sind aus. Vor dem Losfahren schaltet er sie wieder ein.",
+            "name": "Mäher ruht"
+          },
+          "en": {
+            "fix": "You don't need to do anything.",
+            "help": "The mower is in sleep mode and its cameras are off. It will turn them back on before it sets off.",
+            "name": "Mower in sleep mode"
           }
         },
         "when": [
@@ -48759,6 +48943,25 @@
         "resume": "user",
         "severity": "error"
       },
+      "STANDBY": {
+        "class": "cause",
+        "description": "The mower rests, because it only stands (setting standby); as a refusal: it did not wake within 15 s",
+        "fields": {},
+        "resume": "user",
+        "severity": "error",
+        "texts": {
+          "de": {
+            "fix": "Versuche es noch einmal. Hilft das nicht, starte den Mäher neu.",
+            "help": "Der Mäher ist nicht rechtzeitig aus dem Ruhemodus aufgewacht.",
+            "name": "Mäher nicht aufgewacht"
+          },
+          "en": {
+            "fix": "Try again. If that doesn't help, restart the mower.",
+            "help": "The mower didn't wake up from sleep mode in time.",
+            "name": "Mower didn't wake up"
+          }
+        }
+      },
       "no_gps": {
         "class": "symptom",
         "description": "No GPS for the way off the docking station (value of OpenMower)",
@@ -51058,6 +51261,14 @@
       "default": 1.0,
       "description": "What rain does: 0 nothing, the mower starts and mows in the rain; 1 and 2 no start, and from mowing home and on with the job once it was dry for rain_delay_minutes (auto_continue); 3 no start, home and there it stays",
       "max": 3.0,
+      "min": 0.0,
+      "type": "integer",
+      "unit": ""
+    },
+    "standby": {
+      "default": 0.0,
+      "description": "Whether the cameras of the mower rest and its clocks go down once it only stood for 10 min and nobody sent a command, used a button or STOP, watched a camera or had an app open (rpc.ping). It wakes within a few seconds, always before it drives. Schedule, updates and theft alarm go on. No effect without standby of system.info",
+      "max": 1.0,
       "min": 0.0,
       "type": "integer",
       "unit": ""

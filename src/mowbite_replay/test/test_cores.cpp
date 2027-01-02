@@ -335,15 +335,18 @@ TEST(LogicJournal, KeepsTheWayAroundOfAStep) {
   EXPECT_EQ(back.way[1].y, 3);
 }
 
-// slow of a status and missing_after of the config are part of what a journal replays; one from before them reads
-// with their defaults.
+// slow and no_pose of a status and missing_after of the config are part of what a journal replays; one from before them
+// reads with their defaults.
 TEST(LogicJournal, KeepsSlowOfAStatusAndMissingAfter) {
   mowbite_logic::ObstacleSample sample;
-  sample.slow = true;
+  sample.slow = sample.no_pose = true;
   nlohmann::json line = sample;
   EXPECT_TRUE(line.get<mowbite_logic::ObstacleSample>().slow);
+  EXPECT_TRUE(line.get<mowbite_logic::ObstacleSample>().no_pose);
   line.erase("slow");
+  line.erase("no_pose");
   EXPECT_FALSE(line.get<mowbite_logic::ObstacleSample>().slow);
+  EXPECT_FALSE(line.get<mowbite_logic::ObstacleSample>().no_pose);
   mowbite_logic::ObstacleConfig config;
   config.missing_after = 7.5;
   line = config;

@@ -72,6 +72,7 @@ std::string RobotStateText(const RobotStateView& s) {
                    {"pause_kind", s.pause_kind},
                    {"waiting", std::move(waiting)},
                    {"announced", std::move(announced)},
+                   {"starting", Switch(s.starting)},
                    {"emergency", Switch(s.emergency)},
                    {"emergency_reason", s.emergency_reason},
                    {"emergency_home_only", Switch(s.emergency_home_only)},
@@ -80,6 +81,8 @@ std::string RobotStateText(const RobotStateView& s) {
                    {"hardware", Switch(s.hardware)},
                    {"blade_running", Switch(s.blade_running)},
                    {"rear_watch", s.rear_watch},
+                   {"standby", s.standby},
+                   {"waking_for", s.waking_for.empty() ? Json() : Json(s.waking_for)},
                    {"pose",
                     {{"x", s.x},
                      {"y", s.y},
@@ -200,7 +203,7 @@ std::string VersionText(const std::string& version) {
 Json SystemInfo(const std::string& version, const std::string& platform, int mqtt_version, const Json& stop_release,
                 const Json& blade_height, const std::string& update_path, bool openmower_names,
                 const Json& data_rollback, const Json& setup_wifi_gesture, const Json& board,
-                const Json& setting_notices, int map_frame_open) {
+                const Json& setting_notices, int map_frame_open, bool standby) {
   return Json{{"name", "mowbite-os"},
               {"version", version.empty() ? "UNKNOWN VERSION" : version},
               {"platform", platform},
@@ -211,6 +214,7 @@ Json SystemInfo(const std::string& version, const std::string& platform, int mqt
               {"mqtt", mqtt_version},
               {"map_frame", "utm"},
               {"map_frame_open", map_frame_open},
+              {"standby", standby},
               {"stop_release", stop_release},
               {"blade_height", blade_height},
               {"update_path", update_path.empty() ? Json() : Json(update_path)},

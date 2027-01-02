@@ -266,6 +266,8 @@ void ObstaclePart::OnStatus(const ObstacleSample& sample, double now_s, bool dri
   slow_ = sample.slow || std::any_of(sample.tracks.begin(), sample.tracks.end(), [](const ObstacleTrackSample& t) {
            return t.confirmed && t.zone == kZoneSlow;
          });
+  if (after_gap || !(last_.sight || last_.no_pose)) running_since_.reset();
+  if (!running_since_ && (last_.sight || last_.no_pose)) running_since_ = now_s;
   // The sensors ahead see kBlindClear s on end only in statuses without a gap; seeing for less the blind time goes on.
   if (last_.sight) {
     if (after_gap) seeing_since_.reset();
@@ -346,6 +348,7 @@ void ObstaclePart::Forget() {
   fresh_ = slow_ = blind_ = false;
   blind_since_.reset();
   seeing_since_.reset();
+  running_since_.reset();
   waived_.clear();
   noted_.clear();
   EndHold();
@@ -381,6 +384,7 @@ void ObstaclePart::Tick(double now_s) {
   // No status counts as no sight, from the last one on (or since one was expected).
   if (const auto age = StatusAge(now_s); age && *age > config_.stale) {
     seeing_since_.reset();
+    running_since_.reset();
     if (!blind_since_) blind_since_ = now_s - *age;
     if (now_s - *blind_since_ >= kBlindSlowAfter) blind_ = true;
   }

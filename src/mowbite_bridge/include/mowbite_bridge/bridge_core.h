@@ -182,6 +182,8 @@ struct Outbox {
   std::vector<std::string> host_events;
   // bridge/app_access: {online, login, revoked}, unset while nothing changed (AppAccess).
   std::optional<std::string> app_access;
+  // bridge/app_seen: an open app called rpc.ping.
+  bool app_seen = false;
 };
 
 // What the nodes need to end what only an account of the app may do (talk.*): whether the bridge is connected to the
@@ -263,9 +265,9 @@ class BridgeCore {
   void OnParams(std::string_view message);
   void OnPublish(const std::string& topic, const std::string& payload, bool retain);
   void OnMap(const std::string& text);
-  // From hw/capabilities: the platform, stop_release, blade_height and board of system.info.
+  // From hw/capabilities: the platform, stop_release, blade_height, board and standby of system.info.
   void OnPlatform(const std::string& platform, const Json& stop_release = Json(), const Json& blade_height = Json(),
-                  const Json& board = Json());
+                  const Json& board = Json(), bool standby = false);
   // logic/setting_notices, for system.info.
   void OnSettingNotices(std::string_view text);
   // provider as for OnSensor. Another provider under the name of a node is a new instance of it: the calls its old
@@ -374,6 +376,7 @@ class BridgeCore {
   Json stop_release_;
   Json blade_height_;
   Json board_;
+  bool standby_ = false;
   // From the last mowbite/host/status of an online host; an offline host leaves it as it was.
   // The last host_updated sent.
   std::optional<bool> host_updated_;

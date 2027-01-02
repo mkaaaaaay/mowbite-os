@@ -48,6 +48,8 @@ struct ObstacleSample {
   std::string watch_source{};
   // slow of ObstacleStatus.msg: also a person or animal without a place.
   bool slow = false;
+  // Without sight only for want of a pose: the sensors run.
+  bool no_pose = false;
 };
 
 // The sensors ahead without sight this long (s) while obstacles hold the mower: it drives slow (DriveGate slow, the
@@ -205,6 +207,10 @@ class ObstaclePart {
   // The sensors ahead have seen for s, in statuses without a gap.
   bool SeesFor(double s, double now_s) const {
     return fresh_ && seeing_since_ && now_s - *seeing_since_ >= s;
+  }
+  // The same for sensors that see or only lack the pose.
+  bool RunsFor(double s, double now_s) const {
+    return fresh_ && running_since_ && now_s - *running_since_ >= s;
   }
   // What the statuses told so far counts no more, as if none had come.
   void Forget();
@@ -369,6 +375,8 @@ class ObstaclePart {
   // Since when the sensors ahead do not see, since when they see again, and whether that makes the mower slow.
   std::optional<double> blind_since_;
   std::optional<double> seeing_since_;
+  // Since when they run (RunsFor).
+  std::optional<double> running_since_;
   bool blind_ = false;
   bool hold_ = false;
   // The worst kind that held it, and whether a thing came within near_ahead, in this hold.

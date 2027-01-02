@@ -55,6 +55,7 @@ void LogicNode::ApplyLogicParams() {
       static_cast<int>(logic_params_.Get("rain_mode")), logic_params_.Get("rain_check_seconds"),
       logic_params_.Get("motor_hot_temperature"), logic_params_.Get("motor_cold_temperature"));
   core_.Call<&LogicCore::SetSunsetSettings>(logic_params_.Get("dock_at_sunset") != 0);
+  core_.Call<&LogicCore::SetStandby>(logic_params_.Get("standby") != 0);
   core_.Call<&LogicCore::SetContinueSettings>(logic_params_.Get("auto_continue") != 0,
                                               logic_params_.Get("rain_delay_minutes") * 60);
   ApplyObstacleModeLocked();

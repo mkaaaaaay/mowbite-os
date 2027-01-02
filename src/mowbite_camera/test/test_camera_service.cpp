@@ -291,7 +291,10 @@ TEST_F(CameraServiceTest, AViewerConnectsOnceWithItsToken) {
   CameraEntry rear = Obstacle();
   rear.id = "rear";
   service_.OnCamera(rear);
+  EXPECT_FALSE(service_.Watched());
   const std::string token = TokenOf(Stream("oa_left"));
+  // One who is about to look keeps the cameras awake as well.
+  EXPECT_TRUE(service_.Watched());
   EXPECT_EQ(View("oa_left", "", 1).status, 401);
   EXPECT_EQ(View("oa_left", std::string(32, '0'), 1).status, 401);
   EXPECT_EQ(View("rear", token, 1).status, 401);
@@ -303,8 +306,10 @@ TEST_F(CameraServiceTest, AViewerConnectsOnceWithItsToken) {
   EXPECT_EQ(answer.stream, "oa_left");
   EXPECT_EQ(service_.MjpegCameras(), std::vector<std::string>{"oa_left"});
   EXPECT_EQ(View("oa_left", token, 2).status, 401);
+  EXPECT_TRUE(service_.Watched());
 
   service_.OnViewerGone(1);
+  EXPECT_FALSE(service_.Watched());
   EXPECT_TRUE(service_.MjpegCameras().empty());
   EXPECT_EQ(View("oa_left", token, 3).status, 401);
 }

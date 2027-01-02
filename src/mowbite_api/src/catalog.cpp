@@ -76,6 +76,14 @@ Field Announced() {
                  false);
 }
 
+// Of a command that sets the standing mower going, while the platform rests.
+Field Waking() {
+  return Bool("waking",
+              "Only true: the mower wakes from standby first (standby of robot_state), then it checks again and "
+              "drives, at most 15 s later",
+              false);
+}
+
 // A command of the logic: client and the params of the command, its answer, the event of its refusal and its actions.
 Command Logic(std::string name, std::string text, std::vector<Field> params, std::vector<Field> result,
               std::string refused, std::vector<CommandAction> actions, std::string offered = "") {
@@ -1040,6 +1048,9 @@ const std::vector<Field>& RobotState() {
                             true, {"schedule", "continue", "home", "remote"}),
                        Text("command", "What it does then", true, AnnouncedCommands()),
                        Integer("seconds_left", "Seconds until it drives")})),
+      Switch("starting",
+             "1 while the mower is IDLE with a start on its way: announced, waiting until the mower is awake "
+             "(waking_for), or checking its position on the station. Missing before api 159"),
       Switch("emergency", "1 while an emergency stops motion and blade"),
       Integer("emergency_reason", "The bits of the emergency (x-emergency-bits), 0 without one"),
       Switch("emergency_home_only",
@@ -1057,6 +1068,15 @@ const std::vector<Field>& RobotState() {
            "blind: slowly and with the blade off, but it notices nothing until it bumps into it. Follows a change at "
            "once",
            true, {"watching", "off", "none"}),
+      Text("standby",
+           "Whether the cameras and clocks of the mower rest, because it only stands (setting standby). resting: they "
+           "do. waking: something woke it, a drive begins once it is awake. awake, or missing before api 159",
+           true, {"awake", "resting", "waking"}),
+      Nullable(Text("waking_for",
+                    "The command that was answered with waking and runs once the mower is awake, null without one or "
+                    "before api 159. Any command, key, stop, emergency or hold drops it for good; where it cannot run "
+                    "in the end, its refusal comes as an event (MOWING_REFUSED, DRIVE_REFUSED), as with STANDBY",
+                    true, AnnouncedCommands())),
       {"pose",
        Type::kObject,
        "",
@@ -1213,6 +1233,7 @@ const std::vector<Command>& Commands() {
                           "north. Missing or tangent before api 121: the plane at the datum, y to true north", false,
              {"utm"}),
         Integer("map_frame_open", "Areas and docking stations with frame_open in map/json, 0 for none", false),
+        Bool("standby", "The platform can rest while the mower only stands: /logic/standby has an effect", false),
         Nullable(Object("stop_release",
                         "Releasing the emergency with STOP at the mower: free for free_s, held for hold_s, let go "
                         "before max_hold_s; null or missing where the platform has no such release",
@@ -1295,17 +1316,17 @@ const std::vector<Command>& Commands() {
               {}, false, {}, ""}},
             Answer({Bool("check", "True when the reference check on the docking station comes first; its refusal "
                                   "comes as MOWING_REFUSED event"),
-                    Announced()}),
+                    Announced(), Waking()}),
             "MOWING_REFUSED", {{kIdle + "start_mowing"}}),
       Logic("mowing.reset_job", "Drops the unfinished job in IDLE", {},
             Answer({Text("job_id", "Id of the dropped job")}), "COMMAND_REFUSED", {{kIdle + "reset_job"}}),
       Logic("mowing.pause", "Pauses mowing", {}, Answer(), "COMMAND_REFUSED", {{kMow + "pause"}}),
       Logic("mowing.continue", "Continues mowing after a pause that waits for the user", {},
-            Answer({Announced()}), "MOWING_REFUSED", {{kMow + "continue"}}),
+            Answer({Announced(), Waking()}), "MOWING_REFUSED", {{kMow + "continue"}}),
       Logic("mowing.abort",
             "Ends mowing; the mower goes home where it docks by itself. Over rpc/remote out of a pause it ends as well "
             "at once, only the drive home is announced",
-            {}, Answer({Announced()}), "COMMAND_REFUSED", {{kMow + "abort_mowing"}}),
+            {}, Answer({Announced(), Waking()}), "COMMAND_REFUSED", {{kMow + "abort_mowing"}}),
       Logic("mowing.skip_area", "Skips the area being mowed",
             {Integer("area", "current_area of robot_state the client saw; another one now gives CHANGED", false)},
             Answer({Integer("area", "The area skipped, current_area before")}), "COMMAND_REFUSED",
@@ -1322,14 +1343,15 @@ const std::vector<Command>& Commands() {
             {Text("owner", "Who holds the mower afterwards, 1 to 32 bytes as at system.hold"),
              Integer("hold_s", "How long it is held afterwards, 60 to 1800"),
              Bool("away", "Asked for from away: announced first", false)},
-            Answer({Announced()}, {"IDLE"}), "DRIVE_REFUSED", {}, "only where the OS docks by itself"),
+            Answer({Announced(), Waking()}, {"IDLE"}), "DRIVE_REFUSED", {}, "only where the OS docks by itself"),
       Logic("undocking.abort", "Stops leaving the docking station", {}, Answer(), "COMMAND_REFUSED",
             {{"mower_logic:undocking/abort_undocking"}}),
       Logic("docking.abort", "Stops docking", {}, Answer(), "COMMAND_REFUSED",
             {{"mower_logic:docking/abort_docking"}}),
       Logic("docking.start",
             "Drives home from IDLE to the docking station", {},
-            Answer({Announced()}, {"DOCKING", "IDLE"}), "DRIVE_REFUSED", {}, "only where the OS docks by itself"),
+            Answer({Announced(), Waking()}, {"DOCKING", "IDLE"}), "DRIVE_REFUSED", {},
+            "only where the OS docks by itself"),
       Logic("docking.test",
             "Docks by the dock camera alone from where the mower stands in front of the station, without map or "
             "position (the reason TEST at DOCKING). From beside the line, up to 0.11 m by the marker and at least "
@@ -1408,7 +1430,9 @@ const std::vector<Command>& Commands() {
 
 const std::vector<Method>& Methods() {
   static const std::vector<Method> methods = {
-      {"rpc.ping", "mowbite_bridge", "Answers pong", NoParams(), Text("result", "Always pong", true, {"pong"}), ""},
+      {"rpc.ping", "mowbite_bridge",
+       "Answers pong. An app that is open calls it every 20 s: the mower then does not go to standby, or wakes",
+       NoParams(), Text("result", "Always pong", true, {"pong"}), ""},
       {"rpc.methods", "mowbite_bridge", "The methods offered right now, of the OS and the planner", NoParams(),
        List("result", "Method names", Type::kString), ""},
       {"rpc.app_methods", "mowbite_bridge",
@@ -3268,6 +3292,10 @@ const std::vector<SettingEntry>& LogicSettings() {
        "sent it home (waiting of robot_state). No effect while the schedule is not available: schedule.get says why, "
        "platform_off as long as the setup with its dock test is open"},
       {"dock_at_sunset", true, 0, 1, 1, "", "Whether a run started by hand goes home at sunset"},
+      {"standby", true, 0, 1, 0, "",
+       "Whether the cameras of the mower rest and its clocks go down once it only stood for 10 min and nobody sent a "
+       "command, used a button or STOP, watched a camera or had an app open (rpc.ping). It wakes within a few seconds, "
+       "always before it drives. Schedule, updates and theft alarm go on. No effect without standby of system.info"},
       {"mow_height_mm", true, 0, 150, 0, "mm",
        "Cutting height, a change at once also while the blade runs, within blade_height of system.info; 0 = that of "
        "the platform"},

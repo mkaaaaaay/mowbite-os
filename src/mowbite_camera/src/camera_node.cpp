@@ -23,6 +23,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/compressed_image.hpp>
 #include <set>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <stdexcept>
@@ -214,6 +215,7 @@ class CameraNode : public rclcpp::Node {
           OnCellular();
         });
     if (!config.talk_path.empty()) OfferTalk();
+    watched_pub_ = create_publisher<std_msgs::msg::Bool>("camera/watched", LatchedQos(1));
     fast_timer_ = create_wall_timer(kFastPeriod, [this] { OnFast(); });
     slow_timer_ = create_wall_timer(kSlowPeriod, [this] { OnSlow(); });
     RCLCPP_INFO(get_logger(), "Pictures for viewers on port %d", config.mjpeg_port);
@@ -411,6 +413,16 @@ class CameraNode : public rclcpp::Node {
       pending_events_.clear();
     }
     FollowViewers();
+    TellWatched();
+  }
+
+  void TellWatched() {
+    const bool watched = service_->Watched();
+    if (watched == watched_) return;
+    watched_ = watched;
+    std_msgs::msg::Bool msg;
+    msg.data = watched;
+    watched_pub_->publish(msg);
   }
 
   // What the writer ended since the last time, and the cameras without a picture topic that are due for a photo.
@@ -572,6 +584,9 @@ class CameraNode : public rclcpp::Node {
   std::unique_ptr<AlarmPhotos> alarm_photos_;
   ReportPictures report_pictures_;
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr report_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr watched_pub_;
+  // The last camera/watched, for the standby of the logic; told once after the start.
+  std::optional<bool> watched_;
   rclcpp::Client<mowbite_msgs::srv::CameraShot>::SharedPtr shot_client_;
   // When hw/camera_shot may be asked for a camera again (steady s).
   std::map<std::string, double> next_shot_;

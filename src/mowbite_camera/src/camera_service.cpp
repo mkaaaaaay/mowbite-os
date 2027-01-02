@@ -408,6 +408,11 @@ std::vector<std::string> CameraService::MjpegCameras() const {
   return cameras;
 }
 
+bool CameraService::Watched() const {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  return !seats_.seats().empty();
+}
+
 std::vector<std::string> CameraService::WebrtcSessions() const {
   const std::lock_guard<std::mutex> lock(mutex_);
   std::vector<std::string> sessions;

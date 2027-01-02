@@ -7,8 +7,8 @@
 
 namespace mowbite_logic {
 
-void RemotePart::Begin(const std::string& command, const json& params) {
-  asked_ = AlignDone{command, params};
+void RemotePart::Begin(const std::string& command, const json& params, bool away) {
+  asked_ = Asked{AlignDone{command, params}, away};
 }
 
 void RemotePart::End() {
@@ -16,18 +16,24 @@ void RemotePart::End() {
 }
 
 bool RemotePart::Announce(CoreAccess core, CommandOutcome* out) {
-  if (!asked_) return false;
-  announced_ = Announcement{*asked_, core.state(), core.DockContact(), std::nullopt};
+  if (!asked_ || (!asked_->away && !core.Waking())) return false;
+  const std::string& command = asked_->command.command;
+  announced_ = Announcement{asked_->command, asked_->away, core.state(), core.DockContact(), std::nullopt};
+  core.effects().SetDue<ActionsChanged>(true);
+  if (!asked_->away) {
+    out->result["waking"] = true;
+    core.Notify(command + ": the mower drives once it is awake");
+    return true;
+  }
   const int seconds = static_cast<int>(kAnnounceS);
   out->result["announced_s"] = seconds;
   core.AddEvent("REMOTE_START",
-                {{"command", asked_->command},
+                {{"command", command},
                  {"seconds", seconds},
                  {"until", static_cast<int64_t>(std::llround(now_ + core.clock_offset() + kAnnounceS))},
                  {"severity", "info"},
                  {"resume", "auto"}});
-  core.Notify(asked_->command + " from away: the mower drives in " + std::to_string(seconds) + " s");
-  core.effects().SetDue<ActionsChanged>(true);
+  core.Notify(command + " from away: the mower drives in " + std::to_string(seconds) + " s");
   return true;
 }
 
@@ -46,28 +52,34 @@ void RemotePart::Watch(CoreAccess core) {
 
 void RemotePart::Tick(CoreAccess core, double now_s) {
   now_ = now_s;
+  due_ = false;
   Watch(core);
   if (!announced_) return;
-  if (!announced_->until) announced_->until = now_s + kAnnounceS;
-  if (now_s < *announced_->until) return;
+  if (!announced_->until) announced_->until = announced_->away ? now_s + kAnnounceS : now_s;
+  if (now_s < *announced_->until || core.Waking()) return;
   AlignDone command = std::move(announced_->command);
   announced_.reset();
+  due_ = true;
   core.effects().push_back(std::move(command));
   core.effects().SetDue<ActionsChanged>(true);
 }
 
 void RemotePart::Cancel(CoreAccess core, const std::string& source) {
+  due_ = false;
   if (!announced_) return;
   const std::string command = announced_->command.command;
+  const bool away = announced_->away;
   announced_.reset();
   if (command == "undocking.start") {
     Reason why = core.Unsafe();
     if (why.empty()) why = core.HoldProblem();
     core.EndLeave(why.empty() ? Reason("STOPPED", "Stopped before the mower drove") : why);
   }
-  core.AddEvent("REMOTE_CANCELED",
-                {{"command", command}, {"source", source}, {"severity", "info"}, {"resume", "user"}});
-  core.Notify("The mower does not drive for " + command + " from away (" + source + ")");
+  if (away) {
+    core.AddEvent("REMOTE_CANCELED",
+                  {{"command", command}, {"source", source}, {"severity", "info"}, {"resume", "user"}});
+  }
+  core.Notify("The mower does not drive for " + command + (away ? " from away (" : " (") + source + ")");
   core.effects().SetDue<ActionsChanged>(true);
 }
 

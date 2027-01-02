@@ -130,7 +130,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleTrackSample, id, kind, c
                                                 radius, sigma, behind, zone_behind)
 // With defaults: the watch sensors and slow came later.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleSample, sight, tracks, watch_sight, watch_reason,
-                                                watch_source, slow)
+                                                watch_source, slow, no_pose)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ObstacleNote, track_id, action, keep_out_r, left_out, area_id,
                                                 area_name)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(AvoidCircle, track_id, follows, x, y, r, pass_r, since)
@@ -148,7 +148,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(LogicConfig, battery_empty_volta
                                                 approach_distance, checkpoint_period, dock_contact_x,
                                                 dock_max_position_accuracy, dock_accuracy_per_m, dock_reference_limit,
                                                 undock, dock, marker, charge, calibration, obstacle, stuck,
-                                                id_seed, unattended_wait, unattended_last)
+                                                id_seed, unattended_wait, unattended_last, standby_wait)
 // With defaults: rounds and expected_s came later.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationStatus, problems, heading, lane_length, strip_length,
                                                 strip_width, rounds, expected_s, running)
@@ -231,7 +231,7 @@ static_assert(sizeof(JobProgress) == 200);
 static_assert(sizeof(HardwareSnapshot) == 72);
 static_assert(sizeof(PoseSnapshot) == 40);
 static_assert(sizeof(CalibrationConfig) == 32);
-static_assert(sizeof(LogicConfig) == 792);
+static_assert(sizeof(LogicConfig) == 800);
 static_assert(sizeof(StuckConfig) == 24);
 static_assert(sizeof(MarkerConfig) == 64);
 static_assert(sizeof(DockMarkerSample) == 48);
@@ -303,7 +303,8 @@ struct mowbite_journal::CoreTraits<mowbite_logic::LogicCore> {
       &L::SetFirmwareHold, &L::NextAheadStep, &L::OnAheadWay, &L::OnAroundStage, &L::OnTurnWaits,
       &L::OnBladeAreas, &L::SetBlade, &L::PauseAlarm,
       &L::RestoreAlarmSettings, &L::SetAlarmSettings, &L::SetAlarmHours, &L::RaiseAlarm,
-      &L::TellAlarmCode, &L::OnRoughFix);
+      &L::TellAlarmCode, &L::OnRoughFix, &L::SetStandby, &L::OnStandbyOffered, &L::OnStandbyState, &L::OnWatched,
+      &L::OnSomeone);
   static mowbite_logic::LogicView View(const L& core) {
     const auto state = core.RobotState();
     return {state.state, state.sub_state, state.emergency_reason, core.BladeWanted(), core.FollowerActive()};

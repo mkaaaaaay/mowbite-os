@@ -43,6 +43,7 @@ std::string ConfigRangeProblem(const LogicConfig& config) {
       !(config.unattended_last >= config.unattended_wait)) {
     return "unattended_wait needs to be 0 or more, unattended_last at least unattended_wait";
   }
+  if (!finite({config.standby_wait}) || !(config.standby_wait >= 10)) return "standby_wait needs to be at least 10";
   // G41: backwards straight and at most at the docking speed.
   const StuckConfig& s = config.stuck;
   if (!(s.back_distance > 0 && s.back_distance <= 0.5) ||
