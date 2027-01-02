@@ -1050,19 +1050,20 @@ const std::map<std::string, ReasonText>& ReasonTexts() {
            "Another MowBite OS holds the data of the mower, this one does not start.",
            "End the other MowBite OS, then restart."}}}}},
       {"DATA_ROLLBACK",
-       {"The data went back to an older backup whose map is not the one of now: nothing mows by itself until the user "
-        "confirms the map (data.rollback.confirm)",
+       {"The data went back to an older backup whose map, dimensions, calibration or schedule is not the one of now: "
+        "nothing mows by itself until the user confirms them (data.rollback.confirm)",
         {Integer("backup_of", "unix s", "When the backup that came back was made")},
         {{"de",
           {"Karte bestätigen",
-           "MowBite OS hat seine Daten auf eine ältere Sicherung zurückgesetzt. Die Karte ist die von damals, "
-           "Änderungen seit dem Update fehlen. Bis zur Bestätigung mäht der Mäher nicht von selbst.",
-           "Prüfe die Karte und die Flächen, passe sie bei Bedarf an und bestätige dann."}},
+           "MowBite OS hat seine Daten auf eine ältere Sicherung zurückgesetzt. Karte, Maße und Zeitplan "
+           "sind die von damals, Änderungen seit dem Update fehlen. Bis zur Bestätigung mäht der Mäher nicht von "
+           "selbst.",
+           "Prüfe die Karte, die Maße und den Zeitplan, passe sie bei Bedarf an und bestätige dann."}},
          {"en",
           {"Confirm the map",
-           "MowBite OS took its data back to an older backup. The map is the one of then, changes since the update "
-           "are missing. Until it is confirmed the mower doesn't mow by itself.",
-           "Check the map and the areas, change them if needed, then confirm."}}}}},
+           "MowBite OS took its data back to an older backup. The map, the dimensions and the schedule are those of "
+           "then, changes since the update are missing. Until you confirm, the mower doesn't mow by itself.",
+           "Check the map, the dimensions and the schedule, change them if needed, then confirm."}}}}},
       {"GEOMETRY_LOST",
        {"The saved dimensions of the mower cannot be read and the platform's hold: nothing mows until they are saved "
         "again (robot.geometry.set)",
@@ -3475,8 +3476,8 @@ const std::vector<EventEntry>& Events() {
              Integer("to", "", "With restored: the schema of the backup that came back", false),
              Text("backup", "With restored: the folder in data_dir that keeps the data before", false),
              Integer("backup_of", "unix s", "With restored: when the backup that came back was made", false),
-             Bool("confirm", "With restored: whether the map changed since the update and mowing waits for "
-                             "data.rollback.confirm", false),
+             Bool("confirm", "With restored: whether what the mower mows by changed since the update and mowing waits "
+                             "for data.rollback.confirm", false),
              Text("severity", "warning with confirm, else info", true, {"info", "warning"}),
              Text("resume", "user with confirm, else auto", true, {"auto", "user"})}),
       Event("SCHEDULE_START", "logic",

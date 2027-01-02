@@ -5478,7 +5478,7 @@
           "type": "string"
         },
         "confirm": {
-          "description": "With restored: whether the map changed since the update and mowing waits for data.rollback.confirm",
+          "description": "With restored: whether what the mower mows by changed since the update and mowing waits for data.rollback.confirm",
           "type": "boolean"
         },
         "from": {
@@ -25648,7 +25648,7 @@
               "type": "integer"
             },
             "confirm": {
-              "description": "The map changed since the update: nothing mows by itself until data.rollback.confirm",
+              "description": "The map, the dimensions, the calibration or the schedule changed since the update: nothing mows by itself until data.rollback.confirm",
               "type": "boolean"
             },
             "from": {
@@ -44650,7 +44650,7 @@
       },
       "DATA_ROLLBACK": {
         "class": "cause",
-        "description": "The data went back to an older backup whose map is not the one of now: nothing mows by itself until the user confirms the map (data.rollback.confirm)",
+        "description": "The data went back to an older backup whose map, dimensions, calibration or schedule is not the one of now: nothing mows by itself until the user confirms them (data.rollback.confirm)",
         "fields": {
           "backup_of": "unix s"
         },
@@ -44658,13 +44658,13 @@
         "severity": "warning",
         "texts": {
           "de": {
-            "fix": "Prüfe die Karte und die Flächen, passe sie bei Bedarf an und bestätige dann.",
-            "help": "MowBite OS hat seine Daten auf eine ältere Sicherung zurückgesetzt. Die Karte ist die von damals, Änderungen seit dem Update fehlen. Bis zur Bestätigung mäht der Mäher nicht von selbst.",
+            "fix": "Prüfe die Karte, die Maße und den Zeitplan, passe sie bei Bedarf an und bestätige dann.",
+            "help": "MowBite OS hat seine Daten auf eine ältere Sicherung zurückgesetzt. Karte, Maße und Zeitplan sind die von damals, Änderungen seit dem Update fehlen. Bis zur Bestätigung mäht der Mäher nicht von selbst.",
             "name": "Karte bestätigen"
           },
           "en": {
-            "fix": "Check the map and the areas, change them if needed, then confirm.",
-            "help": "MowBite OS took its data back to an older backup. The map is the one of then, changes since the update are missing. Until it is confirmed the mower doesn't mow by itself.",
+            "fix": "Check the map, the dimensions and the schedule, change them if needed, then confirm.",
+            "help": "MowBite OS took its data back to an older backup. The map, the dimensions and the schedule are those of then, changes since the update are missing. Until you confirm, the mower doesn't mow by itself.",
             "name": "Confirm the map"
           }
         }

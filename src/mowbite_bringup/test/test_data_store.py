@@ -305,10 +305,30 @@ def test_a_way_back_without_a_change_of_the_map_asks_for_nothing(data_dir):
     write(os.path.join(data_dir, "params", "mower_logic.json"), '{"p": "new"}')
     os.utime(os.path.join(data_dir, "backup-2"), (1767225600, 1767225600))
     assert start(data_dir, 2)["confirm"] is False
-    # The settings of the planner are part of it.
+
+
+# Nor may it mow by itself with dimensions, a calibration or a schedule of then.
+@pytest.mark.parametrize("name", ["planner/mowbite_planner_settings.json", "geometry.json", "calibration/result.json",
+                                  "schedule.json"])
+def test_a_way_back_that_loses_what_the_mower_mows_by_asks_for_the_confirmation(data_dir, name):
+    garden(data_dir, "old")
+    start(data_dir, 2)
     start(data_dir, 3)
-    write(os.path.join(data_dir, "planner", "mowbite_planner_settings.json"), '{"angle": 1}')
+    write(os.path.join(data_dir, name), '{"changed": 1}')
     assert start(data_dir, 2)["confirm"] is True
+
+
+# An update by an image that kept the digests of the map alone.
+def test_with_the_digests_of_the_map_alone_the_age_decides_on_the_rest(data_dir):
+    garden(data_dir, "old")
+    for age, confirm in ((0, False), (3700, True)):
+        start(data_dir, 2)
+        start(data_dir, 3)
+        state = json.loads(read(os.path.join(data_dir, "data_schema.json")))
+        state["maps"]["2"] = {name: state["maps"]["2"][name] for name in data_store.MAP_FILES[:3]}
+        write(os.path.join(data_dir, "data_schema.json"), json.dumps(state))
+        os.utime(os.path.join(data_dir, "backup-2"), (time.time() - age,) * 2)
+        assert start(data_dir, 2)["confirm"] is confirm
 
 
 def test_without_the_digests_of_the_update_the_age_of_the_backup_decides(data_dir):

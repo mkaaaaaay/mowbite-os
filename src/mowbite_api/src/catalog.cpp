@@ -1263,8 +1263,8 @@ const std::vector<Command>& Commands() {
                          Text("backup", "Folder in data_dir that keeps the data before"),
                          Integer("backup_of", "When the backup that came back was made, unix s"),
                          Integer("t", "When the way back was, unix s"),
-                         Bool("confirm", "The map changed since the update: nothing mows by itself until "
-                                         "data.rollback.confirm")},
+                         Bool("confirm", "The map, the dimensions, the calibration or the schedule changed since the "
+                                         "update: nothing mows by itself until data.rollback.confirm")},
                         false)),
         Rows("setting_notices",
              "The settings an update took to a new default and the user has not heard of yet, each until "

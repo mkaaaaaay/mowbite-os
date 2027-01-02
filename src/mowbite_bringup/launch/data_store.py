@@ -48,7 +48,8 @@ ROLLBACK_NOTE = "data_rollback.json"
 # The datum the map was recorded in, written by mowbite_map.
 MAP_DATUM_FILE = "map_datum.json"
 # What the mower mows by: their digests at the end of an update tell whether a way back loses a change of them.
-MAP_FILES = ("map.json", MAP_DATUM_FILE, os.path.join("planner", "mowbite_planner_settings.json"))
+MAP_FILES = ("map.json", MAP_DATUM_FILE, os.path.join("planner", "mowbite_planner_settings.json"), "geometry.json",
+             os.path.join("calibration", "result.json"), "schedule.json")
 # Without those digests a backup older than this (s) asks for the confirmation.
 CONFIRM_AGE = 3600
 # Written by the logic (mowbite_hold/restart.h): the restart hold and the session it is judged from outlive an update
@@ -241,8 +242,14 @@ def needs_confirm(data_dir, state, backup_of, to):
         # Written before the digests were kept per backup: those of the last update.
         at_update = state.get("map") if state else None
     try:
-        if isinstance(at_update, dict) and set(at_update) == set(MAP_FILES):
-            return map_digests(data_dir) != at_update
+        # An image before the dimensions, the calibration and the schedule counted left the first three alone: a change
+        # of the others is not known then, the age decides.
+        if isinstance(at_update, dict) and at_update and set(at_update) <= set(MAP_FILES):
+            now = map_digests(data_dir)
+            if any(now[name] != digest for name, digest in at_update.items()):
+                return True
+            if len(at_update) == len(MAP_FILES):
+                return False
     except OSError:
         pass
     return time.time() - backup_of > CONFIRM_AGE
