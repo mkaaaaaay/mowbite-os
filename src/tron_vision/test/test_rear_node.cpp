@@ -2,6 +2,7 @@
 #include <linux/videodev2.h>
 #include <turbojpeg.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -60,6 +61,19 @@ const std::vector<uint8_t>& MarkerJpeg() {
   return jpeg;
 }
 
+// The same picture as a checkerboard of brighter and darker squares: edges enough to count as not covered.
+const std::vector<uint8_t>& CheckeredJpeg() {
+  static const std::vector<uint8_t> jpeg = [] {
+    test::SceneImage image = test::Render(test::RearScene());
+    for (size_t i = 0; i < image.px.size(); i++) {
+      const bool bright = ((i % image.width) / 24 + (i / image.width) / 24) % 2 == 0;
+      image.px[i] = static_cast<uint8_t>(std::clamp(image.px[i] + (bright ? 20 : -20), 0, 255));
+    }
+    return test::EncodeJpeg(image);
+  }();
+  return jpeg;
+}
+
 // The UVC camera with a frame every 33 ms of real time while it streams.
 class TimedRearDevice : public test::FakeVideoDevice {
  public:
@@ -81,7 +95,7 @@ class TimedRearDevice : public test::FakeVideoDevice {
         // Taken one frame period ago on the monotonic clock, as the driver stamps it; PushBytes adds one period.
         timestamp_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count() -
                        2 * frame_period_us;
-        PushBytes(MarkerJpeg());
+        PushBytes(*picture);
         due_ += 33ms;
       }
     };
@@ -93,6 +107,8 @@ class TimedRearDevice : public test::FakeVideoDevice {
     return result;
   }
 
+  // Set before the node starts.
+  const std::vector<uint8_t>* picture = &MarkerJpeg();
   std::atomic<int> ons{0};
   std::atomic<int> offs{0};
   std::atomic<bool> hang{false};
@@ -627,6 +643,7 @@ TEST_F(RearNodeTest, TheWatchWithoutAModelSaysSo) {
 // OFF.
 TEST_F(RearNodeTest, TheWatchLooksBehindWhileAsked) {
   Rig rig;
+  rig.device.picture = &CheckeredJpeg();
   const std::string model = rig.dir.Write("m.rknn", "classes 2\n");
   const std::string labels = rig.dir.Write("labels.txt", "person\ndog\n");
   rclcpp::NodeOptions options = rig.Options();

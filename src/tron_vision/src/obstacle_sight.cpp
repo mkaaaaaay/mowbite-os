@@ -134,20 +134,20 @@ void SightCheck::Add(const SightSample& s) {
   have_field_ = true;
   field_ = s.field;
 
+  dark_sample_ = s.luma_low < limits_.dark_luma;
   if (dark_) {
     dark_ = s.luma_low < limits_.dark_back;
     if (!dark_) dark_since_ = -1.0;
   } else {
-    dark_ = Held(s.luma_low < limits_.dark_luma, s.taken, s.at_max_gain ? limits_.dark_s : limits_.dark_any_s,
-                 dark_since_);
+    dark_ = Held(dark_sample_, s.taken, s.at_max_gain ? limits_.dark_s : limits_.dark_any_s, dark_since_);
   }
 
+  bright_sample_ = s.bright_low >= limits_.bright_low || s.bright_all >= limits_.bright_all;
   if (bright_) {
     bright_ = s.bright_low >= limits_.bright_back || s.bright_all >= limits_.bright_back;
     if (!bright_) bright_since_ = -1.0;
   } else {
-    bright_ = Held(s.bright_low >= limits_.bright_low || s.bright_all >= limits_.bright_all, s.taken,
-                   limits_.bright_s, bright_since_);
+    bright_ = Held(bright_sample_, s.taken, limits_.bright_s, bright_since_);
   }
 
   const double brighter = std::max(s.luma_left, s.luma_right);
@@ -158,14 +158,16 @@ void SightCheck::Add(const SightSample& s) {
   const bool measured = s.matched >= 0.0;
   const bool unmatched = measured && s.matched < limits_.covered_matched;
   const bool flat = limits_.min_edges > 0.0 && sharper < limits_.min_edges;
-  const bool holds = luma_apart || edges_apart || unmatched || flat;
+  covered_sample_ = luma_apart || edges_apart || unmatched || flat;
   if (covered_) {
-    covered_ = holds || (covered_by_depth_ && !measured);
+    covered_ = covered_sample_ || (covered_by_depth_ && !measured);
     if (!covered_) covered_since_ = -1.0;
   } else {
-    covered_ = Held(holds, s.taken, limits_.covered_s, covered_since_);
+    covered_ = Held(covered_sample_, s.taken, limits_.covered_s, covered_since_);
   }
   covered_by_depth_ = covered_ && (unmatched || (covered_by_depth_ && !measured));
+
+  if (!dark_sample_ && !bright_sample_ && !covered_sample_) starting_ = false;
 }
 
 void SightCheck::Reset() {
@@ -187,15 +189,15 @@ SightReason SightCheck::Reason(double now, std::string& detail) const {
     detail = Text("%.0f frames alike", still_);
     return SightReason::kNoSignal;
   }
-  if (dark_) {
+  if (Shown(dark_, dark_sample_)) {
     detail = Text("luma %.0f below %.0f", last_.luma_low, limits_.dark_luma);
     return SightReason::kTooDark;
   }
-  if (bright_) {
+  if (Shown(bright_, bright_sample_)) {
     detail = Text("%.0f %% bright below, %.0f %% in all", 100.0 * last_.bright_low, 100.0 * last_.bright_all);
     return SightReason::kTooBright;
   }
-  if (covered_) {
+  if (Shown(covered_, covered_sample_)) {
     detail = Text("luma %.0f/%.0f", last_.luma_left, last_.luma_right) +
              Text(", edges %.1f/%.1f", last_.edges_left, last_.edges_right) +
              (last_.matched >= 0.0 ? Text(", %.0f %% matched", 100.0 * last_.matched) : std::string());

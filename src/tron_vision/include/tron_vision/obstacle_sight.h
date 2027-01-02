@@ -80,7 +80,8 @@ SightSample MeasureSight(const StereoPair& pair, int bright_value);
 // tells it covered.
 SightSample MeasureRgbSight(const uint8_t* rgb, uint32_t width, uint32_t height, int bright_value);
 
-// The sight of the camera from the analysed frames, each reason held for its time and let go with its margin.
+// The sight of the camera from the analysed frames, each reason held for its time and let go with its margin. Until the
+// first good sample after a start a bad one counts at once: no start gives a dark camera sight for the hold time.
 class SightCheck {
  public:
   explicit SightCheck(const SightLimits& limits) : limits_(limits) {}
@@ -99,6 +100,10 @@ class SightCheck {
  private:
   // Whether a condition held long enough: `since` is when it began, below 0 while it does not hold.
   static bool Held(bool holds, double taken, double hold_s, double& since);
+  // Whether a reason holds: as found, or at the start as the last sample shows it.
+  bool Shown(bool found, bool in_sample) const {
+    return found || (starting_ && in_sample);
+  }
 
   SightLimits limits_;
   double last_frame_ = -1.0;
@@ -114,6 +119,11 @@ class SightCheck {
   bool covered_by_depth_ = false;
   double covered_since_ = -1.0;
   SightSample last_;
+  // No good sample since the start, and what the last one shows.
+  bool starting_ = true;
+  bool dark_sample_ = false;
+  bool bright_sample_ = false;
+  bool covered_sample_ = false;
 };
 
 }  // namespace tron_vision

@@ -465,20 +465,27 @@ SightReason Feed(SightCheck& check, const std::vector<uint8_t>& frame, double fr
   return check.Reason(to, detail);
 }
 
+// Past its start: one good sample at 0.
+SightCheck Running(const SightLimits& limits = SightLimits{}) {
+  SightCheck check{limits};
+  check.Add(Sample(Scene().Render(), 0.0));
+  return check;
+}
+
 TEST(Sight, TooDarkAfterTwoSecondsAtHighestGainAfterTenAtAnyGain) {
-  SightCheck check{SightLimits{}};
+  SightCheck check = Running();
   EXPECT_EQ(Feed(check, Flat(30, 30), 0.0, 1.8), SightReason::kNone);
   EXPECT_EQ(Feed(check, Flat(30, 30), 2.0, 2.2), SightReason::kTooDark);
   // Back only from 45.
   EXPECT_EQ(Feed(check, Flat(40, 40), 2.4, 4.0), SightReason::kTooDark);
   EXPECT_EQ(Feed(check, Flat(46, 46), 4.2, 4.2), SightReason::kNone);
-  SightCheck low_gain{SightLimits{}};
+  SightCheck low_gain = Running();
   EXPECT_EQ(Feed(low_gain, Flat(30, 30), 0.0, 9.8, false), SightReason::kNone);
   EXPECT_EQ(Feed(low_gain, Flat(30, 30), 10.0, 10.0, false), SightReason::kTooDark);
 }
 
 TEST(Sight, TooBrightAfterOneSecondBackBelowTenPercent) {
-  SightCheck check{SightLimits{}};
+  SightCheck check = Running();
   EXPECT_EQ(Feed(check, Flat(100, 100, 250), 0.0, 0.8), SightReason::kNone);
   EXPECT_EQ(Feed(check, Flat(100, 100, 250), 1.0, 1.0), SightReason::kTooBright);
   EXPECT_EQ(Feed(check, Flat(100, 100), 1.2, 1.2), SightReason::kNone);
@@ -501,7 +508,7 @@ TEST(Sight, ABurntOutPairIsTooBright) {
     const std::vector<uint8_t> frame = BurntOut(mean);
     const SightSample s = Sample(frame, 0.0);
     ASSERT_NEAR(s.luma_left, mean, 5.0);
-    SightCheck check{SightLimits{}};
+    SightCheck check = Running();
     EXPECT_EQ(Feed(check, frame, 0.0, 0.8, false), SightReason::kNone) << mean;
     EXPECT_EQ(Feed(check, frame, 1.0, 1.0, false), SightReason::kTooBright)
         << mean << ": low " << s.bright_low << ", all " << s.bright_all;
@@ -509,7 +516,7 @@ TEST(Sight, ABurntOutPairIsTooBright) {
 }
 
 TEST(Sight, CoveredByLumaEdgesOrMissingDepth) {
-  SightCheck dark_eye{SightLimits{}};
+  SightCheck dark_eye = Running();
   EXPECT_EQ(Feed(dark_eye, Flat(120, 60), 0.0, 1.8), SightReason::kNone);
   EXPECT_EQ(Feed(dark_eye, Flat(120, 60), 2.0, 2.0), SightReason::kCovered);
   EXPECT_EQ(Feed(dark_eye, Flat(120, 110), 2.2, 2.2), SightReason::kNone);
@@ -537,7 +544,7 @@ TEST(Sight, CoveredByLumaEdgesOrMissingDepth) {
 TEST(Sight, CoveredByTooFewEdges) {
   SightLimits limits;
   limits.min_edges = 3.0;
-  SightCheck check{limits};
+  SightCheck check = Running(limits);
   EXPECT_EQ(Feed(check, Flat(60, 60), 0.0, 1.8), SightReason::kNone);
   EXPECT_EQ(Feed(check, Flat(60, 60), 2.0, 2.2), SightReason::kCovered);
   Scene scene;
@@ -556,6 +563,29 @@ TEST(Sight, AResetKeepsWhatWasFound) {
   EXPECT_EQ(Feed(check, Flat(120, 60), 3.4, 5.6), SightReason::kCovered);
   check.Reset();
   EXPECT_EQ(Feed(check, Flat(120, 60), 6.0, 6.0), SightReason::kCovered);
+}
+
+// What the first frames after a start show counts at once, by the same limits and until a good one.
+TEST(Sight, ABadPictureAtTheStartHasNoSightAtOnce) {
+  const std::vector<uint8_t> good = Scene().Render();
+  const struct {
+    std::vector<uint8_t> frame;
+    double matched;
+    SightReason reason;
+  } cases[] = {{Flat(30, 30), -1.0, SightReason::kTooDark},
+               {Flat(100, 100, 250), -1.0, SightReason::kTooBright},
+               {Flat(120, 60), -1.0, SightReason::kCovered},
+               {good, 0.1, SightReason::kCovered}};
+  for (const auto& c : cases) {
+    SightCheck check{SightLimits{}};
+    EXPECT_EQ(Feed(check, c.frame, 0.0, 0.0, false, c.matched), c.reason);
+    // Good again without the margin of a reason that held its time.
+    EXPECT_EQ(Feed(check, Flat(40, 40), 0.2, 0.2), SightReason::kNone) << SightReasonName(c.reason);
+    // From then on the hold times count, until the next start.
+    EXPECT_EQ(Feed(check, c.frame, 0.4, 0.8, false, c.matched), SightReason::kNone) << SightReasonName(c.reason);
+    check.Reset();
+    EXPECT_EQ(Feed(check, c.frame, 1.0, 1.0, false, c.matched), c.reason);
+  }
 }
 
 TEST(ConvertYuyv, PadsTheEyeIntoTheUprightInput) {
@@ -1815,18 +1845,13 @@ TEST(ObstacleCore, ADarkPictureHasNoSight) {
   rig.frame = Flat(20, 20);
   ASSERT_TRUE(rig.Core().Load());
   ObstacleReport report;
-  // Each frame a little different in the check field, so it does not stand still.
-  for (int i = 0; i < 6; i++) {
+  // From the first frame on, and each a little different in the check field, so it does not stand still.
+  for (int i = 0; i < 15; i++) {
     rig.frame[360 * 2560 + 2 * 320] = static_cast<uint8_t>(20 + (i & 1));
     rig.clock += 0.2;
-    EXPECT_TRUE(rig.Analyse(report, false, 0.5)) << i;
+    EXPECT_FALSE(rig.Analyse(report, false, 0.1)) << i;
+    EXPECT_EQ(report.reason, SightReason::kTooDark) << i;
   }
-  for (int i = 6; i < 15; i++) {
-    rig.frame[360 * 2560 + 2 * 320] = static_cast<uint8_t>(20 + (i & 1));
-    rig.clock += 0.2;
-    rig.Analyse(report, false, 0.1);
-  }
-  EXPECT_EQ(report.reason, SightReason::kTooDark);
 }
 
 TEST(ObstacleCore, AResultOfAnEarlierStartIsDropped) {
