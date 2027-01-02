@@ -2368,7 +2368,8 @@ Field DrivenReason() {
   };
   Field field = Text("driven_reason",
                      "Only when driven is false: the first of these that applies; the planner drives the line with the "
-                     "body of now. REVERSED is not given since api 74",
+                     "body of now. REVERSED is not given since api 74, NO_HEADING not since api 159: such a point is "
+                     "not taken",
                      false,
                      {"MANUAL_POINT", "NO_HEADING", "INTERRUPTED", "REVERSED", "CLOSING", "GAP", "DIRECTION",
                       "SHARP_TURN"});
@@ -3028,6 +3029,7 @@ const std::vector<EventEntry>& Events() {
             [] {
               // An automatic point is taken again by itself once the position is accurate.
               std::vector<ReasonEntry> reasons = {R("POSITION_ACCURACY", "warning", "auto", {{"action", "point"}}),
+                                                  R("NO_HEADING", "warning", "auto", {{"action", "point"}}),
                                                   R("REVERSING", "info", "auto")};
               for (auto& reason : User({{"HOLD", "info"},
                                         {"FIRMWARE_LOCKED", "warning"},

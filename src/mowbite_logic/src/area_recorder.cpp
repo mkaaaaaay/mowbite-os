@@ -29,6 +29,11 @@ Reason NoPosition() {
   return Reason("NO_POSITION", "No position");
 }
 
+Reason NoHeading(const std::string& what) {
+  return Reason("NO_HEADING", "The heading is not aligned yet, drive straight for a few metres first: without it " +
+                                  what + " may be off by the antenna offset");
+}
+
 // > 0: c lies left of the line from a to b.
 double Cross(const Point2& a, const Point2& b, const Point2& c) {
   return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
@@ -112,9 +117,6 @@ std::string DrivenProblem(const Ring& track, const std::vector<PointMark>& marks
   if (n < 3 || marks.size() != n) return "INTERRUPTED";
   for (const auto& mark : marks) {
     if (!mark.automatic) return "MANUAL_POINT";
-  }
-  for (const auto& mark : marks) {
-    if (!mark.heading_valid) return "NO_HEADING";
   }
   for (size_t k = 1; k < n; k++) {
     if (!marks[k].joined) return "INTERRUPTED";
@@ -260,7 +262,7 @@ void AreaRecorder::Reset() {
   dock_first_.reset();
   way_in_.clear();
   contact_at_.reset();
-  accuracy_blocked_ = false;
+  blocked_.clear();
   full_reported_ = false;
   actions_changed_ = true;
   overlay_changed_ = true;
@@ -306,6 +308,9 @@ AreaRecorder::Result AreaRecorder::Act(const std::string& id, double undo_meters
       collect_requested_ = false;
       // Every ring that meets the limit says so once.
       full_reported_ = false;
+      // Off by points taken back, not by the user: a new ring drives on like the first.
+      auto_points_ = auto_points_ || undo_stopped_;
+      undo_stopped_ = false;
       notices_.push_back(outline_ ? "Recording an obstacle" : "Recording an outline");
       return Result::kDone;
     case kStopRecording: return CloseRing(name) ? Result::kDone : Result::kRefused;
@@ -320,6 +325,7 @@ AreaRecorder::Result AreaRecorder::Act(const std::string& id, double undo_meters
     case kAutoPointsEnable:
     case kAutoPointsDisable:
       auto_points_ = index == kAutoPointsEnable;
+      undo_stopped_ = false;
       collect_requested_ = false;
       // A pause: the next point joins where the gap and the direction allow it.
       EndReversing();
@@ -345,6 +351,7 @@ void AreaRecorder::Undo(double meters) {
     if (!current_.empty()) taken += Distance(current_.back(), last);
   }
   // Else the next pose puts a point where the mower stands; the user drives to the new end first.
+  undo_stopped_ = undo_stopped_ || auto_points_;
   auto_points_ = false;
   // Taken back like reversing: the next point joins where the gap and the direction allow it.
   EndReversing();
@@ -404,6 +411,12 @@ bool AreaRecorder::CloseRing(const std::string& action) {
 
 AreaRecorder::Result AreaRecorder::Finish(const std::string& action, const std::string& type) {
   if (!map_writable_) return Refuse(action, map_reason_);
+  if (recording_ && outline_ && current_.empty()) {
+    // Saved without it the mower would drive, and mow, through what the user meant to leave out.
+    return Refuse(action, Reason("RING_FEW_POINTS", "The obstacle has no points yet: drive around it, or end it first")
+                              .With("points", 0)
+                              .With("limit", 3));
+  }
   if (recording_ && !CloseRing(action)) return Result::kRefused;
   if (!outline_) return Refuse(action, Reason("NO_OUTLINE", "No outline recorded"));
   MapEdit edit;
@@ -490,9 +503,7 @@ AreaRecorder::Result AreaRecorder::RecordDock() {
                               .With("limit", config_.dock_position_accuracy));
   }
   if (!pose_->heading_valid) {
-    return Refuse(action, Reason("NO_HEADING",
-                                 "The heading is not aligned yet, drive straight for a few metres first: without it "
-                                 "the point may be off by the antenna offset"));
+    return Refuse(action, NoHeading("the point"));
   }
   const std::string onto = config_.dock_backwards ? "backwards onto the contacts" : "onto the contacts";
   const Point2 here{pose_->x, pose_->y};
@@ -690,28 +701,34 @@ void AreaRecorder::OnPose(double x, double y, double heading, float position_acc
   pose_ = Pose{x, y, heading, position_accuracy, heading_valid, rtk_float};
   KeepWayIn();
   if (!recording_) return;
+  Reason reason;
   if (rtk_float || !(position_accuracy <= config_.max_position_accuracy)) {
-    const Reason reason = Reason("POSITION_ACCURACY", "Position accuracy " + Metres(position_accuracy) +
-                                                          (rtk_float ? " m from RTK float" : " m") +
-                                                          ", points need RTK fixed with " +
-                                                          Metres(config_.max_position_accuracy) + " m or better")
-                              .With("accuracy", position_accuracy)
-                              .With("limit", config_.max_position_accuracy);
+    reason = Reason("POSITION_ACCURACY", "Position accuracy " + Metres(position_accuracy) +
+                                             (rtk_float ? " m from RTK float" : " m") +
+                                             ", points need RTK fixed with " +
+                                             Metres(config_.max_position_accuracy) + " m or better")
+                 .With("accuracy", position_accuracy)
+                 .With("limit", config_.max_position_accuracy);
+  } else if (!heading_valid) {
+    // The accuracy leaves this error out.
+    reason = NoHeading("points");
+  }
+  if (!reason.empty()) {
     if (collect_requested_) {
       collect_requested_ = false;
       Refuse("collect_point", reason);
-    } else if (!accuracy_blocked_ && auto_points_) {
+    } else if (blocked_ != reason.code && auto_points_) {
       Refuse("point", reason);
     }
-    accuracy_blocked_ = true;
+    blocked_ = reason.code;
     Interrupt();
     return;
   }
-  if (accuracy_blocked_) {
-    accuracy_blocked_ = false;
+  if (!blocked_.empty()) {
+    blocked_.clear();
     notices_.push_back("Position accurate again, points are recorded");
   }
-  if (!auto_points_ || !heading_valid) {
+  if (!auto_points_) {
     EndReversing();
   } else if (TakeBackReversing(x, y, heading)) {
     return;
@@ -720,7 +737,6 @@ void AreaRecorder::OnPose(double x, double y, double heading, float position_acc
   const bool far_enough = current_.empty() || distance > config_.min_point_distance;
   PointMark mark;
   mark.heading = heading;
-  mark.heading_valid = heading_valid;
   mark.automatic = auto_points_;
   if (auto_points_) {
     if (far_enough) AddPoint(x, y, mark);

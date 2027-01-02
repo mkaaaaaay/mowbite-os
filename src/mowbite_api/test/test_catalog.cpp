@@ -126,6 +126,8 @@ TEST(Catalog, RateReasonAsTheTableBefore) {
         const Rating before = scheduled != schedule_since_api_25.end() ? scheduled->second
                               : code == "STORAGE_NOT_WRITABLE"   ? Rating{"error", "user"}
                               : code == "REVERSING" ? Rating{"info", "auto"}
+                              : std::string(event) + " " + code + " " + action == "RECORDING_REFUSED NO_HEADING point"
+                                  ? Rating{"warning", "auto"}
                               : code == "LEARNING" || code == "MAP_FRAME_OPEN" ? Rating{"warning", "user"}
                               : std::string(event) == "STATE" && paused != paused_since_api_5.end() ? paused->second
                               : std::string(event) == "EMERGENCY_RESET_REFUSED" && refused != refused_since_api_10.end()

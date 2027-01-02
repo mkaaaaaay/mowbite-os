@@ -373,6 +373,67 @@ TEST(Recorder, AFarOverhangNeedsUndo) {
   EXPECT_EQ(recorder.trimmed_points(), 0u);
 }
 
+// Without the heading a point may be off by the antenna offset, which the accuracy does not hold.
+TEST(Recorder, NoPointWithoutAHeading) {
+  AreaRecorder recorder = Writable();
+  recorder.OnAction("recording.ring_start");
+  recorder.OnPose(0, 0, 0, 0.5f, false);
+  for (int s = 0; s <= 10; s++) recorder.OnPose(0.05 * s, 0, 0, 0.02f, false);
+  EXPECT_TRUE(recorder.current().empty());
+  auto events = recorder.TakeEvents();
+  ASSERT_EQ(events.size(), 2u) << "once for each reason";
+  EXPECT_EQ(events[0].details["reason"], "POSITION_ACCURACY");
+  EXPECT_EQ(events[1].details["reason"], "NO_HEADING");
+  EXPECT_EQ(events[1].details["action"], "point");
+  EXPECT_EQ(events[1].details["resume"], "auto");
+  recorder.OnPose(0.55, 0, 0, 0.02f, true);
+  EXPECT_EQ(recorder.current().size(), 1u);
+  // A point by hand as well.
+  recorder.OnAction("recording.auto_points:off");
+  recorder.OnPose(1, 0, 0, 0.02f, false);
+  ASSERT_EQ(recorder.OnAction("recording.point"), AreaRecorder::Result::kDone);
+  recorder.OnPose(1, 0, 0, 0.02f, false);
+  EXPECT_EQ(recorder.current().size(), 1u);
+  events = recorder.TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].details["action"], "collect_point");
+  EXPECT_EQ(events[0].details["reason"], "NO_HEADING");
+  EXPECT_EQ(events[0].details["resume"], "user");
+}
+
+// Points taken back on the outline, then an obstacle: it is recorded, and never saved over without points.
+TEST(Recorder, AnObstacleAfterUndoIsRecorded) {
+  for (const bool by_hand : {false, true}) {
+    AreaRecorder recorder = Writable();
+    recorder.OnAction("recording.ring_start");
+    Drive(recorder, Square(8));
+    recorder.OnAction("recording.undo");
+    if (by_hand) {
+      recorder.OnAction("recording.auto_points:on");
+      recorder.OnAction("recording.auto_points:off");
+    }
+    ASSERT_EQ(recorder.OnAction("recording.ring_stop"), AreaRecorder::Result::kDone);
+    ASSERT_EQ(recorder.OnAction("recording.ring_start"), AreaRecorder::Result::kDone);
+    recorder.TakeEvents();
+    Drive(recorder, Square(2, 3, 3));
+    if (!by_hand) {
+      ASSERT_EQ(recorder.OnAction("recording.save:mow"), AreaRecorder::Result::kDone);
+      EXPECT_EQ(recorder.TakeMapEdit()->obstacles.size(), 1u);
+      continue;
+    }
+    // Switched off by the user they stay off; the save then has an obstacle without points and says so.
+    EXPECT_TRUE(recorder.current().empty());
+    Reason why;
+    EXPECT_EQ(recorder.OnAction("recording.save:mow", &why), AreaRecorder::Result::kRefused);
+    EXPECT_EQ(why.code, "RING_FEW_POINTS");
+    EXPECT_FALSE(recorder.TakeMapEdit());
+    // Ended on purpose the area goes without it.
+    ASSERT_EQ(recorder.OnAction("recording.ring_stop"), AreaRecorder::Result::kDone);
+    ASSERT_EQ(recorder.OnAction("recording.save:mow"), AreaRecorder::Result::kDone);
+    EXPECT_TRUE(recorder.TakeMapEdit()->obstacles.empty());
+  }
+}
+
 TEST(Recorder, UndoTakesBackThePathAndStopsAutoPoints) {
   AreaRecorder recorder = Writable();
   EXPECT_FALSE(On(recorder, "undo_points"));
@@ -416,11 +477,13 @@ TEST(Recorder, ARingWithoutPointsJustEnds) {
   EXPECT_TRUE(On(recorder, "start_recording"));
   EXPECT_TRUE(recorder.TakeEvents().empty());
 
-  // An obstacle begun without a point does not stop the save.
+  // An obstacle ended without a point does not stop the save.
   recorder.OnAction("recording.ring_start");
   Drive(recorder, Square(3));
   recorder.OnAction("recording.ring_stop");
   recorder.OnAction("recording.ring_start");
+  EXPECT_EQ(recorder.OnAction("recording.save:mow"), AreaRecorder::Result::kRefused);
+  ASSERT_EQ(recorder.OnAction("recording.ring_stop"), AreaRecorder::Result::kDone);
   ASSERT_EQ(recorder.OnAction("recording.save:mow"), AreaRecorder::Result::kDone);
   const auto edit = recorder.TakeMapEdit();
   ASSERT_TRUE(edit);
@@ -1143,7 +1206,7 @@ Track Recorded(const Ring& corners, double noise = 0, unsigned seed = 1) {
       track.ring.push_back(at);
       PointMark mark;
       mark.heading = heading;
-      mark.heading_valid = mark.automatic = mark.joined = true;
+      mark.automatic = mark.joined = true;
       track.marks.push_back(mark);
     }
   }
@@ -1201,7 +1264,7 @@ TEST(DrivenRing, AnArc) {
     track.ring.push_back({2 * std::cos(angle), 2 * std::sin(angle)});
     PointMark mark;
     mark.heading = angle + M_PI / 2;
-    mark.heading_valid = mark.automatic = mark.joined = true;
+    mark.automatic = mark.joined = true;
     track.marks.push_back(mark);
   }
   track = Crossing(track);
@@ -1225,12 +1288,11 @@ TEST(DrivenRing, FiveHundredEdgesWithTheNoiseOfRtk) {
   EXPECT_EQ(DrivenProblem(rectangle.ring, rectangle.marks, true), "");
 }
 
-TEST(DrivenRing, APointByHandOrWithoutHeadingOrAfterABreak) {
-  for (const char* code : {"MANUAL_POINT", "NO_HEADING", "INTERRUPTED"}) {
+TEST(DrivenRing, APointByHandOrAfterABreak) {
+  for (const char* code : {"MANUAL_POINT", "INTERRUPTED"}) {
     Track track = Crossing(Recorded(Rectangle(3, 2)));
     PointMark& mark = track.marks[10];
     if (std::string(code) == "MANUAL_POINT") mark.automatic = false;
-    if (std::string(code) == "NO_HEADING") mark.heading_valid = false;
     if (std::string(code) == "INTERRUPTED") mark.joined = false;
     EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), code);
   }
@@ -1241,12 +1303,10 @@ TEST(DrivenRing, APointByHandOrWithoutHeadingOrAfterABreak) {
   track.marks.back().joined = false;
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "INTERRUPTED");
   track.marks.back().joined = true;
-  // The first reason in the order of the list; the heading of the first point counts.
+  // The first reason in the order of the list; how the first point was taken counts.
   track.marks[5].joined = false;
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "INTERRUPTED");
-  track.marks[0].heading_valid = false;
-  EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "NO_HEADING");
-  track.marks[6].automatic = false;
+  track.marks[0].automatic = false;
   EXPECT_EQ(DrivenProblem(track.ring, track.marks, true), "MANUAL_POINT");
 }
 
@@ -1708,14 +1768,21 @@ TEST(RecorderDriven, ABreakOrReversingOnTheEdgeIntoTheCrossingCounts) {
 
 TEST(RecorderDriven, BothEdgesAtTheCrossingCountWhole) {
   // The end crosses the first side at 15 degrees from 0.06 m, 0.22 m from the corner, between the points at 0.15 and
-  // 0.3 m. Points taken before the heading was valid: up to 0.15 m the ring has no body, the one at 0 m alone is cut
-  // off.
-  for (const double valid_from : {0.1, 0.3}) {
+  // 0.3 m. Points by hand: with the one at 0.15 m the ring has no body, the one at 0 m alone is cut off.
+  for (const int by_hand : {1, 2}) {
     AreaRecorder recorder = Writable();
     recorder.OnAction("recording.ring_start");
-    for (int s = 0; s < 6; s++) recorder.OnPose(0.05 * s, 0, 0, 0.02f, 0.05 * s > valid_from - 0.01);
+    recorder.OnAction("recording.auto_points:off");
+    recorder.OnPose(0, 0, 0, 0.02f, true);
+    for (int s = 0; s < by_hand; s++) {
+      recorder.OnAction("recording.point");
+      recorder.OnPose(0.15 * s, 0, 0, 0.02f, true);
+    }
+    ASSERT_EQ(recorder.current().size(), static_cast<size_t>(by_hand));
+    recorder.OnAction("recording.auto_points:on");
+    recorder.OnPose(0.15, 0, 0, 0.02f, true);
     LapCrossingAt(recorder, 15, 0.06, 0.5, [](int) {}, 0.3);
-    EXPECT_EQ(DrivenReason(recorder), valid_from < 0.15 ? "" : "NO_HEADING") << valid_from;
+    EXPECT_EQ(DrivenReason(recorder), by_hand == 1 ? "" : "MANUAL_POINT");
   }
   // An edge of 0.35 m into the crossing: the piece past the crossing is short, the edge is not.
   AreaRecorder gap = Writable();

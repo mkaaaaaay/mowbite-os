@@ -1161,17 +1161,15 @@ if ntrip_write:
 check("first recording step: start_recording and record_dock", bool(wait_for(
     lambda: enabled(REC + "start_recording") == 1 and enabled(REC + "record_dock") == 1
     and enabled(REC + "stop_recording") == 0, 3)))
+mark = len(msgs)
 c.publish("action", REC + "start_recording")
 check("start_recording: the step the app calls recording", bool(wait_for(
     lambda: enabled(REC + "stop_recording") == 1 and enabled(REC + "start_recording") == 0, 3)))
-# Standing still there are too few points for a ring; it stays open and recording goes on.
-mark = len(msgs)
-c.publish("action", REC + "stop_recording")
 refused = wait_for(lambda: events_of("RECORDING_REFUSED", mark), 3)
 last = refused[-1] if refused else {}
-check("RECORDING_REFUSED RING_FEW_POINTS with points and limit", fixed_reason(last, "user")
-      and last.get("reason") == "RING_FEW_POINTS" and last.get("action") == "stop_recording" and last.get("limit") == 3
-      and isinstance(last.get("points"), int), json.dumps(last), point="3.1a RECORDING_REFUSED")
+check("RECORDING_REFUSED NO_HEADING: no point before the heading is known", fixed_reason(last, "user")
+      and last.get("reason") == "NO_HEADING" and last.get("action") == "point", json.dumps(last),
+      point="3.1a RECORDING_REFUSED")
 # Like the app on a mode change: one zero, then the joystick.
 teleop(0.0, 0.0)
 t0 = sim_time()
@@ -1189,7 +1187,22 @@ check_log("teleop drives, grows smoothly and is clamped to the driver's 0.55", l
           and all(s[0] <= 0.55 + 1e-3 for s in moving) and abs(moving[-1][0] - 0.55) < 1e-3,
           f"{len(moving)} frames, {moving[:2]} .. {moving[-1:]}")
 check_log("stop after teleop: 3 zeros", len(zeros) == 3, str(zeros))
-line = wait_for(lambda: [p for p in overlay_lines("blue") if len(p["poly"]) >= 2], 3)
+# A straight way gives the heading, and with it the first points: too few for a ring, which stays open.
+hold = Hold(0.2, 0.0)
+check("heading known after a straight way", bool(wait_for(
+    lambda: b'"heading_valid":1' in (latest("robot_state/json") or b""), 10)))
+hold.release()
+time.sleep(1.0)
+mark = len(msgs)
+c.publish("action", REC + "stop_recording")
+refused = wait_for(lambda: events_of("RECORDING_REFUSED", mark), 3)
+last = refused[-1] if refused else {}
+check("RECORDING_REFUSED RING_FEW_POINTS with points and limit", fixed_reason(last, "user")
+      and last.get("reason") == "RING_FEW_POINTS" and last.get("action") == "stop_recording" and last.get("limit") == 3
+      and isinstance(last.get("points"), int), json.dumps(last), point="3.1a RECORDING_REFUSED")
+hold = Hold(0.2, 0.0)
+line = wait_for(lambda: [p for p in overlay_lines("blue") if len(p["poly"]) >= 2], 5)
+hold.release()
 check("map_overlay: the open line as poly, in mm", bool(line) and line[0]["is_closed"] == 0
       and "polygon" not in line[0] and all(round(p["x"], 3) == p["x"] for p in line[0]["poly"]),
       json.dumps(line[0]) if line else str(latest("map_overlay/json"))[:200])

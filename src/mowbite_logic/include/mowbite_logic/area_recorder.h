@@ -70,7 +70,6 @@ std::optional<CutRing> CutOverhang(const Ring& ring, double max_cut);
 struct PointMark {
   // rad, of base_link when the point was taken
   double heading = 0;
-  bool heading_valid = false;
   // false: taken by collect_point
   bool automatic = false;
   // No interruption since the point before: no inaccurate or lost pose, no jump, no loss of the wheels. A pause of
@@ -79,7 +78,7 @@ struct PointMark {
 };
 
 // Why the track a ring was closed from is not the forward driven track of the body, empty if it is: MANUAL_POINT,
-// NO_HEADING, INTERRUPTED, CLOSING, GAP, DIRECTION or SHARP_TURN, the first of them in this order that applies.
+// INTERRUPTED, CLOSING, GAP, DIRECTION or SHARP_TURN, the first of them in this order that applies.
 // crossed: the ring was closed where its line crossed itself, and track runs from the point before the crossing to
 // the first point past it, so that its first and last edges cross. Without a crossing track is the ring, whose
 // closing edge counts up to the length of a driven edge. marks has one entry per point of track; joined of the first
@@ -185,8 +184,8 @@ class AreaRecorder {
   size_t trimmed_points() const {
     return trimmed_points_;
   }
-  // heading (rad) counts only with heading_valid: the localization has its heading, else base_link may be off by the
-  // antenna offset. rtk_float: the position comes from RTK float, which gives no points and no docking station.
+  // Without heading_valid base_link may be off by the antenna offset, and rtk_float says the position comes from RTK
+  // float: neither gives points or a docking station.
   void OnPose(double x, double y, double heading, float position_accuracy, bool heading_valid, bool rtk_float = false);
   // The pose got too old.
   void OnPoseLost();
@@ -259,7 +258,8 @@ class AreaRecorder {
  private:
   Result Refuse(const std::string& action, const Reason& reason);
   Result Act(const std::string& id, double undo_meters);
-  // Ends the open ring: the outline if there is none yet, else an obstacle; a ring without points just ends.
+  // Ends the open ring: the outline if there is none yet, else an obstacle; a ring without points just ends, but for
+  // an obstacle only by recording.ring_stop: recording.save refuses it.
   bool CloseRing(const std::string& action);
   Result Finish(const std::string& action, const std::string& type);
   void Undo(double meters);
@@ -308,6 +308,8 @@ class AreaRecorder {
   std::vector<std::string> obstacles_driven_reason_;
   // Like OpenMower: points come by themselves at min_point_distance.
   bool auto_points_ = true;
+  // Off by recording.undo: the next ring turns them on again.
+  bool undo_stopped_ = false;
   bool collect_requested_ = false;
   // The point in front of the docking station, the first of two.
   std::optional<Point2> dock_first_;
@@ -324,7 +326,8 @@ class AreaRecorder {
     bool rtk_float;
   };
   std::optional<Pose> pose_;
-  bool accuracy_blocked_ = false;
+  // Why no points are taken now (POSITION_ACCURACY or NO_HEADING), empty while they are.
+  std::string blocked_;
   bool full_reported_ = false;
   size_t trimmed_points_ = 0;
   bool map_writable_ = false;

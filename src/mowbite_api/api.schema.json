@@ -2889,7 +2889,7 @@
           "type": "boolean"
         },
         "driven_reason": {
-          "description": "Only when driven is false: the first of these that applies; the planner drives the line with the body of now. REVERSED is not given since api 74",
+          "description": "Only when driven is false: the first of these that applies; the planner drives the line with the body of now. REVERSED is not given since api 74, NO_HEADING not since api 159: such a point is not taken",
           "enum": [
             "MANUAL_POINT",
             "NO_HEADING",
@@ -10953,6 +10953,7 @@
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
             "POSITION_ACCURACY",
+            "NO_HEADING",
             "REVERSING",
             "HOLD",
             "FIRMWARE_LOCKED",
@@ -10963,7 +10964,6 @@
             "MAP_MISMATCH",
             "SAVE_FAILED",
             "NO_POSITION",
-            "NO_HEADING",
             "NO_DOCK_CONTACT",
             "DOCK_TOO_CLOSE",
             "DOCK_WAY_IN",
@@ -45593,7 +45593,14 @@
           "room": "m"
         },
         "resume": "user",
-        "severity": "warning"
+        "severity": "warning",
+        "when": [
+          {
+            "action": "point",
+            "resume": "auto",
+            "severity": "warning"
+          }
+        ]
       },
       "NO_OUTLINE": {
         "class": "cause",
