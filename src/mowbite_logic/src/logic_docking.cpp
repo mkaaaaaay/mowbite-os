@@ -136,6 +136,8 @@ void DockingPart::BeginDocking(CoreAccess core) {
   realign_out_ = false;
   docking_gps_wait_ = false;
   gate_float_waited_ = false;
+  docking_lost_at_.reset();
+  docking_lost_times_ = 0;
   docking_obstacle_wait_ = false;
   docking_gps_since_.reset();
   docking_gps_good_since_.reset();
@@ -328,7 +330,7 @@ void DockingPart::OnDockingLegEnded(CoreAccess core, LegEnd end, const Reason& r
     return;
   }
   if (end == LegEnd::kGps) {
-    WaitForDockingGps(core);
+    LoseDockingPosition(core, reason);
     return;
   }
   // Stopped at its first contact: off the contacts again only once that one turned out to be none.
@@ -645,8 +647,10 @@ void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   nudged_ = false;
   realign_out_ = false;
   gate_float_waited_ = false;
+  docking_lost_times_ = 0;
   // In a series of docking.test the first failure ends it.
   const bool again = docking_.Failed() && !last && !Series();
+  const bool unattended = why.code == "POSITION_UNSTABLE" && !docking_test_ && !Series();
   const char* type = again ? "DOCKING_RETRY" : "DOCKING_FAILED";
   if (!again) TestRunEnded(core, why);
   json details = json::object();
@@ -658,12 +662,29 @@ void DockingPart::CountDockingFailure(CoreAccess core, Reason why, bool last) {
   if (!again) {
     core.Notify("Docking failed, tries: " + std::to_string(docking_.failures()));
     EndDocking(core, Reason("STOPPED", why.message));
+    if (unattended) core.OnDockingWithoutPosition(why);
     return;
   }
   core.Notify("Docking: try " + std::to_string(docking_.failures() + 1) + " of " +
                      std::to_string(docking_.config().retry_count + 1));
   OpenTry(core);
   NextDockingTry(core);
+}
+
+// Lost for the kLostPauses-th time within kLostPlace m the try failed: the waits would go on without end where the
+// position is good only while the mower stands.
+void DockingPart::LoseDockingPosition(CoreAccess core, const Reason& reason) {
+  const auto& pose = core.pose();
+  const Point2 here = pose ? Point2{pose->x, pose->y} : docking_lost_at_.value_or(docking_.ApproachPoint());
+  if (!docking_lost_at_ || Distance(here, *docking_lost_at_) > kLostPlace) {
+    docking_lost_at_ = here;
+    docking_lost_times_ = 0;
+  }
+  if (++docking_lost_times_ < kLostPauses) return WaitForDockingGps(core);
+  DockingTryFailed(core, Reason("POSITION_UNSTABLE", "Docking failed: the position was lost " +
+                                                         std::to_string(kLostPauses) +
+                                                         " times without getting 1 m on (" + reason.message + ")")
+                             .With("times", kLostPauses - 1));
 }
 
 void DockingPart::WaitForDockingGps(CoreAccess core) {

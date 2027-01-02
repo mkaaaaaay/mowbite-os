@@ -1164,6 +1164,51 @@ TEST(Docking, ABadPositionWaitsAndGoesOn) {
   EXPECT_FALSE(Find(core.TakeEvents(), "DOCKING_RETRY"));
 }
 
+// RTK fixed while it stands, lost each time on the line: it would wait and set off until the battery is empty.
+TEST(Docking, APositionLostAgainAndAgainAtOnePlaceFailsTheTry) {
+  TestCore core = AtTheGate();
+  core.TakeEvents();
+  double t = 100.0;
+  std::vector<std::string> told;
+  for (int lost = 1; lost <= 50 && core.Docking(); ++lost) {
+    core.OnPose(PoseAt(-0.5, 0.0, 0.0, 0.2f));
+    core.OnDockingLegEnded(LegEnd::kGps, Reason("POSITION_ACCURACY", "position accuracy 0.20 m worse than 0.10 m"));
+    for (const Event& event : core.TakeEvents()) {
+      if (event.type.rfind("DOCKING", 0) != 0) continue;
+      EXPECT_EQ(lost % 3, 0);
+      EXPECT_EQ(event.details["reason"], "POSITION_UNSTABLE") << event.details;
+      EXPECT_EQ(event.details["times"], 2);
+      told.push_back(event.type);
+    }
+    core.OnTick(t += 1);
+    core.OnPose(PoseAt(-0.5, 0.0, 0.0));
+    core.OnTick(t += 1);
+    core.OnTick(t += 10);
+    core.TakeDockingLeg();
+  }
+  EXPECT_TRUE(core.Idle());
+  ASSERT_FALSE(told.empty());
+  EXPECT_EQ(told.back(), "DOCKING_FAILED");
+  EXPECT_EQ(std::count(told.begin(), told.end(), "DOCKING_FAILED"), 1);
+  EXPECT_EQ(static_cast<int>(told.size()), Tron().dock.retry_count + 1);
+}
+
+TEST(Docking, APositionLostFartherOnIsNoFailedTry) {
+  TestCore core = Approaching();
+  core.TakeEvents();
+  double t = 100.0;
+  for (const double x : {9.0, 7.9, 6.8, 5.7, 4.6}) {
+    core.OnPose(PoseAt(x, 0.5, M_PI, 0.2f));
+    core.OnDockingLegEnded(LegEnd::kGps, Reason("POSITION_ACCURACY", "position accuracy 0.20 m worse than 0.10 m"));
+    core.OnTick(t += 1);
+    core.OnPose(PoseAt(x, 0.5, M_PI));
+    core.OnTick(t += 1);
+    core.OnTick(t += 10);
+    Take(core, DockingLeg::Kind::kApproach);
+  }
+  EXPECT_TRUE(core.TakeEvents().empty());
+}
+
 TEST(Docking, NoContactAtTheEndBacksOffOnceAndTriesAgain) {
   TestCore core = OntoTheContacts();
   core.OnPose(PoseAt(-1.04, 0.0, 0.0));

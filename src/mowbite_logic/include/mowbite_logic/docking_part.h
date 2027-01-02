@@ -34,6 +34,7 @@ class DockingPart {
   // DOCKING_RETRY and the next try, or DOCKING_FAILED and IDLE (also when last). A copy: why may be the failure kept.
   void CountDockingFailure(CoreAccess core, Reason why, bool last = false);
   void WaitForDockingGps(CoreAccess core);
+  void LoseDockingPosition(CoreAccess core, const Reason& reason);
   void TickDocking(CoreAccess core, double now_s);
   // Stops the leg on its way, if any.
   void CancelDockingLeg(CoreAccess core, const Reason& why);
@@ -261,6 +262,9 @@ class DockingPart {
   bool docking_gps_wait_ = false;
   // RTK float at the gate was waited for once in this try.
   bool gate_float_waited_ = false;
+  // Where a leg lost the position, and how often there in this try.
+  std::optional<Point2> docking_lost_at_;
+  int docking_lost_times_ = 0;
   bool docking_obstacle_wait_ = false;
   std::optional<double> docking_gps_since_;
   std::optional<double> docking_gps_good_since_;

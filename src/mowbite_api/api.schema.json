@@ -6257,6 +6257,10 @@
           "type": "number",
           "x-unit": "m"
         },
+        "pieces": {
+          "description": "With too many pieces of the area left out (PIECE_LEFT_OUT): their number",
+          "type": "integer"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
@@ -6265,7 +6269,8 @@
             "NO_CHARGE_CURRENT",
             "NO_POSITION",
             "NO_HEADING",
-            "POSITION_ACCURACY"
+            "POSITION_ACCURACY",
+            "POSITION_UNSTABLE"
           ],
           "type": "string"
         },
@@ -6306,6 +6311,10 @@
           "description": "When it happened",
           "type": "number",
           "x-unit": "unix s"
+        },
+        "times": {
+          "description": "Waits for a good position in a row that ended without getting on",
+          "type": "integer"
         },
         "type": {
           "const": "DOCKING_FAILED",
@@ -6799,12 +6808,17 @@
           "description": "English text for the log and for apps that do not know the reason",
           "type": "string"
         },
+        "pieces": {
+          "description": "With too many pieces of the area left out (PIECE_LEFT_OUT): their number",
+          "type": "integer"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
             "approach_failed",
             "dock_failed",
-            "NO_CHARGE_CURRENT"
+            "NO_CHARGE_CURRENT",
+            "POSITION_UNSTABLE"
           ],
           "type": "string"
         },
@@ -6840,6 +6854,10 @@
           "description": "When it happened",
           "type": "number",
           "x-unit": "unix s"
+        },
+        "times": {
+          "description": "Waits for a good position in a row that ended without getting on",
+          "type": "integer"
         },
         "type": {
           "const": "DOCKING_RETRY",
@@ -7020,6 +7038,10 @@
           "description": "Docked",
           "type": "boolean"
         },
+        "pieces": {
+          "description": "With too many pieces of the area left out (PIECE_LEFT_OUT): their number",
+          "type": "integer"
+        },
         "reason": {
           "description": "Why: a fixed name in capitals, rated in x-reasons",
           "enum": [
@@ -7029,6 +7051,7 @@
             "NO_POSITION",
             "NO_HEADING",
             "POSITION_ACCURACY",
+            "POSITION_UNSTABLE",
             "STOPPED"
           ],
           "type": "string"
@@ -7074,6 +7097,10 @@
           "description": "When it happened",
           "type": "number",
           "x-unit": "unix s"
+        },
+        "times": {
+          "description": "Waits for a good position in a row that ended without getting on",
+          "type": "integer"
         },
         "type": {
           "const": "DOCKING_TEST_RUN",
@@ -37740,7 +37767,7 @@
           "params": {}
         }
       ],
-      "description": "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts",
+      "description": "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts, in line with the first (else its way in has to be straight as with one press)",
       "params": "#/$defs/recording.dock.params",
       "refused": "RECORDING_REFUSED",
       "result": "#/$defs/recording.dock.result"
@@ -39220,7 +39247,7 @@
       "result": "#/$defs/recording.discard.result"
     },
     "recording.dock": {
-      "description": "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts",
+      "description": "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts, in line with the first (else its way in has to be straight as with one press)",
       "home_only": false,
       "node": "mowbite_logic",
       "offered": "",
@@ -41568,6 +41595,16 @@
         "resume": "user",
         "severity": "error"
       },
+      "POSITION_UNSTABLE": {
+        "class": "cause",
+        "description": "The position was lost again and again without the mower getting on",
+        "fields": {
+          "pieces": "",
+          "times": ""
+        },
+        "resume": "user",
+        "severity": "error"
+      },
       "approach_failed": {
         "class": "symptom",
         "description": "The approach to the docking station failed (value of OpenMower)",
@@ -41598,6 +41635,16 @@
         "fields": {
           "current": "A",
           "limit": "A"
+        },
+        "resume": "auto",
+        "severity": "warning"
+      },
+      "POSITION_UNSTABLE": {
+        "class": "cause",
+        "description": "The position was lost again and again without the mower getting on",
+        "fields": {
+          "pieces": "",
+          "times": ""
         },
         "resume": "auto",
         "severity": "warning"
@@ -41663,6 +41710,16 @@
         "fields": {
           "accuracy": "m",
           "limit": "m"
+        },
+        "resume": "user",
+        "severity": "error"
+      },
+      "POSITION_UNSTABLE": {
+        "class": "cause",
+        "description": "The position was lost again and again without the mower getting on",
+        "fields": {
+          "pieces": "",
+          "times": ""
         },
         "resume": "user",
         "severity": "error"
@@ -45468,7 +45525,7 @@
       },
       "POSITION_UNSTABLE": {
         "class": "cause",
-        "description": "The position was lost again and again without the job getting on",
+        "description": "The position was lost again and again without the mower getting on",
         "fields": {
           "pieces": "",
           "times": ""
@@ -48521,7 +48578,7 @@
       },
       "POSITION_UNSTABLE": {
         "class": "cause",
-        "description": "The position was lost again and again without the job getting on",
+        "description": "The position was lost again and again without the mower getting on",
         "fields": {
           "pieces": "",
           "times": ""
