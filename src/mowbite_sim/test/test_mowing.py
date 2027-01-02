@@ -177,6 +177,8 @@ class TestMowing(unittest.TestCase):
             self.assertIn("result", p.rpc("params.set", {"params": {"/logic/mow_height_mm": 40}}, 10))
             self.assertTrue(p.wait(lambda: any(f["cutter"] > 0 and f.get("height") == 40
                                                for f in p.cutter_frames()[frames:]), 20), p.cutter_frames()[frames:])
+            saved = os.path.join(DATA, "params", "mower_logic.json")
+            self.assertTrue(p.wait(lambda: (read_json(saved) or {}).get("mow_height_mm") == 40, 10), read_json(saved))
         finally:
             p.rpc("params.set", {"params": {"/logic/mow_height_mm": 60}}, 10)
 

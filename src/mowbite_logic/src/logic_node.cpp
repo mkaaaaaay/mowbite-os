@@ -23,8 +23,6 @@ constexpr double kReleaseTimeoutS = 3.0;
 constexpr int kMaxRounds = 4;
 // A write of os-session.json or checkpoint.json longer than this (ms) gets a line with its time.
 constexpr double kSlowWriteMs = 50.0;
-// One write longer than this: an error line every 5 s until it ends; a start waits no longer for its session.
-constexpr int kWriterStuckMs = 5000;
 
 // s a calibration program has to confirm a stop before its goal no longer blocks the next start.
 constexpr double kCalibrationStopWaitS = 10.0;
@@ -1343,6 +1341,7 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   if (done.path == alarm_settings_path_) alarm_settings_failed_ = !done.ok;
   if (done.path == alarm_code_path_) alarm_code_failed_ = !done.ok;
   if (done.path == new_defaults_path_) new_defaults_failed_ = !done.ok;
+  if (done.path == logic_params_path_) logic_params_failed_ = !done.ok;
   if (!done.ok && (done.path == session_path_ || done.path == restart_hold_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Restart hold: %s", done.error.c_str());
   } else if (!done.ok && done.path == drive_on_path_) {
@@ -1354,8 +1353,8 @@ void LogicNode::OnWritten(const mowbite_hold::FileWriter::Done& done) {
   } else if (!done.ok && (done.path == alarm_path_ || done.path == alarm_settings_path_ ||
                            done.path == alarm_code_path_)) {
     RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Alarm: %s", done.error.c_str());
-  } else if (!done.ok && done.path == new_defaults_path_) {
-    RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "New defaults: %s", done.error.c_str());
+  } else if (!done.ok && (done.path == new_defaults_path_ || done.path == logic_params_path_)) {
+    RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "Settings: %s", done.error.c_str());
   } else if (!done.ok) {
     RCLCPP_ERROR(get_logger(), "Checkpoint: %s", done.error.c_str());
   }
@@ -1549,7 +1548,8 @@ void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
   }
 }
 
-// Only in IDLE (mow_height_mm alone at any time) and all or nothing; a change counts once it is saved.
+// Only in IDLE (mow_height_mm alone at any time) and all or nothing; a change counts once it is saved, while driving
+// or mowing at once: no write delays the blade lease or a halt.
 void LogicNode::OnParamsSet(const mowbite_msgs::msg::RpcRequest& request) {
   using mowbite_msgs::msg::RpcError;
   json params;
@@ -1579,7 +1579,7 @@ void LogicNode::OnParamsSet(const mowbite_msgs::msg::RpcRequest& request) {
       return;
     }
     std::string error;
-    if (!SaveLogicParams(changed, error)) {
+    if (!SaveLogicParams(changed, core_.View().Idle(), error)) {
       RCLCPP_ERROR(get_logger(), "params.set: %s", error.c_str());
       PublishRpcError(request.id, RpcError::ERROR_INTERNAL, "Cannot save the settings: " + error);
       return;

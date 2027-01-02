@@ -99,6 +99,9 @@
 
 namespace mowbite_logic {
 
+// One write (ms) longer than this: an error line every 5 s until it ends; a start waits no longer for its session.
+constexpr int kWriterStuckMs = 5000;
+
 // The planner does not offer its services.
 Reason PlannerMissing();
 // " (client <client>)" for a log line, empty without one.
@@ -319,11 +322,10 @@ class LogicNode : public rclcpp::Node {
   bool ReadMethodParams(const mowbite_msgs::msg::RpcRequest& request, json* params);
   void SendCalibration(const CalibrationGoal& goal);
   void CancelCalibration();
-  std::string LogicParamsPath() const;
   void LoadLogicParams();
   void ApplyLogicParams();
   void TellRainWithoutSensor();
-  bool SaveLogicParams(const LogicParams& params, std::string& error);
+  bool SaveLogicParams(const LogicParams& params, bool wait, std::string& error);
   void PublishLogicParams();
   void RestoreNewDefaults(const std::optional<std::string>& settings);
   void TakeNewDefaults();
@@ -637,6 +639,9 @@ class LogicNode : public rclcpp::Node {
   AheadAsk ahead_ask_;
   std::string data_dir_;
   LogicParams logic_params_;
+  // params/mower_logic.json in data_dir, empty without one, and whether the last write of the writer failed.
+  std::string logic_params_path_;
+  std::atomic<bool> logic_params_failed_{false};
   double blade_lease_s_ = 1.0;
   double blade_renew_s_ = 0.5;
   float blade_lease_max_s_ = 0;

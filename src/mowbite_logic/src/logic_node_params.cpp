@@ -14,11 +14,6 @@ constexpr size_t kMaxGeometryBytes = 1 << 20;
 
 }  // namespace
 
-// <data_dir>/params/mower_logic.json, written like the checkpoint.
-std::string LogicNode::LogicParamsPath() const {
-  return data_dir_.empty() ? "" : data_dir_ + "/params/mower_logic.json";
-}
-
 // The parameter files, then what params.set saved. A file that cannot be read stays as it is, the parameter files
 // hold.
 void LogicNode::LoadLogicParams() {
@@ -31,17 +26,18 @@ void LogicNode::LoadLogicParams() {
   base["docking_retry_count"] = get_parameter("docking_retry_count").as_int();
   logic_params_ = LogicParams(base);
   std::optional<std::string> saved;
-  const std::string path = LogicParamsPath();
-  if (path.empty()) {
+  if (!data_dir_.empty()) logic_params_path_ = data_dir_ + "/params/mower_logic.json";
+  if (logic_params_path_.empty()) {
     RCLCPP_WARN(get_logger(), "No data_dir: what params.set changes is gone after a restart");
-  } else if (std::ifstream in(path); in) {
+  } else if (std::ifstream in(logic_params_path_); in) {
     std::stringstream text;
     text << in.rdbuf();
     if (logic_params_.Load(text.str())) {
-      RCLCPP_INFO(get_logger(), "Settings from %s", path.c_str());
+      RCLCPP_INFO(get_logger(), "Settings from %s", logic_params_path_.c_str());
       saved = text.str();
     } else {
-      RCLCPP_ERROR(get_logger(), "%s is not valid, the settings of the parameter files hold", path.c_str());
+      RCLCPP_ERROR(get_logger(), "%s is not valid, the settings of the parameter files hold",
+                   logic_params_path_.c_str());
     }
   }
   RestoreNewDefaults(saved);
@@ -86,9 +82,22 @@ void LogicNode::TellRainWithoutSensor() {
   }
 }
 
-bool LogicNode::SaveLogicParams(const LogicParams& params, std::string& error) {
-  const std::string path = LogicParamsPath();
-  return path.empty() || mowbite_hold::WriteFileSafely(path, params.Text(), &error);
+// wait: true once the file is written, else it is queued for the writer and goes again when that fails.
+bool LogicNode::SaveLogicParams(const LogicParams& params, bool wait, std::string& error) {
+  if (logic_params_path_.empty()) return true;
+  if (!wait && writer_) {
+    writer_->Submit(logic_params_path_, params.Text());
+    return true;
+  }
+  // Not before an older text that is still queued.
+  if (writer_ && writer_->WaitFor(logic_params_path_, std::chrono::milliseconds(kWriterStuckMs)) ==
+                     mowbite_hold::FileWriter::Wait::kTimeout) {
+    error = "the last write has not ended within " + std::to_string(kWriterStuckMs) + " ms";
+    return false;
+  }
+  if (!mowbite_hold::WriteFileSafely(logic_params_path_, params.Text(), &error)) return false;
+  logic_params_failed_ = false;
+  return true;
 }
 
 void LogicNode::PublishLogicParams() {
@@ -153,7 +162,7 @@ bool LogicNode::TakeNewDefaultLocked(const NewDefault& entry) {
     value[std::string(kLogicParamsNode) + "/" + entry.setting] = entry.now;
     LogicParams changed = logic_params_;
     std::string error;
-    if (!changed.Set(json{{"params", value}}).ok || !SaveLogicParams(changed, error)) {
+    if (!changed.Set(json{{"params", value}}).ok || !SaveLogicParams(changed, true, error)) {
       RCLCPP_ERROR_THROTTLE(get_logger(), *get_clock(), 60000, "The new default of %s is not saved: %s", entry.setting,
                             error.c_str());
       return false;
@@ -176,12 +185,14 @@ bool LogicNode::TakeNewDefaultLocked(const NewDefault& entry) {
 }
 
 // logic/setting_notices and new_defaults.json follow the notices and what was taken; a write that failed is queued
-// again. Without the mutex.
+// again, that of the settings too. Without the mutex.
 void LogicNode::SaveNewDefaultsIfChanged() {
   std_msgs::msg::String msg;
   std::string text;
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    std::string error;
+    if (logic_params_failed_.exchange(false)) SaveLogicParams(logic_params_, false, error);
     msg.data = new_defaults_.notices().dump();
     text = new_defaults_.Text();
   }
