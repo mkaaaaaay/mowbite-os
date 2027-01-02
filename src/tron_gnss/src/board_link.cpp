@@ -5,6 +5,7 @@ namespace tron {
 void BoardLink::OnPortOpened() {
   state_ = BoardState::kUnknown;
   last_forward_.reset();
+  first_forward_.reset();
   heard_ = false;
   active_ = false;
   pending_reset_ = false;
@@ -18,7 +19,10 @@ void BoardLink::OnBoardReport(bool on, double now) {
   if (state_ == BoardState::kOn && !on && config_.reset_on_off && wanted(now)) pending_reset_ = true;
   if (on) pending_reset_ = false;
   state_ = on ? BoardState::kOn : BoardState::kOff;
-  if (!on) last_forward_.reset();
+  if (!on) {
+    last_forward_.reset();
+    first_forward_.reset();
+  }
   heard_ = true;
 }
 
@@ -73,6 +77,11 @@ std::string BoardLink::Poll(double now) {
 std::optional<double> BoardLink::host_correction_age(double now) const {
   if (!last_forward_) return std::nullopt;
   return now - *last_forward_;
+}
+
+std::optional<double> BoardLink::host_passing(double now) const {
+  if (!first_forward_) return std::nullopt;
+  return now - *first_forward_;
 }
 
 }  // namespace tron

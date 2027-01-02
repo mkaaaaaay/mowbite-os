@@ -138,9 +138,10 @@ std::optional<GnssPose> GnssTracker::Update(const NmeaMessage& message, double n
   const double least = config_.min_accuracy_not_fixed_m;
   // The age and the source of the corrections, which RTK fixed and float rest on.
   std::optional<double> age = gga.correction_age_s;
+  const bool before_host =
+      host_required_ && (!host_correction_age_s_ || !host_passing_s_ || (age && *age >= *host_passing_s_));
   // The host counts only while NTRIP is set up: corrections it passed before stay out of a fix over LoRa.
   if (age && host_required_ && host_correction_age_s_) age = std::max(*age, *host_correction_age_s_);
-  const bool before_host = host_required_ && !host_correction_age_s_;
   const bool fresh = !before_host && age && *age <= config_.max_correction_age_s;
   // Without fresh corrections from the expected source a solution may rest on old or other data, and a fixed one the
   // receiver itself doubts may be a wrong one: worth no more than float, however sure the receiver is.

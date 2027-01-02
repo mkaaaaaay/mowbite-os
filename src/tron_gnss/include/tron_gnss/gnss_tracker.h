@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -107,9 +108,12 @@ class GnssTracker {
   std::optional<GnssPose> Update(const NmeaMessage& message, double now_s);
 
   // The host's own age of the corrections (BoardLink::host_correction_age), nullopt while none of the host count.
-  // While set, the larger of it and the receiver's age counts against max_correction_age.
-  void SetHostCorrectionAge(const std::optional<double>& age_s) {
+  // While set, the larger of it and the receiver's age counts against max_correction_age. passing_s: for how long the
+  // host has passed them (BoardLink::host_passing). Corrections the receiver tells to be older are not of the host.
+  void SetHostCorrectionAge(const std::optional<double>& age_s,
+                            const std::optional<double>& passing_s = std::numeric_limits<double>::infinity()) {
     host_correction_age_s_ = age_s;
+    host_passing_s_ = passing_s;
   }
   // While set, RTK fixed counts as float while no corrections of the host count, and float is worth
   // accuracy_rtk_float_m at best: with NTRIP set up such a fix may rest on a LoRa base, which has a reference of its
@@ -183,6 +187,7 @@ class GnssTracker {
   uint64_t old_corrections_ = 0;
   std::optional<double> last_old_correction_age_;
   std::optional<double> host_correction_age_s_;
+  std::optional<double> host_passing_s_;
   bool host_required_ = false;
   uint64_t fixed_before_host_ = 0;
   std::optional<Gst> gst_;

@@ -66,12 +66,16 @@ class BoardLink {
   }
   // RTCM went to the port without a write error. It counts as a correction only while the board reports ON.
   void OnWritten(double now) {
-    if (state_ == BoardState::kOn) last_forward_ = now;
+    if (state_ != BoardState::kOn) return;
+    last_forward_ = now;
+    if (!first_forward_) first_forward_ = now;
   }
   // s since RTCM last went to the port while the board reported ON, the host's own age of the corrections. nullopt
   // if never, and again from a report other than ON or a port opened anew until the next such RTCM: the board may
   // have passed the corrections of its LoRa base since.
   std::optional<double> host_correction_age(double now) const;
+  // s since the first such RTCM; nullopt like host_correction_age.
+  std::optional<double> host_passing(double now) const;
   uint64_t forwarded_bytes() const {
     return forwarded_bytes_;
   }
@@ -96,6 +100,7 @@ class BoardLink {
   std::optional<double> next_ask_;
   std::optional<double> last_rtcm_;
   std::optional<double> last_forward_;
+  std::optional<double> first_forward_;
   std::optional<double> last_reset_;
   uint64_t forwarded_bytes_ = 0;
   uint64_t dropped_bytes_ = 0;

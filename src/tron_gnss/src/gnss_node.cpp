@@ -318,7 +318,7 @@ class GnssNode : public rclcpp::Node {
     for (; reported_kinds_ < parser_.ignored_kinds().size(); ++reported_kinds_) {
       RCLCPP_INFO(get_logger(), "Not decoded: %s", parser_.ignored_kinds()[reported_kinds_].c_str());
     }
-    std::optional<double> host_age;
+    std::optional<double> host_age, host_passing;
     for (const auto& message : messages) {
       if (message.type == tron::NmeaMessage::Type::kBoardRtk) {
         OnBoardReport(message.board.on, now);
@@ -330,9 +330,10 @@ class GnssNode : public rclcpp::Node {
     {
       std::lock_guard<std::mutex> lock(board_mutex_);
       host_age = board_.host_correction_age(now);
+      host_passing = board_.host_passing(now);
     }
     TakeGardenDatum();
-    tracker_->SetHostCorrectionAge(host_age);
+    tracker_->SetHostCorrectionAge(host_age, host_passing);
     for (const auto& message : messages) {
       auto pose = tracker_->Update(message, now);
       if (pose) Publish(*pose);

@@ -272,6 +272,34 @@ TEST_F(BoardTest, AfterTheBoardLeftOnWhatTheHostPassedCountsNoMore) {
   EXPECT_EQ(tracker.Update(FixedGga(13.5), 13.5)->solution, Solution::kRtkFixed);
 }
 
+// Nor does the first RTCM after it make one of the LoRa base from before one of NTRIP: the receiver tells how old its
+// corrections are.
+TEST_F(BoardTest, CorrectionsFromBeforeTheHostPassedAnyAreNotItsOwn) {
+  GnssTracker tracker(GnssConfig(), std::nullopt);
+  tracker.SetHostCorrectionsRequired(true);
+  const auto solution = [&](double now, double age) {
+    NmeaMessage gga = FixedGga(now);
+    gga.gga.correction_age_s = age;
+    tracker.SetHostCorrectionAge(board.host_correction_age(now), board.host_passing(now));
+    return tracker.Update(gga, now)->solution;
+  };
+  board.OnBoardReport(false, 0);
+  board.OnBoardReport(true, 12.0);
+  ASSERT_TRUE(board.OnRtcm(100, 13.0));
+  board.OnWritten(13.0);
+  EXPECT_EQ(solution(13.1, 8.0), Solution::kRtkFloat);
+  ASSERT_TRUE(board.OnRtcm(100, 14.0));
+  board.OnWritten(14.0);
+  EXPECT_EQ(solution(14.5, 9.4), Solution::kRtkFloat);
+  EXPECT_EQ(solution(14.7, 1.0), Solution::kRtkFixed);
+  // Once it is of NTRIP it may grow older.
+  EXPECT_EQ(solution(22.0, 8.0), Solution::kRtkFixed);
+  board.OnBoardReport(false, 23.0);
+  board.OnBoardReport(true, 24.0);
+  board.OnWritten(25.0);
+  EXPECT_EQ(solution(26.0, 5.0), Solution::kRtkFloat);
+}
+
 TEST(BoardWithoutGate, WhatIsWrittenWhileTheBoardIsNotOnIsNoCorrection) {
   BoardConfig config;
   config.gate = false;
