@@ -77,7 +77,7 @@ class StereoNode : public rclcpp::Node {
                   mowbite_msgs::srv::CameraShot::Response& response);
 
   std::unique_ptr<TronStereoCamera> camera_;
-  std::unique_ptr<MppEncoder> encoder_;
+  std::unique_ptr<H264Encoder> encoder_;
   std::unique_ptr<RtspServer> server_;
   std::unique_ptr<CrashGuard> guard_;
   std::unique_ptr<ObstacleCore> obstacles_;

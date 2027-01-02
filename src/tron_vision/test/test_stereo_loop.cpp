@@ -14,6 +14,7 @@
 #include "fake_encoder.h"
 #include "rtsp_test_client.h"
 #include "test_util.h"
+#include "tron_vision/marked_encoder.h"
 #include "tron_vision/obstacle_core.h"
 #include "tron_vision/stereo_loop.h"
 #include "tron_vision/text_file.h"
@@ -132,7 +133,7 @@ struct Rig {
   void Make() {
     loop.reset();
     guard = std::make_unique<CrashGuard>(config.marker_dir, dir.Path() + "/crash", config.boot_id_file);
-    loop = std::make_unique<StereoLoop>(config, camera, encoder, server, *guard, [this] { return clock; }, sink);
+    loop = std::make_unique<StereoLoop>(config, camera, *used_encoder, server, *guard, [this] { return clock; }, sink);
   }
   void Configured() {
     dir.Write("stereo", "configured\n");
@@ -191,6 +192,7 @@ struct Rig {
   StereoConfig config;
   FakeSource camera;
   FakeEncoder encoder;
+  H264Encoder* used_encoder = &encoder;
   RtspServer server;
   std::unique_ptr<CrashGuard> guard;
   std::unique_ptr<StereoLoop> loop;
@@ -442,14 +444,14 @@ TEST(StereoLoop, StreamOnThatFailsCountsAsNoPicture) {
   EXPECT_EQ(rig.camera.starts, 1);
 }
 
-TEST(StereoLoop, BusyNodeIsTriedAgainAndThenGivenUp) {
+TEST(StereoLoop, BusyNodeIsTriedAgainAndThenLessOften) {
   Rig rig;
   rig.Configured();
   rig.camera.open_failures = 2;
   rig.Make();
   rig.Steps(5);
   EXPECT_EQ(rig.State(), StereoState::kWaitingIdle);
-  EXPECT_EQ(rig.loop->Status().detail, "/dev/video22 is open in process 4711");
+  EXPECT_EQ(rig.loop->Status().detail, "camera: /dev/video22 is open in process 4711");
   EXPECT_EQ(rig.camera.calls, "open ");
   rig.clock += 5.1;
   rig.Steps(3);
@@ -467,9 +469,39 @@ TEST(StereoLoop, BusyNodeIsTriedAgainAndThenGivenUp) {
     stuck.clock += 5.1;
   }
   EXPECT_EQ(stuck.State(), StereoState::kFailed);
+  EXPECT_EQ(stuck.loop->Status().detail, "/dev/video22 is open in process 4711; tried again every 30 s");
   EXPECT_EQ(stuck.camera.calls, "open open open ");
-  // Nothing streamed, so a new process may try again.
+  // Nothing streamed, so a new process may try again, and this one does.
   EXPECT_EQ(stuck.Marker("failed-stereo"), "");
+  stuck.camera.open_failures = 0;
+  stuck.clock += 30.1;
+  stuck.Steps(40);
+  EXPECT_EQ(stuck.State(), StereoState::kReady);
+}
+
+TEST(StereoLoop, AViewerStartsACameraThatFailedOnceItsTimeHasCome) {
+  Rig rig;
+  rig.Ready();
+  rig.camera.open_failures = 3;
+  for (int i = 0; i < 3; i++) {
+    Client client(rig.server.Port());
+    EXPECT_FALSE(rig.Play(client));
+    rig.clock += 5.1;
+  }
+  EXPECT_EQ(rig.State(), StereoState::kFailed);
+  rig.Steps(10);
+  EXPECT_EQ(rig.State(), StereoState::kFailed);
+  EXPECT_FALSE(rig.Describes());
+  rig.clock += 30.1;
+  Client client(rig.server.Port());
+  EXPECT_TRUE(rig.Play(client));
+}
+
+TEST(StereoLoop, APassedSelftestCountsWithoutItsMark) {
+  Rig rig;
+  std::filesystem::create_directory(rig.config.marker_dir + "/verified-stereo.new");
+  rig.Ready();
+  EXPECT_EQ(rig.Marker("verified-stereo"), "");
 }
 
 TEST(StereoLoop, BladeCutsTheSelftestOff) {
@@ -1269,6 +1301,96 @@ TEST(StereoLoopObstacles, EncoderFailuresEndOnlyTheStream) {
   EXPECT_EQ(rig.counted.frames, before + 10);
   EXPECT_EQ(rig.counted.stops, 0);
   EXPECT_EQ(rig.Marker("failed-stereo"), "");
+}
+
+TEST(StereoLoopObstacles, AFullDiskOnlyDelaysTheCamera) {
+  ObstacleRig rig;
+  // Without the guard the camera never streams.
+  const std::string blocked = rig.config.marker_dir + "/stream-stereo.new";
+  rig.Running();
+  rig.dir.Write("temp", "95000\n");
+  rig.clock += 10.0;
+  rig.Steps(3);
+  ASSERT_EQ(rig.State(), StereoState::kPausedHot);
+  std::filesystem::create_directory(blocked);
+  rig.dir.Write("temp", "45000\n");
+  const int starts = rig.camera.starts;
+  for (int i = 0; i < 4; i++) {
+    rig.clock += 5.1;
+    rig.Steps(3);
+  }
+  EXPECT_EQ(rig.State(), StereoState::kFailed);
+  EXPECT_NE(rig.loop->Status().detail.find("stream-stereo.new"), std::string::npos) << rig.loop->Status().detail;
+  EXPECT_EQ(rig.camera.starts, starts);
+  std::filesystem::remove(blocked);
+  rig.clock += 30.1;
+  rig.Steps(5);
+  EXPECT_TRUE(rig.loop->Status().capturing) << rig.loop->Status().detail;
+  EXPECT_EQ(rig.State(), StereoState::kReady);
+}
+
+TEST(StereoLoopObstacles, AnEncoderThatDidNotReturnLeavesTheCameraRunning) {
+  ObstacleRig rig;
+  const std::string marker = rig.config.marker_dir + "/encoder-stereo";
+  rig.dir.Write("markers/encoder-stereo", std::string(kBoot) + " open\n");
+  auto own = std::make_unique<FakeEncoder>(rig.clock);
+  const FakeEncoder& fake = *own;
+  MarkedEncoder marked(std::move(own), marker, rig.config.boot_id_file);
+  rig.used_encoder = &marked;
+  rig.Running();
+  rig.clock += 5.1;
+  rig.Steps(3);
+  rig.clock += 5.1;
+  rig.Steps(3);
+  EXPECT_EQ(rig.State(), StereoState::kEncoderError);
+  EXPECT_EQ(rig.loop->Status().detail,
+            "encoder: the encoder did not return earlier in this boot: open; off until the mower restarts");
+  EXPECT_TRUE(rig.camera.streaming);
+  const int before = rig.counted.frames;
+  rig.Steps(10);
+  EXPECT_EQ(rig.counted.frames, before + 10);
+  EXPECT_EQ(fake.opens, 0);
+  rig.loop.reset();
+  EXPECT_EQ(rig.Marker("encoder-stereo"), std::string(kBoot) + " open");
+
+  // After a reboot the encoder is tried again.
+  rig.dir.Write("boot_id", "11111111-2222-4333-8444-555555555555\n");
+  MarkedEncoder fresh(std::make_unique<FakeEncoder>(rig.clock), marker, rig.config.boot_id_file);
+  rig.used_encoder = &fresh;
+  rig.Running();
+  EXPECT_EQ(rig.State(), StereoState::kReady);
+  rig.loop.reset();
+  EXPECT_FALSE(std::filesystem::exists(marker));
+}
+
+TEST(MarkedEncoder, NamesTheCallThatRunsAndOfTheFramesTheFirst) {
+  test::TempDir dir;
+  const std::string boot_id = dir.Write("boot_id", std::string(kBoot) + "\n");
+  const std::string marker = dir.Path() + "/encoder-stereo";
+  double clock = 0.0;
+  auto own = std::make_unique<FakeEncoder>(clock);
+  std::vector<std::string> seen;
+  own->on_call = [&](const char*) { seen.push_back(FirstLine(marker)); };
+  own->on_encode = [&] { seen.push_back(FirstLine(marker)); };
+  MarkedEncoder encoder(std::move(own), marker, boot_id);
+  CapturedFrame frame;
+  frame.dmabuf = 5;
+  std::string error;
+  std::vector<uint8_t> header;
+  const uint8_t* data = nullptr;
+  size_t size = 0;
+  encoder.Probe(error);
+  encoder.Open({}, error);
+  encoder.Header(header, error);
+  for (int i = 0; i < 3; i++) EXPECT_TRUE(encoder.Encode(frame, data, size, error));
+  encoder.Close();
+  encoder.Open({}, error);
+  EXPECT_TRUE(encoder.Encode(frame, data, size, error));
+  const std::string boot = std::string(kBoot) + " ";
+  const std::vector<std::string> want = {boot + "probe", boot + "open", boot + "header", boot + "first frame", "", "",
+                                         boot + "close", boot + "open", boot + "first frame"};
+  EXPECT_EQ(seen, want);
+  EXPECT_FALSE(std::filesystem::exists(marker));
 }
 
 TEST(StereoLoopObstacles, HeatStopsTheCameraAndCoolingStartsItAgain) {

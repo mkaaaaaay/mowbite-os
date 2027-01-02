@@ -4,6 +4,7 @@
 
 #include "tron_vision/camera_node.h"
 #include "tron_vision/encoder_library.h"
+#include "tron_vision/marked_encoder.h"
 
 namespace tron_vision {
 
@@ -71,18 +72,22 @@ void VideoOut::Configure(VideoFeedConfig& feed) const {
   feed.encoder.bitrate_bps = bitrate_bps_;
 }
 
-bool VideoOut::Open(const std::string& path, std::string& error, bool plain) {
+bool VideoOut::Open(const std::string& path, const std::string& crash_dir, std::string& error, bool plain) {
   if (!video_) return true;
   RtspConfig rtsp;
   rtsp.port = port_;
   rtsp.paths = {path};
   if (plain) rtsp.paths.push_back(path + kPlainSuffix);
-  encoder_ = std::make_unique<MppEncoder>(library_);
+  const auto encoder = [this, &crash_dir](const std::string& name) {
+    return std::make_unique<MarkedEncoder>(std::make_unique<MppEncoder>(library_), crash_dir + "/encoder-" + name,
+                                           kBootId);
+  };
+  encoder_ = encoder(path);
   server_ = std::make_unique<RtspServer>(rtsp, MonotonicSeconds);
   if (!server_->Listen(error)) return false;
   stream_ = std::make_unique<H264Stream>(*encoder_, *server_, kSlowEncodeS, MonotonicSeconds);
   if (plain) {
-    plain_encoder_ = std::make_unique<MppEncoder>(library_);
+    plain_encoder_ = encoder(path + kPlainSuffix);
     plain_stream_ = std::make_unique<H264Stream>(*plain_encoder_, *server_, kSlowEncodeS, MonotonicSeconds, 1);
   }
   source_ = "rtsp://127.0.0.1:" + std::to_string(server_->Port()) + "/" + path;

@@ -41,9 +41,11 @@ struct StereoConfig {
   EncoderSettings encoder;
   // An encode that takes longer counts as a failure of the encoder.
   double slow_encode_s = 0.5;
-  // Failures of the encoder, and of opening the camera, before the camera gives up until the process restarts.
+  // Failures of the encoder before the stream is given up until the process restarts, and failures to start the camera
+  // before it counts as failed; the camera is then tried on every failed_retry_s.
   int max_attempts = 3;
   double retry_s = 5.0;
+  double failed_retry_s = 30.0;
   double pause_at_c = 80.0;
   double resume_below_c = 75.0;
   // Empty: no temperature check.
@@ -251,8 +253,11 @@ class StereoLoop {
   bool AtMaxGain() const;
   // Notes that the camera gave no picture, which holds for this boot.
   void FailForThisBoot(StereoState state, const std::string& detail);
-  // Counts a failure that may pass; true once it has happened too often.
-  bool CountFailure(int& count, double now);
+  // Counts a failure of the encoder; true once it has happened too often.
+  bool EncoderFailed(double now);
+  void SetWaiting();
+  // The camera could not start, which may pass (a full disk, a busy node): it closes and is tried again later.
+  void StartFailed(StereoState state, const std::string& detail, double now);
   std::string Marker(const char* kind) const;
   // STREAMON, STREAMOFF and close may hang in the driver until the watch ends the process: while one runs, the marker
   // "calling" of this boot names it, and a process of the same boot that finds it never tries the camera again.

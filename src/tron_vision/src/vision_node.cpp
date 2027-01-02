@@ -114,7 +114,9 @@ VisionNode::VisionNode(const rclcpp::NodeOptions& options, std::unique_ptr<Camer
   camera_ = camera ? std::move(camera) : std::make_unique<TronCamera>(std::move(hardware));
   guard_ = std::make_unique<CrashGuard>(crash_dir, kCrashFlag, kBootId);
   std::string error;
-  if (!video_->Open(camera_id_, error, true)) RCLCPP_WARN(get_logger(), "No H.264, only JPEG: %s", error.c_str());
+  if (!video_->Open(camera_id_, crash_dir, error, true)) {
+    RCLCPP_WARN(get_logger(), "No H.264, only JPEG: %s", error.c_str());
+  }
   loop_ = std::make_unique<VisionLoop>(std::move(config), *camera_, *guard_, MonotonicSeconds, video_->Stream(),
                                        video_->PlainStream());
   unlock_srv_ = OfferUnlock(*this, camera_entry_.id, unlock_requests_, [this] { wake_.notify_all(); });

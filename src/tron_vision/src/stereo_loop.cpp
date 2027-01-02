@@ -161,6 +161,8 @@ StereoLoop::Gate StereoLoop::CheckMowerGate(double now, bool for_selftest, std::
 }
 
 void StereoLoop::Pause(Gate gate, const std::string& why) {
+  // A camera that failed does not claim to stand by.
+  if (gate == Gate::kStandby && status_.state == StereoState::kFailed) return;
   if (gate == Gate::kStandby && video_prepared_ && !video_off_) {
     stream_.Offer();
   } else {
@@ -248,24 +250,18 @@ void StereoLoop::CheckMarkers() {
     End(StereoState::kFailed, "no boot id in " + config_.boot_id_file);
     return;
   }
-  // A marker is "<boot id> <text>" and counts for that boot only.
-  const auto of_this_boot = [&boot](const std::string& line, std::string& text) {
-    if (line.compare(0, boot.size() + 1, boot + " ") != 0) return false;
-    text = line.substr(boot.size() + 1);
-    return true;
-  };
   std::string text;
-  if (of_this_boot(FirstLine(Marker("failed")), text)) {
+  if (MarkOfBoot(FirstLine(Marker("failed")), boot, text)) {
     End(StereoState::kFailed, "no picture earlier in this boot: " + text + kUntilRestart);
     return;
   }
-  if (of_this_boot(FirstLine(Marker("calling")), text)) {
+  if (MarkOfBoot(FirstLine(Marker("calling")), boot, text)) {
     End(StereoState::kFailed,
         "a call into the driver did not return earlier in this boot: " + text + kUntilRestart);
     return;
   }
   // The passed test left the frame rate it measured.
-  const double fps = of_this_boot(FirstLine(Marker("verified")), text) ? std::strtod(text.c_str(), nullptr) : 0.0;
+  const double fps = MarkOfBoot(FirstLine(Marker("verified")), boot, text) ? std::strtod(text.c_str(), nullptr) : 0.0;
   if (fps >= kMinFps && fps <= kMaxFps) {
     status_.camera_fps = fps;
     phase_ = Phase::kPrepare;
@@ -274,9 +270,28 @@ void StereoLoop::CheckMarkers() {
   }
 }
 
-bool StereoLoop::CountFailure(int& count, double now) {
+bool StereoLoop::EncoderFailed(double now) {
   next_retry_ = now + config_.retry_s;
-  return ++count >= config_.max_attempts;
+  return ++encoder_failures_ >= config_.max_attempts;
+}
+
+void StereoLoop::StartFailed(StereoState state, const std::string& detail, double now) {
+  camera_.Close();
+  if (++camera_failures_ < config_.max_attempts) {
+    next_retry_ = now + config_.retry_s;
+    Set(state, "camera: " + detail);
+    return;
+  }
+  next_retry_ = now + config_.failed_retry_s;
+  server_.SetUnavailable();
+  Set(StereoState::kFailed, detail + "; tried again every " + Fixed(config_.failed_retry_s, "%.0f") + " s");
+}
+
+// A camera that failed keeps saying so until its next try.
+void StereoLoop::SetWaiting() {
+  if (status_.state != StereoState::kWaitingIdle && status_.state != StereoState::kFailed) {
+    Set(StereoState::kWaitingIdle, "next try of the camera");
+  }
 }
 
 // The mark comes before the calls into the driver, so that one of them hanging still leaves it for the next process.
@@ -297,7 +312,7 @@ void StereoLoop::StartSelftest(double now) {
     return;
   }
   if (now < next_retry_) {
-    if (status_.state != StereoState::kWaitingIdle) Set(StereoState::kWaitingIdle, "next try of the camera");
+    SetWaiting();
     return;
   }
   if (!guard_.MayStream(config_.camera_id, text)) {
@@ -309,18 +324,9 @@ void StereoLoop::StartSelftest(double now) {
     if (status_.state != StereoState::kWaitingIdle) Set(StereoState::kWaitingIdle, "the gain level is being set");
     return;
   }
-  if (!camera_.Open(text)) {
-    camera_.Close();
-    if (CountFailure(camera_failures_, now)) {
-      End(StereoState::kFailed, text);
-    } else {
-      Set(StereoState::kWaitingIdle, text);
-    }
-    return;
-  }
-  if (!guard_.Arm(config_.camera_id, text)) {
-    camera_.Close();
-    End(StereoState::kFailed, text);
+  // Without its guard the camera never streams.
+  if (!camera_.Open(text) || !guard_.Arm(config_.camera_id, text)) {
+    StartFailed(StereoState::kWaitingIdle, text, now);
     return;
   }
   streaming_ = true;
@@ -379,10 +385,8 @@ void StereoLoop::StepSelftest(double now) {
   }
   const std::string boot = FirstLine(config_.boot_id_file);
   RemoveDurably(Marker("failed"));
-  if (!WriteDurably(Marker("verified"), boot + " " + Fixed(fps, "%.2f") + "\n", error)) {
-    End(StereoState::kFailed, error);
-    return;
-  }
+  // Without the mark only the next process tests again.
+  WriteDurably(Marker("verified"), boot + " " + Fixed(fps, "%.2f") + "\n", error);
   status_.camera_fps = fps;
   phase_ = Phase::kPrepare;
 }
@@ -403,7 +407,7 @@ void StereoLoop::Prepare(double now) {
   config_.encoder.fps = static_cast<int>(std::lround(status_.camera_fps));
   // The parameter sets for the session description; the encoder is opened again for each stream.
   if (!stream_.Prepare(config_.encoder, text)) {
-    if (CountFailure(encoder_failures_, now)) {
+    if (EncoderFailed(now)) {
       End(StereoState::kEncoderError, text);
     } else {
       Set(StereoState::kEncoderError, text);
@@ -424,6 +428,10 @@ void StereoLoop::StepIdle(double now) {
   const Gate gate = CheckGate(now, false, text);
   if (gate != Gate::kOpen) {
     if (status_.state == StereoState::kReady || status_.detail != text) Pause(gate, text);
+    server_.Poll(config_.idle_wait_ms);
+    return;
+  }
+  if (status_.state == StereoState::kFailed && now < next_retry_) {
     server_.Poll(config_.idle_wait_ms);
     return;
   }
@@ -456,28 +464,17 @@ void StereoLoop::StartStream(double now) {
   }
   if (!stream_.Begin(text)) {
     server_.DropClient();
-    if (CountFailure(encoder_failures_, now)) {
+    if (EncoderFailed(now)) {
       End(StereoState::kEncoderError, text);
     } else {
       Set(StereoState::kReady, "encoder: " + text);
     }
     return;
   }
-  if (!camera_.Open(text)) {
-    camera_.Close();
+  if (!camera_.Open(text) || !guard_.Arm(config_.camera_id, text)) {
     stream_.End();
     server_.DropClient();
-    if (CountFailure(camera_failures_, now)) {
-      End(StereoState::kFailed, text);
-    } else {
-      Set(StereoState::kReady, "camera: " + text);
-    }
-    return;
-  }
-  if (!guard_.Arm(config_.camera_id, text)) {
-    stream_.End();
-    camera_.Close();
-    End(StereoState::kFailed, text);
+    StartFailed(StereoState::kReady, text, now);
     return;
   }
   streaming_ = true;
@@ -522,8 +519,8 @@ void StereoLoop::StepIdleCapture(double now) {
   } else if (now >= next_retry_) {
     StartCapture(now);
     if (phase_ == Phase::kCapture) return;
-  } else if (status_.state != StereoState::kWaitingIdle) {
-    Set(StereoState::kWaitingIdle, "next try of the camera");
+  } else {
+    SetWaiting();
   }
   server_.Poll(config_.idle_wait_ms);
 }
@@ -539,18 +536,8 @@ void StereoLoop::StartCapture(double now) {
     Set(StereoState::kWaitingIdle, "the gain level is being set");
     return;
   }
-  if (!camera_.Open(text)) {
-    camera_.Close();
-    if (CountFailure(camera_failures_, now)) {
-      End(StereoState::kFailed, text);
-    } else {
-      Set(StereoState::kWaitingIdle, "camera: " + text);
-    }
-    return;
-  }
-  if (!guard_.Arm(config_.camera_id, text)) {
-    camera_.Close();
-    End(StereoState::kFailed, text);
+  if (!camera_.Open(text) || !guard_.Arm(config_.camera_id, text)) {
+    StartFailed(StereoState::kWaitingIdle, text, now);
     return;
   }
   streaming_ = true;
@@ -765,7 +752,7 @@ void StereoLoop::SendFrame(const CapturedFrame& frame) {
   }
   if (sent == H264Stream::Sent::kEncoderFailed) {
     StopStream();
-    if (CountFailure(encoder_failures_, now_())) {
+    if (EncoderFailed(now_())) {
       End(StereoState::kEncoderError, text);
     } else {
       Set(StereoState::kReady, "encoder: " + text);

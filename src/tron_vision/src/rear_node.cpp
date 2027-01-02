@@ -217,7 +217,7 @@ RearNode::RearNode(const rclcpp::NodeOptions& options, const RearNodeSeams& seam
   guard_ = std::make_unique<CrashGuard>(config.marker_dir, seams.crash_flag, kBootId);
   frames_ = std::make_unique<DmaFrames>(kSystemHeap, seams.heap);
   std::string error;
-  if (!video_->Open(camera_entry_.id, error) ||
+  if (!video_->Open(camera_entry_.id, config.marker_dir, error) ||
       (video_->Stream() != nullptr && !frames_->Open(config.video.encoder, kVideoFrames, error))) {
     RCLCPP_WARN(get_logger(), "No H.264, only JPEG: %s", error.c_str());
     video_->Close();

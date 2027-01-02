@@ -8,6 +8,9 @@ namespace tron_vision {
 // First line of a text file without its newline, empty if unreadable.
 std::string FirstLine(const std::string& path);
 
+// The text of a mark "<boot id> <text>"; false if it is none of this boot.
+bool MarkOfBoot(const std::string& line, const std::string& boot, std::string& text);
+
 // Writes `text` to `path` through a temporary file, synced before and after the rename.
 bool WriteDurably(const std::string& path, const std::string& text, std::string& error);
 

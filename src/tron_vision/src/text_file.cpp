@@ -31,6 +31,12 @@ std::string FirstLine(const std::string& path) {
   return line;
 }
 
+bool MarkOfBoot(const std::string& line, const std::string& boot, std::string& text) {
+  if (boot.empty() || line.compare(0, boot.size() + 1, boot + " ") != 0) return false;
+  text = line.substr(boot.size() + 1);
+  return true;
+}
+
 bool WriteDurably(const std::string& path, const std::string& text, std::string& error) {
   const std::string tmp = path + ".new";
   const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);

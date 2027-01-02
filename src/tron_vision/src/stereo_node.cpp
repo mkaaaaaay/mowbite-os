@@ -11,6 +11,7 @@
 
 #include "mowbite_serial/serial_port.h"
 #include "tron_vision/encoder_library.h"
+#include "tron_vision/marked_encoder.h"
 
 namespace tron_vision {
 
@@ -265,7 +266,8 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
   }
 
   camera_ = std::make_unique<TronStereoCamera>(std::move(camera), seams.device);
-  encoder_ = std::make_unique<MppEncoder>(library);
+  encoder_ = std::make_unique<MarkedEncoder>(std::make_unique<MppEncoder>(library),
+                                             config.marker_dir + "/encoder-" + camera_id_, config.boot_id_file);
   server_ = std::make_unique<RtspServer>(rtsp, MonotonicSeconds);
   guard_ = std::make_unique<CrashGuard>(config.marker_dir, seams.crash_flag, config.boot_id_file);
   waiting_config_ = std::move(config);

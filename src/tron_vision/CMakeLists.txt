@@ -26,11 +26,11 @@ pkg_check_modules(TURBOJPEG REQUIRED IMPORTED_TARGET libturbojpeg)
 add_library(tron_vision_core STATIC src/npu_model.cpp src/model_check.cpp src/yolo_decode.cpp src/frame_convert.cpp
   src/exposure.cpp src/v4l2_camera.cpp src/crash_guard.cpp src/budget.cpp src/vision_loop.cpp src/tron_camera.cpp
   src/text_file.cpp src/preview.cpp src/h264_rtp.cpp src/rtsp_server.cpp src/h264_encoder.cpp src/h264_stream.cpp
-  src/stereo_camera.cpp src/stereo_loop.cpp src/lens_model.cpp src/dock_marker.cpp src/dock_pose.cpp
-  src/dock_exposure.cpp src/jpeg_luma.cpp src/rear_camera.cpp src/rear_loop.cpp src/preview_loop.cpp src/inference_worker.cpp
-  src/video_feed.cpp src/dma_frames.cpp src/frame_recorder.cpp src/gain_level.cpp src/stereo_lens.cpp src/stereo_depth.cpp
-  src/obstacle_sight.cpp src/obstacle_core.cpp src/shadow_model.cpp src/shape.cpp src/shape_worker.cpp
-  src/rear_watch.cpp src/shot_ring.cpp)
+  src/marked_encoder.cpp src/stereo_camera.cpp src/stereo_loop.cpp src/lens_model.cpp src/dock_marker.cpp
+  src/dock_pose.cpp src/dock_exposure.cpp src/jpeg_luma.cpp src/rear_camera.cpp src/rear_loop.cpp src/preview_loop.cpp
+  src/inference_worker.cpp src/video_feed.cpp src/dma_frames.cpp src/frame_recorder.cpp src/gain_level.cpp
+  src/stereo_lens.cpp src/stereo_depth.cpp src/obstacle_sight.cpp src/obstacle_core.cpp src/shadow_model.cpp
+  src/shape.cpp src/shape_worker.cpp src/rear_watch.cpp src/shot_ring.cpp)
 target_include_directories(tron_vision_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)

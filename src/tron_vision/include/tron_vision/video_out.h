@@ -38,8 +38,8 @@ class VideoOut {
   // of whole macroblocks.
   void Configure(VideoFeedConfig& feed) const;
   // Listens under `path`, with `plain` also under path + kPlainSuffix with a stream of its own; false with the error
-  // if the server cannot, then there is no stream.
-  bool Open(const std::string& path, std::string& error, bool plain = false);
+  // if the server cannot, then there is no stream. `crash_dir`: of the marks of the encoder.
+  bool Open(const std::string& path, const std::string& crash_dir, std::string& error, bool plain = false);
   // Null without video or before Open().
   H264Stream* Stream() const {
     return stream_.get();
@@ -73,8 +73,8 @@ class VideoOut {
   uint16_t port_ = 0;
   std::string library_;
   std::string source_;
-  std::unique_ptr<MppEncoder> encoder_;
-  std::unique_ptr<MppEncoder> plain_encoder_;
+  std::unique_ptr<H264Encoder> encoder_;
+  std::unique_ptr<H264Encoder> plain_encoder_;
   std::unique_ptr<RtspServer> server_;
   std::unique_ptr<H264Stream> stream_;
   std::unique_ptr<H264Stream> plain_stream_;
