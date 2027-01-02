@@ -1391,6 +1391,45 @@ TEST(RecorderDriven, ATurnOnTheSpotWhileReversingTakesNothingBack) {
   EXPECT_EQ(recorder.current().size(), after_back);
 }
 
+// Turned away from the track it drove, the mower has all of it ahead: backwards it loses no more than the way back.
+TEST(RecorderDriven, ReversingAcrossTheTrackKeepsTheRestOfIt) {
+  AreaRecorder recorder = Writable();
+  recorder.OnAction("recording.ring_start");
+  Drive(recorder, {{0, 0}, {10, 0}});
+  const size_t before = recorder.current().size();
+  for (int k = 0; k <= 9; k++) recorder.OnPose(10, 0, M_PI / 2 * k / 9, 0.02f, true);
+  ASSERT_EQ(recorder.current().size(), before);
+  for (int s = 1; s <= 8; s++) recorder.OnPose(10, -0.05 * s, M_PI / 2, 0.02f, true);
+  EXPECT_LT(recorder.current().size(), before);
+  EXPECT_GT(recorder.current().back().x, 10 - 0.4 * 1.5 - 0.4);
+  // Each stretch counts for itself.
+  for (int s = 1; s <= 8; s++) recorder.OnPose(10, -0.4 + 0.05 * s, M_PI / 2, 0.02f, true);
+  const size_t again = recorder.current().size();
+  for (int s = 1; s <= 4; s++) recorder.OnPose(10, -0.05 * s, M_PI / 2, 0.02f, true);
+  EXPECT_LT(recorder.current().size(), again);
+  EXPECT_GT(recorder.current().back().x, 9);
+}
+
+// Back along a bend all of it goes, although the way back is shorter than the track.
+TEST(RecorderDriven, ReversingAlongABendTakesAllOfIt) {
+  AreaRecorder recorder = Writable();
+  recorder.OnAction("recording.ring_start");
+  Drive(recorder, {{0, 0}, {3, 0}});
+  const size_t straight = recorder.current().size();
+  // A quarter of a circle of 1 m to the left, forward and back.
+  for (int k = 1; k <= 30; k++) {
+    const double a = M_PI / 2 * k / 30;
+    recorder.OnPose(3 + std::sin(a), 1 - std::cos(a), a, 0.02f, true);
+  }
+  ASSERT_GT(recorder.current().size(), straight + 8);
+  for (int k = 29; k >= -4; k--) {
+    const double a = M_PI / 2 * std::max(k, 0) / 30;
+    recorder.OnPose(3 + std::sin(a) + std::min(k, 0) * 0.05, 1 - std::cos(a), a, 0.02f, true);
+  }
+  EXPECT_LE(recorder.current().size(), straight);
+  EXPECT_LE(recorder.current().back().x, 3);
+}
+
 TEST(RecorderDriven, StandingWithNoiseTakesNothingBack) {
   // The pose of the localization, which averages GNSS while the wheels stand (5 mm).
   AreaRecorder recorder = Writable();

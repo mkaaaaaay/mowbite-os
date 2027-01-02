@@ -115,6 +115,9 @@ struct RecorderConfig {
   static constexpr double kReverseStep = 0.05;
   // This many judged steps backwards in a row are reversing; a step that is not ends it.
   static constexpr int kReverseSteps = 2;
+  // Reversing takes back at most this much of the track for each metre backwards: a bend is longer than the way back
+  // across it.
+  static constexpr double kReverseLength = 1.5;
   // The wheels this far (m) backwards are reversing, so that the next point does not join the driven track: more than
   // they roll back when stopping, less than the 0.10 m the pose needs to show it.
   static constexpr double kReverseTravel = 0.02;
@@ -285,12 +288,14 @@ class AreaRecorder {
   std::vector<PointMark> marks_;
   // Since the last point of the open ring.
   bool interrupted_ = false;
-  // Where the direction of base_link was judged last, the steps backwards in a row since, whether the mower
-  // reverses and the points taken back since.
+  // Where the direction of base_link was judged last, the steps backwards in a row since and their way (m), whether the
+  // mower reverses, the points taken back since and the track between the first of them and the end of the ring (m).
   std::optional<Point2> reverse_anchor_;
   int backward_steps_ = 0;
+  double reverse_way_ = 0;
   bool reversing_ = false;
   size_t reverse_taken_ = 0;
+  double reverse_length_ = 0;
   // m the wheels went back since their furthest point forward or since they last showed reversing, and whether this
   // stretch backwards had its hint.
   double wheel_back_ = 0;

@@ -642,7 +642,9 @@ void AreaRecorder::EndReversing() {
   reverse_anchor_.reset();
   backward_steps_ = 0;
   reversing_ = false;
+  reverse_way_ = 0;
   reverse_taken_ = 0;
+  reverse_length_ = 0;
 }
 
 bool AreaRecorder::TakeBackReversing(double x, double y, double heading) {
@@ -658,6 +660,7 @@ bool AreaRecorder::TakeBackReversing(double x, double y, double heading) {
     stepped_back = backwards;
     reverse_anchor_ = here;
     backward_steps_ = backwards ? backward_steps_ + 1 : 0;
+    reverse_way_ = backwards ? reverse_way_ + moved : 0;
     if (backward_steps_ >= RecorderConfig::kReverseSteps && !reversing_) {
       reversing_ = true;
       HintReversing();
@@ -669,11 +672,15 @@ bool AreaRecorder::TakeBackReversing(double x, double y, double heading) {
   }
   if (!reversing_) return false;
   if (!stepped_back) return true;
-  // From the end, the points that lie ahead of base_link along the heading.
+  // From the end, the points that lie ahead of base_link along the heading, and no more of the track than the way back:
+  // turned away from the track before it reversed, the mower has most of it ahead.
   const auto ahead = [&](const Point2& p) { return (p.x - x) * std::cos(heading) + (p.y - y) * std::sin(heading) > 0; };
-  while (!current_.empty() && ahead(current_.back())) {
+  while (!current_.empty() && ahead(current_.back()) &&
+         reverse_length_ <= RecorderConfig::kReverseLength * reverse_way_) {
+    const Point2 taken = current_.back();
     DropLastPoint();
     reverse_taken_++;
+    if (!current_.empty()) reverse_length_ += Distance(taken, current_.back());
   }
   return true;
 }
