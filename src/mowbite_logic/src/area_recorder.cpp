@@ -464,8 +464,12 @@ bool AreaRecorder::AtContact(const Point2& here) const {
   return contact_at_ && Distance(*contact_at_, here) <= config_.min_dock_distance / 2;
 }
 
+double AreaRecorder::Onto(double heading) const {
+  return config_.dock_backwards ? heading + M_PI : heading;
+}
+
 std::optional<Point2> AreaRecorder::StraightFrom(const Point2& here, double heading) const {
-  const double onto = config_.dock_backwards ? heading + M_PI : heading;
+  const double onto = Onto(heading);
   std::optional<Point2> from;
   double reached = 0;
   for (size_t k = way_in_.size(); k-- > 0;) {
@@ -488,7 +492,8 @@ std::optional<Point2> AreaRecorder::StraightFrom(const Point2& here, double head
 
 // Like OpenMower: a point in front of the station, then one on the contacts; the way between them is the heading.
 // Both are base_link, which is only where the mower is with a valid heading; the second one only with the contact.
-// Pressed on the contacts without a first point, the way in stands for it; one pressed on the way out is the first.
+// Pressed on the contacts without a first point, or with one the mower does not stand in line with, the way in stands
+// for it; one pressed on the way out is the first.
 AreaRecorder::Result AreaRecorder::RecordDock() {
   const std::string action = "record_dock";
   if (!map_writable_) return Refuse(action, map_reason_);
@@ -508,7 +513,10 @@ AreaRecorder::Result AreaRecorder::RecordDock() {
   const std::string onto = config_.dock_backwards ? "backwards onto the contacts" : "onto the contacts";
   const Point2 here{pose_->x, pose_->y};
   std::optional<Point2> first = dock_first_;
-  if (!first && AtContact(here)) {
+  // A first point beside the way in, or an arc from it: the line between the two is not how the mower stands.
+  const bool askew = first && dock_contact_ && Distance(here, *first) >= config_.min_dock_distance &&
+                     std::fabs(Wrap(Direction(*first, here) - Onto(pose_->heading))) > RecorderConfig::kFirstPointTurn;
+  if (askew || (!first && AtContact(here))) {
     first = StraightFrom(here, pose_->heading);
     const double straight = first ? Distance(here, *first) : 0;
     if (straight < config_.min_dock_distance) {
@@ -767,6 +775,11 @@ void AreaRecorder::OnPoseLost() {
 void AreaRecorder::OnPositionJump() {
   way_in_.clear();
   contact_at_.reset();
+  if (dock_first_) {
+    dock_first_.reset();
+    actions_changed_ = true;
+    notices_.push_back("The position jumped: discarded the first point of the docking station");
+  }
   Interrupt();
 }
 

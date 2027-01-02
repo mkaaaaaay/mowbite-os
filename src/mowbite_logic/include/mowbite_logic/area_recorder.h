@@ -134,6 +134,9 @@ struct RecorderConfig {
   static constexpr double kWayIn = 1.5;
   static constexpr double kWayInAside = 0.02;
   static constexpr double kWayInTurn = 4 * M_PI / 180;
+  // With two presses the line between them may turn this far (rad) from how the mower stands on the contacts: 2 cm
+  // across over 0.5 m and the error of the heading, less than the 10 degrees that stop the way out.
+  static constexpr double kFirstPointTurn = 7 * M_PI / 180;
   // An edge of a driven ring is at most this long (m).
   static constexpr double kMaxDrivenEdge = 0.3;
   // An edge of a driven ring points between the headings at its ends, widened by this (rad) on each side.
@@ -270,6 +273,8 @@ class AreaRecorder {
   // The contact is told for some seconds after the mower drove off: it stands on the contacts only near where it came.
   void MarkContact();
   bool AtContact(const Point2& here) const;
+  // The way onto the contacts of a mower that stands on them with this heading (rad).
+  double Onto(double heading) const;
   // The point furthest back on way_in_ from which it came straight here, the way it now stands (rad).
   std::optional<Point2> StraightFrom(const Point2& here, double heading) const;
   void AddPoint(double x, double y, const PointMark& mark);

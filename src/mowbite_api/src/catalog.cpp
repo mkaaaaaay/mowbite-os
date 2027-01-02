@@ -1410,7 +1410,8 @@ const std::vector<Command>& Commands() {
       Logic("recording.dock",
             "Records the docking station with one press on its contacts after at least 0.5 m straight onto them with an "
             "accurate position all the way (else DOCK_WAY_IN), where base_link of the docked mower becomes the position "
-            "of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts",
+            "of the station; DOCK_RECORDED follows. Or with two: a point in front of it first, then on the contacts, "
+            "in line with the first (else its way in has to be straight as with one press)",
             {}, Answer(), "RECORDING_REFUSED", {{kRecord + "record_dock"}}),
       Logic("recording.auto_points", "Switches the automatic points of the ring on or off",
             {Bool("enabled", "True: a point every few centimetres by itself; false: only recording.point")}, Answer(),

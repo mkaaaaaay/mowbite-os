@@ -319,7 +319,9 @@ TEST(DockRecording, ContactAndHeadingComeFromTheCore) {
   // Without a heading the point would be off by the antenna offset.
   core.OnPose(PoseAt(-1.0, 2.0, 0.02f, false));
   EXPECT_EQ(core.OnAction("recording.dock"), ActionResult::kRejected);
-  core.OnPose(PoseAt(-1.0, 2.0));
+  PoseSnapshot onto = PoseAt(-1.0, 2.0);
+  onto.heading = -M_PI / 2;
+  core.OnPose(onto);
   ASSERT_EQ(core.OnAction("recording.dock"), ActionResult::kDone);
   const auto edit = core.TakeMapEdit();
   ASSERT_TRUE(edit);

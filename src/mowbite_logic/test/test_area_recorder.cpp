@@ -750,7 +750,7 @@ TEST(RecorderDock, TwoPointsGiveTheHeading) {
   EXPECT_FALSE(On(recorder, "start_recording"));
   EXPECT_FALSE(On(recorder, "finish_mowing_area"));
   EXPECT_FALSE(recorder.TakeMapEdit());
-  recorder.OnPose(2, 2, 0, 0.02f, true);
+  recorder.OnPose(2, 2, M_PI / 2, 0.02f, true);
   recorder.SetDockContact(true);
   ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
   auto edit = recorder.TakeMapEdit();
@@ -784,10 +784,9 @@ TEST(RecorderDock, TooCloseKeepsTheFirstPoint) {
   EXPECT_EQ(events[0].details["reason"], "DOCK_TOO_CLOSE");
   EXPECT_NEAR(events[0].details["distance"].get<double>(), 0.45, 1e-9);
   EXPECT_DOUBLE_EQ(events[0].details["limit"].get<double>(), 0.5);
-  // Backwards onto the contacts: the heading points the way the mower moved.
-  recorder.OnPose(-1, 0, 0, 0.02f, true);
+  recorder.OnPose(1, 0, 0, 0.02f, true);
   ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
-  EXPECT_NEAR(std::fabs(recorder.TakeMapEdit()->heading), M_PI, 1e-9);
+  EXPECT_NEAR(recorder.TakeMapEdit()->heading, 0, 1e-9);
 }
 
 TEST(RecorderDock, NeedsAnAccuratePositionAndAWritableMap) {
@@ -1041,6 +1040,47 @@ TEST(RecorderDock, AJumpOnTheContactsMovesTheirPlaceWithIt) {
   EXPECT_EQ(recorder.SubState(), "");
 }
 
+TEST(RecorderDock, AFirstPointBesideTheWayInGivesNoHeading) {
+  // Half a metre beside the station, 2 m before it, then in a bend onto the contacts.
+  const auto record = [](double straight, double heading) {
+    AreaRecorder recorder = Writable();
+    recorder.OnPose(-2, 0.5, 0, 0.02f, true);
+    EXPECT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+    DriveTo(recorder, {-2, 0.5}, {-straight, 0});
+    DriveTo(recorder, {-straight, 0}, {0, 0});
+    recorder.OnPose(0, 0, heading, 0.02f, true);
+    recorder.SetDockContact(true);
+    return recorder;
+  };
+  AreaRecorder bent = record(0.3, 0);
+  EXPECT_EQ(bent.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+  const auto events = bent.TakeEvents();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_EQ(events[0].details["reason"], "DOCK_WAY_IN");
+  EXPECT_LT(events[0].details["distance"].get<double>(), 0.45);
+  // Straight at the end: that way counts.
+  AreaRecorder straight = record(0.8, 0);
+  ASSERT_EQ(straight.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  EXPECT_NEAR(straight.TakeMapEdit()->heading, 0, 0.03);
+  // In line with the first point but for the error of the two positions.
+  AreaRecorder line = record(0.1, std::atan2(-0.5, 2) + 5 * M_PI / 180);
+  ASSERT_EQ(line.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  EXPECT_NEAR(line.TakeMapEdit()->heading, std::atan2(-0.5, 2), 1e-6);
+}
+
+TEST(RecorderDock, AJumpDropsTheFirstPoint) {
+  AreaRecorder recorder = Writable();
+  recorder.OnPose(0, 0, 0, 0.02f, true);
+  ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
+  recorder.OnPositionJump();
+  EXPECT_EQ(recorder.SubState(), "");
+  EXPECT_TRUE(On(recorder, "start_recording"));
+  recorder.OnPose(1, 0.1, 0, 0.02f, true);
+  recorder.SetDockContact(true);
+  EXPECT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kRefused);
+  EXPECT_EQ(recorder.TakeEvents().back().details["reason"], "DOCK_WAY_IN");
+}
+
 TEST(RecorderDock, StandingOnTheContactsDoesNotWearTheWayInOff) {
   AreaRecorder recorder = Writable();
   DriveTo(recorder, {0, 0}, {1.2, 0});
@@ -1086,7 +1126,7 @@ TEST(RecorderDock, BothPointsNeedAValidHeading) {
   EXPECT_EQ(events[1].details["reason"], "NO_HEADING");
   EXPECT_EQ(events[1].details["severity"], "warning");
   EXPECT_EQ(recorder.SubState(), "RECORD_DOCKING_POSITION");
-  recorder.OnPose(0, 1, 0, 0.02f, true);
+  recorder.OnPose(0, 1, M_PI / 2, 0.02f, true);
   ASSERT_EQ(recorder.OnAction("recording.dock"), AreaRecorder::Result::kDone);
   EXPECT_NEAR(recorder.TakeMapEdit()->heading, M_PI / 2, 1e-9);
 }
