@@ -20,9 +20,10 @@ EnvironmentFile=-/etc/mowbite/os.conf
 # As root on the mounted /userdata: systemd-tmpfiles-setup may run before the nofail mount and leave them hidden.
 ExecStartPre=+/usr/bin/systemd-tmpfiles --create /usr/lib/tmpfiles.d/mowbite-os.conf
 ExecStart=/usr/lib/mowbite/run-os
-# ros2 launch stops its nodes on SIGINT (the driver switches the blade off); the rest is killed after the timeout.
+# Every process gets SIGINT (the driver stops the wheels and the blade); what is left is killed after the timeout. Not
+# mixed: that kills the driver at once when ros2 launch itself dies, and the wheels may run on for 3.6 s.
 KillSignal=SIGINT
-KillMode=mixed
+KillMode=control-group
 TimeoutStopSec=20
 # Also after an end with 0: the launch ends that way when the setup program asks for a restart of the OS. A stop by
 # systemctl is never restarted.

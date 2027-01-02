@@ -284,6 +284,9 @@ test "$(readlink "$TREE/etc/systemd/system/multi-user.target.wants/mowbite-updat
 result "mowbite-update-recover.service enabled" $?
 grep -q '^After=.*\bmowbite-tron-hwinit\.service\b' "$TREE/etc/systemd/system/mowbite-os.service"
 result "mowbite-os starts after the hardware setup" $?
+grep -qx 'KillMode=control-group' "$TREE/etc/systemd/system/mowbite-os.service" &&
+    grep -qx 'KillSignal=SIGINT' "$TREE/etc/systemd/system/mowbite-os.service"
+result "the driver is asked to stop also when ros2 launch died" $?
 ! grep -q '/run/mowbite/crash' "$TREE/etc/systemd/system/mowbite-os.service"
 result "mowbite-os starts after a crash, its restart hold holds" $?
 sh -n "$TREE/usr/sbin/mowbite-crash-ok"; result "mowbite-crash-ok parses" $?
