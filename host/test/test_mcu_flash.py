@@ -120,6 +120,8 @@ class Wire:
         # What happens to the answer of this number: "lose", "break" (a wrong byte), "late" (s).
         self.answers, self.faults = 0, {}
         self.requests = []
+        # The first board says nothing after its flash until this is set, None: it speaks at once.
+        self.may_start = None
 
     def clock(self):
         return time.monotonic() if self.real else self.time
@@ -143,7 +145,7 @@ class Wire:
             if self.network is not None and first.runs and now >= self.next_version:
                 self.out.append((now, self.version_line(first)))
                 self.next_version = now + 5.0
-        elif first.runs:
+        elif first.runs and (self.may_start is None or self.may_start.is_set() or not first.flash):
             if now >= self.next_noise:
                 # Another module, with bytes like the answers of the bootloaders.
                 self.out.append((now, mf.encode(8, 4, bytes((0x80, (1, 2, 4, 8)[self.noise % 4])) + b"\xee" * 12)))
@@ -841,12 +843,15 @@ class Tests(unittest.TestCase):
         os.close(theirs)
 
         wire = Wire(Unit("cutter", "0.6.35"), Unit("chassis", "0.6.31"), real=True)
+        # The flash does not end before the second one was refused, however slow this computer is.
+        wire.may_start = threading.Event()
         with self.boards_at((ours, wire)), self.run_program("flash", "cutter") as flash:
             while not (seen := self.said("status")[1])["phase"]:
                 self.assertIsNone(flash.poll())
             self.assertEqual((seen["state"], seen["board"], seen["to"]), ("running", "cutter", "0.6.36"))
             self.assertEqual(self.said("flash", "chassis")[1]["error"], "BUSY")
             flash.send_signal(signal.SIGTERM)
+            wire.may_start.set()
             out = flash.communicate(timeout=60)[0]
         self.assertEqual(flash.returncode, 0, out)
         self.assertEqual(json.loads(out.splitlines()[-1])["to"], "0.6.36")
