@@ -190,8 +190,8 @@ class MapService {
 
  private:
   RpcOutcome Replace(const json& params);
-  // Checks and stores a map of map.replace or map/replace.
-  RpcOutcome ReplaceMap(const json& map, const char* change);
+  // Checks and stores a map of map.replace or map/replace, or an own backup.
+  RpcOutcome ReplaceMap(const json& map, const char* change, bool own);
   RpcOutcome AreaProperties() const;
   RpcOutcome ConfirmFrame(const json& params);
   // The part with that id as driven (to the grid) or drawn (stays), stored; its frame_open is gone.
@@ -207,8 +207,10 @@ class MapService {
   // The datum frame_open is worked out with, the one of the map before the one in use.
   std::optional<Datum> FrameDatum() const;
   // frame_open of a map on its way in: only map.frame.confirm, a new recording or its removal ends one, and a part
-  // that comes with one the stored map no longer has is open again unless it lies where the stored one does.
-  void KeepOpen(MapData* candidate) const;
+  // that comes with one the stored map no longer has is open again unless it lies where the stored one does. A part
+  // that was turned already stays settled, for turned twice it would lie beside the garden; so does one that an own
+  // backup holds as settled.
+  void KeepOpen(bool own, MapData* candidate) const;
   // kRpcHold while an update holds the mower.
   std::optional<RpcOutcome> HoldRefusal() const;
   // kRpcMapChanged when the map text is not the one of expected_sha256, kRpcInvalidParams for no SHA-256.

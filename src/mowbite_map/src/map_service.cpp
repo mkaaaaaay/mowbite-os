@@ -102,11 +102,34 @@ const Part* FindPart(const std::vector<Part>& parts, const std::string& id) {
   return part == parts.end() ? nullptr : &*part;
 }
 
+// Whether the part lies where the stored open one comes to lie as driven: it is turned already. With points changed
+// since, most of them count.
+bool Turned(const Area& open, const Area& part) {
+  const auto found = [&part](const std::vector<Point>& places) {
+    return std::count_if(part.outline.begin(), part.outline.end(), [&places](const Point& p) {
+      return std::any_of(places.begin(), places.end(), [&p](const Point& place) { return SamePlace(p, place); });
+    });
+  };
+  return found(open.frame_open->points) > found(open.outline);
+}
+
+bool Turned(const DockingStation& open, const DockingStation& part) {
+  DockingStation driven = open;
+  driven.position = open.frame_open->position;
+  driven.heading = open.frame_open->heading;
+  return SamePlace(driven, part) && !SamePlace(open, part);
+}
+
 // Takes frame_open over from the stored part or drops it, see MapService::KeepOpen.
 template <typename Part>
-void KeepPartOpen(const std::vector<Part>& stored, Part* part) {
+void KeepPartOpen(const std::vector<Part>& stored, bool own, Part* part) {
   const Part* before = FindPart(stored, part->id);
   if (before && before->frame_open) {
+    if (own && !part->frame_open) return;
+    if (Turned(*before, *part)) {
+      part->frame_open.reset();
+      return;
+    }
     part->frame_open = before->frame_open;
   } else if (before && part->frame_open && SamePlace(*before, *part)) {
     part->frame_open.reset();
@@ -341,7 +364,7 @@ RpcOutcome MapService::Replace(const json& params) {
     }
     if (auto refused = VersionRefusal(check["expected_sha256"].get<std::string>())) return *refused;
   }
-  return ReplaceMap(params[0], "app");
+  return ReplaceMap(params[0], "app", false);
 }
 
 RpcOutcome MapService::ReplaceChecked(const std::string& map, const std::string& expected_sha256) {
@@ -351,10 +374,10 @@ RpcOutcome MapService::ReplaceChecked(const std::string& map, const std::string&
   }
   const json parsed = json::parse(map, nullptr, false);
   if (parsed.is_discarded()) return Failure(kRpcInvalidParams, "Invalid map: not valid JSON");
-  return ReplaceMap(parsed, "planner");
+  return ReplaceMap(parsed, "planner", false);
 }
 
-RpcOutcome MapService::ReplaceMap(const json& map, const char* change) {
+RpcOutcome MapService::ReplaceMap(const json& map, const char* change, bool own) {
   ParseResult parsed = ParseMap(map);
   if (!parsed.map) return Failure(kRpcInvalidParams, "Invalid map: " + parsed.error);
   // An empty map names no place.
@@ -364,7 +387,7 @@ RpcOutcome MapService::ReplaceMap(const json& map, const char* change) {
                                     "\" of map/json): it is from before the update that turned the map to grid "
                                     "north, or from another program");
   }
-  KeepOpen(&*parsed.map);
+  KeepOpen(own, &*parsed.map);
   const size_t areas = parsed.map->areas.size();
   RpcOutcome outcome = Commit(std::move(*parsed.map), true, change);
   if (!outcome.ok) return outcome;
@@ -379,9 +402,9 @@ std::optional<Datum> MapService::FrameDatum() const {
   return current_ ? current_ : garden_;
 }
 
-void MapService::KeepOpen(MapData* candidate) const {
-  for (Area& area : candidate->areas) KeepPartOpen(map_.areas, &area);
-  for (DockingStation& dock : candidate->docking_stations) KeepPartOpen(map_.docking_stations, &dock);
+void MapService::KeepOpen(bool own, MapData* candidate) const {
+  for (Area& area : candidate->areas) KeepPartOpen(map_.areas, own, &area);
+  for (DockingStation& dock : candidate->docking_stations) KeepPartOpen(map_.docking_stations, own, &dock);
   if (const auto from = FrameDatum()) OpenParts(FrameChange(*from), candidate);
 }
 
@@ -542,7 +565,7 @@ RpcOutcome MapService::RestoreBackup(const json& params) {
     return Refused("BACKUP_FAILED", "The map of now cannot be kept, so the backup does not replace it: " +
                                         backup_failure_);
   }
-  RpcOutcome outcome = ReplaceMap(json::parse(*text, nullptr, false), "restore");
+  RpcOutcome outcome = ReplaceMap(json::parse(*text, nullptr, false), "restore", true);
   if (!outcome.ok) return outcome;
   notices_.push_back({Notice::Level::kInfo, "The map is the one of the backup " + id});
   outcome.result = json::object();
@@ -658,7 +681,7 @@ EditResult MapService::Apply(const MapData& candidate, const std::string& id, co
   // The checks of map.replace, which also close the ring of a new area.
   ParseResult parsed = ParseMap(ToJson(candidate));
   if (!parsed.map) return {false, "", "Invalid " + what + ": " + parsed.error, "INVALID"};
-  KeepOpen(&*parsed.map);
+  KeepOpen(false, &*parsed.map);
   RpcOutcome outcome = Commit(std::move(*parsed.map), false, change);
   if (!outcome.ok) return {false, "", outcome.message, SaveFailedCode(outcome.code)};
   notices_.push_back({Notice::Level::kInfo, "Stored the " + what + ", id " + id});

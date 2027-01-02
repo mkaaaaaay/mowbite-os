@@ -1363,6 +1363,52 @@ TEST_F(OpenFrame, AnOlderCopyOpensOnlyWhatItMoves) {
   EXPECT_EQ(service_->status().frame_open, (std::vector<std::string>{"from a file", "dock"}));
 }
 
+// The map from after the answer comes back over the one from before it: nothing is asked again or turned twice.
+TEST_F(OpenFrame, ABackupFromAfterTheAnswerStaysSettled) {
+  const json before = Stored();
+  for (const char* answer : {"driven", "drawn"}) {
+    ASSERT_TRUE(Confirm("lawn", answer).ok);
+    if (!service_->status().frame_open.empty()) {
+      ASSERT_TRUE(Confirm("dock", "drawn").ok);
+    }
+    // A corner moves after the answer.
+    json after = Stored();
+    after["areas"][0]["outline"][1]["x"] = after["areas"][0]["outline"][1]["x"].get<double>() + 1.0;
+    ASSERT_TRUE(Replace(after).ok);
+    after = Stored();
+    ASSERT_TRUE(service_->status().mowing_allowed);
+    ASSERT_TRUE(Replace(before).ok);
+    // The lawn is open again; the station lies where the stored one does.
+    ASSERT_EQ(service_->status().frame_open, (std::vector<std::string>{"lawn"})) << answer;
+    const json list = service_->Call("map.backup.list", json::object())->result["backups"];
+    ASSERT_FALSE(list.empty());
+    const RpcOutcome back = *service_->Call(
+        "map.backup.restore",
+        json{{"id", list[0]["id"]}, {"expected_sha256", mowbite_map::Sha256Hex(service_->map_text())}});
+    ASSERT_TRUE(back.ok) << back.message;
+    EXPECT_EQ(Stored(), after) << answer;
+    EXPECT_TRUE(service_->status().mowing_allowed);
+    EXPECT_EQ(Confirm("lawn", "driven").data["reason"], "NOT_OPEN");
+    ASSERT_TRUE(Replace(before).ok);
+  }
+}
+
+// The same from a phone, also with a corner changed since; a map that lost the field but lies as before stays open
+// (ReplacingTheMapSettlesNothing).
+TEST_F(OpenFrame, ACopyFromAfterTheAnswerStaysSettled) {
+  const json before = Stored();
+  ASSERT_TRUE(Confirm("lawn", "driven").ok);
+  ASSERT_TRUE(Confirm("dock", "driven").ok);
+  json after = Stored();
+  after["areas"][0]["outline"][1]["x"] = after["areas"][0]["outline"][1]["x"].get<double>() + 1.0;
+  ASSERT_TRUE(Replace(before).ok);
+  ASSERT_EQ(service_->status().frame_open.size(), 2u);
+  ASSERT_TRUE(Replace(after).ok);
+  EXPECT_TRUE(service_->status().frame_open.empty());
+  EXPECT_EQ(Stored()["areas"][0]["outline"], after["areas"][0]["outline"]);
+  EXPECT_EQ(Stored()["docking_stations"][0]["position"], after["docking_stations"][0]["position"]);
+}
+
 TEST_F(OpenFrame, ARecordingSettlesOnlyItsOwnPart) {
   ASSERT_TRUE(service_->AddArea("mow", "new", {{0, 0}, {5, 0}, {5, 5}}).ok);
   EXPECT_EQ(service_->status().frame_open.size(), 2u);
