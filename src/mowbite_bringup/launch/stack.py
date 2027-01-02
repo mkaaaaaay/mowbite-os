@@ -30,6 +30,9 @@ import migrate  # noqa: E402
 # until the next start by hand. A run of STABLE_AFTER s counts the crashes from 0 again.
 CONTAINER_RESTARTS = 3
 RESTART_DELAY = 2.0
+# A process of its own beside the stack never stays down: after those restarts it starts again every so many s. What
+# made it crash may pass, and without the camera behind no mower that needs it docks.
+LATER_DELAY = 300.0
 # A driver starts again at once: until the new one runs, the board keeps the last setpoint for its own timeout.
 DRIVER_RESTART_DELAY = 0.1
 STABLE_AFTER = 600.0
@@ -449,7 +452,7 @@ def take_watch_note(path, logger):
 # ended while leave() holds wanted the whole launch to end: no restart and no note, the launch shuts down.
 # With note_beside the restart does not wait until the note is on the disk: the node then starts before its own note.
 def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note=None, clock=time.monotonic,
-               leave=None, delay=RESTART_DELAY, note_beside=False):
+               leave=None, delay=RESTART_DELAY, note_beside=False, later=None):
     # A start by hand begins without restarts.
     remove(note, logger)
     remove(watch_note, logger)
@@ -481,14 +484,19 @@ def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note
         now = clock()
         if now - began >= STABLE_AFTER:
             crashes = 0
-        down = crashes >= restarts
+        spent = crashes >= restarts
+        down = spent and later is None
+        wait = later if spent else delay
         why = f" (the watch: {stalled['node']} gave no sign)" if stalled else ""
         if down:
             logger.error(f"{label} ended with exit code {event.returncode}{why} after {restarts} restarts and stays "
                          "down until the next start")
+        elif spent:
+            logger.error(f"{label} ended with exit code {event.returncode}{why} after {crashes} restarts: started "
+                         f"again in {wait:g} s")
         else:
             logger.warning(f"{label} ended with exit code {event.returncode}{why}: started again in "
-                           f"{delay:g} s (restart {crashes + 1} of {restarts})")
+                           f"{wait:g} s (restart {crashes + 1} of {restarts})")
         if note:
             # mono is the end on `clock`: a reader compares it with its own CLOCK_MONOTONIC, t may jump.
             content = {"name": label, "exit_code": event.returncode, "restart": crashes if down else crashes + 1,
@@ -500,13 +508,13 @@ def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note
                 write(content)
         if down:
             return None
-        return [TimerAction(period=delay, actions=start(number + 1, crashes + 1))]
+        return [TimerAction(period=wait, actions=start(number + 1, crashes + 1))]
     return start(0, 0)
 
 
 # A process of its own beside the stack, e.g. one that loads a library which may crash: make(prefix) builds its action
 # with that command prefix (None without limits), which sets nice and the CPUs before the first thread starts. Restarts
-# as the container, with <name>_exit.json in data_dir.
+# as the container, then every LATER_DELAY s, with <name>_exit.json in data_dir.
 def own_process(make, name, data_dir, logger, restarts=CONTAINER_RESTARTS, oom_score_adj="", nice=None, cpus=None):
     prefix = []
     if cpus:
@@ -514,7 +522,7 @@ def own_process(make, name, data_dir, logger, restarts=CONTAINER_RESTARTS, oom_s
     if nice is not None:
         prefix += ["nice", "-n", str(int(nice))]
     return restarting(lambda start: make(" ".join(prefix) or None), os.path.join(data_dir, f"{name}_exit.json"),
-                      name, logger, restarts, oom_score_adj)
+                      name, logger, restarts, oom_score_adj, delay=RESTART_DELAY, later=LATER_DELAY)
 
 
 # mowbite_camera in a process of its own: camera.list, camera.stream and camera.unlock for the cameras the platform

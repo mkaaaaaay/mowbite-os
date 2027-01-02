@@ -16,6 +16,7 @@ import pytest
 import yaml
 from launch import LaunchContext, LaunchDescription, LaunchService
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, RegisterEventHandler, Shutdown
+from launch.event_handlers import OnProcessExit
 from launch.utilities import perform_substitutions
 from launch_ros.actions import ComposableNodeContainer
 
@@ -97,24 +98,35 @@ sys.exit(3)
 """
 
 
-def test_the_process_restarts_three_times_with_its_limits(tmp_path, monkeypatch):
+def test_the_process_restarts_with_its_limits_and_never_stays_down(tmp_path, monkeypatch):
     monkeypatch.setattr(stack, "RESTART_DELAY", 0.1)
+    monkeypatch.setattr(stack, "LATER_DELAY", 1.5)
     runs = tmp_path / "runs"
     script = tmp_path / "probe.py"
     script.write_text(PROBE)
     actions = stack.own_process(
         lambda prefix: ExecuteProcess(cmd=[sys.executable, str(script), str(runs)], prefix=prefix),
         "vision", str(tmp_path), LOGGER, oom_score_adj=1000, nice=10, cpus="0")
+    ends = []
+
+    def ended(event, context):
+        ends.append(time.monotonic())
+        return [Shutdown(reason="enough")] if len(ends) == 6 else None
     service = LaunchService()
-    service.include_launch_description(LaunchDescription(actions))
+    service.include_launch_description(LaunchDescription([
+        RegisterEventHandler(OnProcessExit(on_exit=ended)), *actions]))
     before = time.monotonic()
     assert service.run() == 0
     lines = runs.read_text().splitlines()
-    assert len(lines) == 4
+    assert len(lines) == 6
+    # Three restarts at once, then with the long pause.
+    gaps = [b - a for a, b in zip(ends, ends[1:])]
+    assert max(gaps[:3]) < 1.5 <= min(gaps[3:])
     for line in lines:
         assert line == "{'nice': 10, 'cpus': [0], 'oom': 1000}"
     note = json.loads((tmp_path / "vision_exit.json").read_text())
-    assert (note["exit_code"], note["restart"], note["max_restarts"], note["down"]) == (3, 3, 3, True)
+    assert (note["exit_code"], note["max_restarts"], note["down"]) == (3, 3, False)
+    assert note["restart"] > 3
     # The end on the monotonic clock, for readers that compare it with their own.
     assert before < note["mono"] <= time.monotonic()
 
