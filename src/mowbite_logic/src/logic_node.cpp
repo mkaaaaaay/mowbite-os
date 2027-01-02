@@ -520,14 +520,14 @@ void LogicNode::OnCommandRpc(const mowbite_msgs::msg::RpcRequest& request, const
   }
   const bool away = request.remote || LogicCore::FromAway(command.name, params);
   CommandOutcome outcome;
-  // From away STOP pressed meanwhile wins: the driver refuses the release.
-  uint32_t latch_count = 0;
+  std::optional<uint32_t> latch_count;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const Reason problem = NodeProblemLocked(command.name);
     outcome = away ? core_.Call<&LogicCore::RemoteCommand>(command.name, params, problem)
                    : core_.Call<&LogicCore::Command>(command.name, params, problem);
-    if (request.remote) latch_count = latch_count_;
+    latch_count = ReleaseCount(request.marked ? std::optional(request.latch_count) : std::nullopt, latch_count_,
+                               request.remote);
     AddManualLimits(command.name, &outcome);
   }
   const std::string client = outcome.invalid.empty() && params.is_object() ? params.value("client", "") : "";
@@ -643,13 +643,15 @@ void LogicNode::OnMowerButton(Button button, Press press) {
 
 // S2 answers once the driver answered; the RPCs waiting (rpc_id: the one of emergency.reset, empty for the action and
 // STOP) get the outcome after that, a refusal goes to the app as EMERGENCY_RESET_REFUSED as well. latch_count of a STOP
-// gesture lets the driver refuse when another reason latched since, 0 releases without that check.
-void LogicNode::ReleaseEmergency(const std::string& rpc_id, uint32_t latch_count, const std::string& reason) {
+// gesture or ReleaseCount lets the driver refuse when another reason latched since, 0 releases without that check.
+void LogicNode::ReleaseEmergency(const std::string& rpc_id, std::optional<uint32_t> latch_count,
+                                 const std::string& reason) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!rpc_id.empty()) {
     if (release_rpc_ids_.empty()) release_seq_ = core_.View().LastReleaseOutcome().seq;
     release_rpc_ids_.push_back(rpc_id);
   }
+  if (!latch_count) return RefuseReleaseLocked(Reason("LATCH_CHANGED", "Another reason latched since the mark"));
   // Without S2 nothing is released, and the restart hold stays.
   if (!emergency_client_->service_is_ready()) {
     RCLCPP_ERROR(get_logger(), "safety/release_emergency is not available, emergency stays");
@@ -676,7 +678,7 @@ void LogicNode::ReleaseEmergency(const std::string& rpc_id, uint32_t latch_count
   auto request = std::make_shared<mowbite_msgs::srv::SetEmergency::Request>();
   request->latch = false;
   request->reason = reason;
-  request->latch_count = latch_count;
+  request->latch_count = *latch_count;
   // A second reset while one is pending replaces it; only the newest answer counts, for all that wait.
   if (release_sent_) emergency_client_->remove_pending_request(release_request_id_);
   release_sent_ = MonotonicSeconds();
@@ -1501,7 +1503,7 @@ void LogicNode::OnStateTimer() {
   std::lock_guard<std::mutex> lock(mutex_);
   const RobotStateData state = core_.View().RobotState();
   sent_state_ = KeyOf(state);
-  robot_state_pub_->publish(ToMessage(state));
+  robot_state_pub_->publish(ToMessage(state, latch_count_));
 }
 
 void LogicNode::OnRpcRequest(const mowbite_msgs::msg::RpcRequest& request) {
@@ -1994,7 +1996,7 @@ void LogicNode::PublishStateIfChangedLocked() {
   const RobotStateData state = core_.View().RobotState();
   if (sent_state_ == KeyOf(state)) return;
   sent_state_ = KeyOf(state);
-  robot_state_pub_->publish(ToMessage(state));
+  robot_state_pub_->publish(ToMessage(state, latch_count_));
 }
 
 // Called with the mutex held.

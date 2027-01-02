@@ -67,6 +67,8 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
   s.emergency_home_only = true;
   s.rear_watch = "watching";
   s.standby = "resting";
+  s.mark = "a-1";
+  s.latch_count = 7;
   s.starting = true;
   s.is_charging = true;
   s.x = 1.5;
@@ -78,7 +80,7 @@ TEST(RobotState, FieldsInTheOrderOfTheAppWithSwitchesAsNumbers) {
             R"("task_count":-1,"pause_reason":"","pause_kind":"","waiting":null,"announced":null,"starting":1,)"
             R"("emergency":0,)"
             R"("emergency_reason":4,"emergency_home_only":1,"is_charging":1,"rain_detected":0,"hardware":0,)"
-            R"("blade_running":1,"rear_watch":"watching","standby":"resting","waking_for":null,)"
+            R"("blade_running":1,"rear_watch":"watching","standby":"resting","waking_for":null,"mark":"a-1",)"
             R"("pose":{"x":1.5,"y":0.0,"heading":0.0,)"
             R"("pos_accuracy":0.0,"heading_accuracy":0.0,"heading_valid":1}})");
   s.waking_for = "docking.start";

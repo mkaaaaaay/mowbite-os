@@ -201,6 +201,7 @@ RobotStateView View(const msg::RobotState& m) {
   if (!m.rear_watch.empty()) v.rear_watch = m.rear_watch;
   if (!m.standby.empty()) v.standby = m.standby;
   v.waking_for = m.waking_for;
+  v.latch_count = m.latch_count;
   v.is_charging = m.is_charging;
   v.rain_detected = m.rain_detected;
   v.blade_running = m.blade_running;
@@ -723,6 +724,8 @@ class BridgeNode : public rclcpp::Node {
       m.client = std::move(r.client);
       m.account = std::move(r.account);
       m.remote = r.remote;
+      m.marked = r.latch_count.has_value();
+      m.latch_count = r.latch_count.value_or(0);
       request_pub_->publish(m);
     }
     if (out.host_route) {

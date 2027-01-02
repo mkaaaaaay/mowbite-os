@@ -33,7 +33,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS data_schema.json)
 add_library(mowbite_bridge_core STATIC src/text.cpp src/json_rpc.cpp src/method_table.cpp src/app_json.cpp
   src/param_table.cpp src/event_builder.cpp src/warn_log.cpp src/bridge_core.cpp src/event_log.cpp src/track.cpp
   src/pose_window.cpp src/health.cpp src/system_stats.cpp src/compat.cpp src/rpc_outcome.cpp src/inbox.cpp
-  src/shock.cpp src/live.cpp)
+  src/shock.cpp src/live.cpp src/marks.cpp)
 target_include_directories(mowbite_bridge_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -69,7 +69,7 @@ if(BUILD_TESTING)
     test/test_param_table.cpp test/test_warn_log.cpp test/test_bridge_core.cpp test/test_bridge_fuzz.cpp
     test/test_pose_window.cpp test/test_event_log.cpp test/test_track.cpp test/test_health.cpp
     test/test_system_stats.cpp test/test_compat.cpp test/test_inbox.cpp test/test_shock.cpp test/test_live.cpp
-    TIMEOUT 300)
+    test/test_marks.cpp TIMEOUT 300)
   target_link_libraries(mowbite_bridge_test mowbite_bridge_core)
 endif()
 

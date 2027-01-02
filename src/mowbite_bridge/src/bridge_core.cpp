@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <utility>
 
 #include "mowbite_api/catalog.h"
 #include "mowbite_bridge/compat.h"
@@ -30,7 +32,7 @@ constexpr std::size_t kMaxDataDepth = 64;
 // would only bloat rpc.methods and METHODS_CHANGED.
 constexpr std::size_t kMaxHostMethods = 64;
 constexpr std::size_t kMaxMethodBytes = 64;
-constexpr double kNulLogPeriodS = 60;
+constexpr double kRareLinePeriodS = 60;
 // s from the answer at rest to the emergency of that stop: one for the start (mowbite_safety), the rest for its way.
 constexpr double kLateLatchS = 3;
 // A stop is {"client": "<id>"} with an id of 64 bytes at most.
@@ -133,7 +135,10 @@ void MqttVersion::OnConnected() {
 }
 
 BridgeCore::BridgeCore(BridgeConfig config)
-    : config_(std::move(config)), params_(config_.params_json), tag_(RandomId(8) + "/") {
+    : config_(std::move(config)),
+      marks_(config_.run),
+      params_(config_.params_json),
+      tag_(RandomId(8) + "/") {
   local_["rpc.ping"] = [this](const Json&) {
     out_.app_seen = true;
     return Json("pong");
@@ -262,13 +267,8 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
     if (topic == "action") {
       // A NUL byte breaks the ROS publisher for good; no action id has one.
       if (payload.find('\0') != std::string_view::npos) {
-        // One line a minute at most, with the count: a flood would push the real warnings out of logs.recent.
-        ++nul_actions_;
-        const double now = Now();
-        if (!nul_logged_ || now - *nul_logged_ >= kNulLogPeriodS) {
-          Log(kLogWarn, "Bridge: " + std::to_string(nul_actions_) + " action(s) with a NUL byte dropped");
-          nul_actions_ = 0;
-          nul_logged_ = now;
+        if (const std::size_t dropped = nul_actions_.Due(Now())) {
+          Log(kLogWarn, "Bridge: " + std::to_string(dropped) + " action(s) with a NUL byte dropped");
         }
       } else if (auto own = OwnAction(CleanUtf8(payload), config_.openmower_names)) {
         out_.actions.push_back(std::move(*own));
@@ -289,13 +289,9 @@ void BridgeCore::OnMqtt(const std::string& topic, std::string_view payload, bool
     } else if (topic == kStopTopic) {
       // Any text stops; only one with a valid client id gets an answer.
       if (open_stops_ >= kMaxOpenStops) {
-        ++dropped_stops_;
-        const double now = Now();
-        if (!stops_logged_ || now - *stops_logged_ >= kNulLogPeriodS) {
-          Log(kLogWarn, "Bridge: " + std::to_string(dropped_stops_) + " stop(s) dropped, " +
-                            std::to_string(kMaxOpenStops) + " wait for mowbite_safety");
-          dropped_stops_ = 0;
-          stops_logged_ = now;
+        if (const std::size_t dropped = dropped_stops_.Due(Now())) {
+          Log(kLogWarn, "Bridge: " + std::to_string(dropped) + " stop(s) dropped, " + std::to_string(kMaxOpenStops) +
+                            " wait for mowbite_safety");
         }
         return;
       }
@@ -525,11 +521,14 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
       }
       const bool open =
           !call.id.is_null() || to.topic != kResponseTopic || call.method.rfind("notify.", 0) == 0;
+      Json params = OwnParams(call.method, call.params);
+      std::optional<uint32_t> latch_count;
+      if (!MarkHolds(call, to, &params, &latch_count)) return;
       const std::string id = open ? Open(call.id, call.method, to) : "";
-      const Json params = OwnParams(call.method, call.params);
       // An empty list is JSON-RPC by position without arguments: no params for the node, as the app sends such calls.
       const bool none = params.is_null() || (params.is_array() && params.empty());
-      out_.requests.push_back({call.method, none ? "" : params.dump(), id, to.client, to.account, to.remote});
+      out_.requests.push_back(
+          {call.method, none ? "" : params.dump(), id, to.client, to.account, to.remote, latch_count});
       return;
     }
     case Route::kHost:
@@ -546,6 +545,38 @@ void BridgeCore::Answer(const RpcCall& call, const Reply& to) {
   }
 }
 
+bool BridgeCore::MarkHolds(const RpcCall& call, const Reply& to, Json* params, std::optional<uint32_t>* latch_count) {
+  if (!mowbite_api::TakesMark(call.method) || !params->is_object() || !params->contains("mark")) return true;
+  const Json mark = (*params)["mark"];
+  params->erase("mark");
+  if (!mark.is_string()) {
+    SendReply(to, ErrorReply(call.id, kInvalidParams, "mark is not a text", Json{{"field", "mark"}}));
+    return false;
+  }
+  const double now = Now();
+  const Marks::Reading reading = marks_.Read(mark.get_ref<const std::string&>(), now);
+  if (reading.verdict == Marks::Verdict::kGood) {
+    *latch_count = reading.latch_count;
+    return true;
+  }
+  Json fields = {{"cause", "restart"}, {"limit_s", kMarkMaxAgeS}};
+  std::string why = " came too late: its mark is not of this run";
+  if (reading.verdict == Marks::Verdict::kAge) {
+    const double age = std::round(reading.age_s * 10) / 10;
+    fields["cause"] = "age";
+    fields["age_s"] = age;
+    char text[64];
+    std::snprintf(text, sizeof(text), " came too late: its mark is %.1f s old", age);
+    why = text;
+  }
+  if (const std::size_t refused = late_commands_.Due(now)) {
+    Log(kLogWarn, "Bridge: " + call.method + why + ", not carried out (" + std::to_string(refused) +
+                      " since the last line)");
+  }
+  SendReply(to, RefuseRequest(call.id, "COMMAND_LATE", call.method + why, std::move(fields)));
+  return false;
+}
+
 std::string BridgeCore::RefuseRequest(const Json& id, const std::string& reason, const std::string& message,
                                       Json fields) {
   Json extra = {{"state", state_}, {"sub_state", sub_state_}};
@@ -556,7 +587,9 @@ std::string BridgeCore::RefuseRequest(const Json& id, const std::string& reason,
 void BridgeCore::OnRobotState(const RobotStateView& state) {
   state_ = state.current_state;
   sub_state_ = state.current_sub_state;
-  Guard("robot state", [&] { Send("robot_state/json", RobotStateText(state), false); });
+  RobotStateView marked = state;
+  marked.mark = marks_.Give(Now(), state.latch_count);
+  Guard("robot state", [&] { Send("robot_state/json", RobotStateText(marked), false); });
 }
 
 void BridgeCore::OnReasonChange(uint32_t before, uint32_t after, double t) {
@@ -886,6 +919,13 @@ void BridgeCore::Event(const Json& event) {
 
 void BridgeCore::Log(int level, std::string text) {
   out_.logs.push_back({level, std::move(text)});
+}
+
+std::size_t BridgeCore::RareLine::Due(double now) {
+  ++count;
+  if (told && now - *told < kRareLinePeriodS) return 0;
+  told = now;
+  return std::exchange(count, 0);
 }
 
 double BridgeCore::Now() const {

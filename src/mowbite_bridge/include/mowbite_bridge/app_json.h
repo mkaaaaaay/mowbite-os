@@ -68,6 +68,9 @@ struct RobotStateView {
   std::string standby = "awake";
   // Empty without one.
   std::string waking_for;
+  // Given by the bridge (marks.h), which keeps latch_count with it; latch_count itself is not in the text.
+  std::string mark;
+  uint32_t latch_count = 0;
   bool is_charging = false;
   bool rain_detected = false;
   bool hardware = false;

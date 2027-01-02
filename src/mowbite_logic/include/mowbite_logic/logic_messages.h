@@ -46,7 +46,7 @@ LegEnd ToLegEnd(uint8_t reason);
 std::string FollowerCode(uint8_t reason);
 HardwareSnapshot::Motor ToMotor(const mowbite_msgs::msg::MotorState& m);
 PoseSnapshot ToPose(const mowbite_msgs::msg::RobotPose& msg);
-mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state);
+mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state, uint32_t latch_count);
 
 }  // namespace mowbite_logic
 

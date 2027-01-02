@@ -59,6 +59,15 @@ Field Client() {
   return field;
 }
 
+// Of a command of TakesMark.
+Field Mark() {
+  return Text("mark",
+              "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of "
+              "an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always "
+              "counts",
+              false);
+}
+
 // state and sub_state as robot_state has them right after the command, then the fields of the command.
 std::vector<Field> Answer(std::vector<Field> fields = {}, std::vector<std::string> states = {}) {
   std::vector<Field> out = {
@@ -88,6 +97,7 @@ Field Waking() {
 Command Logic(std::string name, std::string text, std::vector<Field> params, std::vector<Field> result,
               std::string refused, std::vector<CommandAction> actions, std::string offered = "") {
   params.insert(params.begin(), Client());
+  if (TakesMark(name)) params.push_back(Mark());
   return {std::move(name), std::move(text), std::move(params), std::move(result), std::move(refused),
           std::move(actions), std::move(offered)};
 }
@@ -1077,6 +1087,9 @@ const std::vector<Field>& RobotState() {
                     "before api 159. Any command, key, stop, emergency or hold drops it for good; where it cannot run "
                     "in the end, its refusal comes as an event (MOWING_REFUSED, DRIVE_REFUSED), as with STANDBY",
                     true, AnnouncedCommands())),
+      Text("mark",
+           "Another one with every message, opaque: the commands with mark in their params give the last one back. "
+           "Missing before api 160"),
       {"pose",
        Type::kObject,
        "",
@@ -1774,7 +1787,7 @@ const std::vector<Method>& Methods() {
       {"calibration.start", "mowbite_logic",
        "Starts the calibration drive; a refusal is -32600 with the data of a refused command (event "
        "CALIBRATION_REFUSED, its reason and fields, state, sub_state, event_id), -32602 for params that do not fit",
-       Open(Object("params", "None, or who sends it; other keys are ignored", {Client()}, false)),
+       Open(Object("params", "None, or who sends it and mark; other keys are ignored", {Client(), Mark()}, false)),
        Object("result", "The drive began", {Text("state", "Always CALIBRATING", true, {"CALIBRATING"})}),
        "while the calibration program runs"},
       {"calibration.abort", "mowbite_logic", "Stops the calibration drive where the mower is", NoParams(),
@@ -1898,14 +1911,15 @@ const std::vector<Method>& Methods() {
        "SETUP_STEP follows when it ends",
        Object("params", "The step",
               {SetupStep(), SetupVersion(),
-               List("confirm", "The points of confirm[] of the step the user confirmed", Type::kString, false)}),
+               List("confirm", "The points of confirm[] of the step the user confirmed", Type::kString, false),
+               Mark()}),
        SetupAnswer(), kSetupOffered},
       {"setup.answer", "mowbite_setup",
        "Gives the inputs of a step: a choice, a number, the answer to a question, the delays of a step inputs_assign "
        "that is ok. What lets wheels or the blade turn again (wheel, yes to go_on) counts only from the client that "
        "sent setup.start (NOT_STARTER)",
        Object("params", "The answer",
-              {SetupStep(), SetupVersion(), Object("values", "Values by name of inputs[] of the step")}),
+              {SetupStep(), SetupVersion(), Object("values", "Values by name of inputs[] of the step"), Mark()}),
        SetupAnswer(), kSetupOffered},
       {"setup.skip", "mowbite_setup",
        "Skips a step that is skippable; it can be done later all the same. A skipped check never opens the lock of "
@@ -3124,6 +3138,13 @@ bool HomeOnly(const std::string& method) {
       "host.wifi_set",     "manual_mowing.alive", "manual_mowing.blade_on", "manual_mowing.start",
       "setup.answer",      "setup.keep",          "setup.platform.set",     "setup.ports.listen",
       "setup.reset",       "setup.skip",          "setup.start",            "undocking.start"};
+  return methods.count(method) != 0;
+}
+
+bool TakesMark(const std::string& method) {
+  static const std::set<std::string> methods = {
+      "calibration.start", "docking.start", "docking.test", "emergency.reset", "manual_mowing.blade_on",
+      "mowing.continue",   "mowing.start",  "setup.answer", "setup.start",     "undocking.start"};
   return methods.count(method) != 0;
 }
 

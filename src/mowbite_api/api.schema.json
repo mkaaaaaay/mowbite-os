@@ -1504,11 +1504,15 @@
       ]
     },
     "calibration.start.params": {
-      "description": "The params of calibration.start: None, or who sends it; other keys are ignored",
+      "description": "The params of calibration.start: None, or who sends it and mark; other keys are ignored",
       "properties": {
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
           "type": "string"
         }
       },
@@ -2021,6 +2025,10 @@
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
           "type": "string"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
+          "type": "string"
         }
       },
       "required": [],
@@ -2065,6 +2073,10 @@
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
           "type": "string"
         },
         "runs": {
@@ -2172,6 +2184,10 @@
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
           "type": "string"
         }
       },
@@ -16412,6 +16428,10 @@
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
           "type": "string"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
+          "type": "string"
         }
       },
       "required": [],
@@ -16945,6 +16965,10 @@
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
           "type": "string"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
+          "type": "string"
         }
       },
       "required": [],
@@ -17252,6 +17276,10 @@
         "client": {
           "description": "Who sent the command (app, ha), for the log and the events of its step",
           "pattern": "^[a-z][a-z0-9_-]{0,15}$",
+          "type": "string"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
           "type": "string"
         },
         "restart": {
@@ -20706,6 +20734,10 @@
           },
           "type": "array"
         },
+        "mark": {
+          "description": "Another one with every message, opaque: the commands with mark in their params give the last one back. Missing before api 160",
+          "type": "string"
+        },
         "pause_kind": {
           "description": "With pause_reason OBSTACLE the kind that held it (PERSON, ANIMAL, OBJECT, UNKNOWN), otherwise empty",
           "type": "string"
@@ -20912,6 +20944,7 @@
         "rear_watch",
         "standby",
         "waking_for",
+        "mark",
         "pose"
       ],
       "type": "object"
@@ -22944,6 +22977,10 @@
       "additionalProperties": false,
       "description": "The params of setup.answer: The answer",
       "properties": {
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
+          "type": "string"
+        },
         "step": {
           "description": "id of the step",
           "type": "string"
@@ -23842,6 +23879,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
+          "type": "string"
         },
         "step": {
           "description": "id of the step",
@@ -26213,6 +26254,10 @@
         "hold_s": {
           "description": "How long it is held afterwards, 60 to 1800",
           "type": "integer"
+        },
+        "mark": {
+          "description": "mark of the robot_state received last when the user asked, sent again unchanged: older than 10 s or of an earlier run the command is refused with COMMAND_LATE and nothing happens. Without it, it always counts",
+          "type": "string"
         },
         "owner": {
           "description": "Who holds the mower afterwards, 1 to 32 bytes as at system.hold",
@@ -37532,11 +37577,11 @@
       "type": "object"
     }
   },
-  "$id": "urn:mowbite-os:api:159",
+  "$id": "urn:mowbite-os:api:160",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "robot_state, actions, events and RPC methods of MowBite OS over MQTT, as system.api gives them; made from the code, objects sorted by key. x-reasons has severity, resume and class (cause: it explains the event, symptom: it only names the outcome) of every reason by event (COMMAND_REFUSED and REQUEST_REFUSED only in refusals; when: another rating for these field values; texts: name, help and fix by language; an enum field may carry the same by value as x-texts), x-emergency-bits the bits of emergency with their class, x-commands the commands with params, result, the event of their refusal and the actions that do the same (id: the own id, in actions/json and on action without openmower_names; action: the id with openmower_names; action takes both in either mode), x-methods every RPC method of the OS with its node (planner.* are the planner's, sim.* only in the simulation) and home_only, true where rpc/remote/<client>/request refuses it, x-sensors the sensors by id and key (an id with openmower_names has the key of its own id), x-topics the topic filters a signed-in client may read once the login is armed, x-settings the settings of params.set with the ranges of the OS (in params/json and the answer of params.set under /mower_logic with openmower_names, else under /logic), x-geometry the keys of robot.geometry, x-schedule-log the words of schedule.log with what detail and more hold (null: always null), x-setup the setup program. x-api counts every change, x-api-break only the breaks: a method, field, event, reason or topic gone or renamed, a type or meaning changed, a parameter newly required, fewer values taken in a request, an event a client waits for no longer sent. All else only adds; a client goes with every x-api of its x-api-break from the one it needs on.",
   "title": "MowBite OS app interface",
-  "x-api": 159,
+  "x-api": 160,
   "x-api-break": 1,
   "x-commands": {
     "docking.abort": {
@@ -42513,19 +42558,19 @@
       },
       "LATCH_CHANGED": {
         "class": "cause",
-        "description": "Another reason latched after STOP was pressed: the driver kept the emergency",
+        "description": "Another reason latched after STOP was pressed or after the robot_state whose mark emergency.reset gave: the emergency stays",
         "fields": {},
         "resume": "user",
         "severity": "warning",
         "texts": {
           "de": {
             "fix": "Prüfe den Mäher und löse den Notaus noch einmal.",
-            "help": "Nach dem Drücken von STOP kam ein neuer Notaus-Grund dazu, der Notaus bleibt.",
+            "help": "Inzwischen kam ein neuer Notaus-Grund dazu, der Notaus bleibt.",
             "name": "Neuer Notaus-Grund"
           },
           "en": {
             "fix": "Check the mower and release again.",
-            "help": "Another emergency reason came up after STOP was pressed, the emergency stays.",
+            "help": "Another emergency reason came up in the meantime, the emergency stays.",
             "name": "New emergency reason"
           }
         }
@@ -45941,6 +45986,29 @@
         "fields": {},
         "resume": "user",
         "severity": "info"
+      },
+      "COMMAND_LATE": {
+        "class": "cause",
+        "description": "The command came too late, by the mark of robot_state it gave back: it was not carried out",
+        "fields": {
+          "age_s": "s",
+          "cause": "",
+          "limit_s": "s"
+        },
+        "resume": "user",
+        "severity": "info",
+        "texts": {
+          "de": {
+            "fix": "Versuch es noch einmal.",
+            "help": "Der Befehl kam zu spät beim Mäher an und wurde nicht ausgeführt.",
+            "name": "Zu spät angekommen"
+          },
+          "en": {
+            "fix": "Try again.",
+            "help": "The command reached the mower too late and was not carried out.",
+            "name": "Arrived too late"
+          }
+        }
       },
       "CORRELATION_DATA": {
         "class": "cause",

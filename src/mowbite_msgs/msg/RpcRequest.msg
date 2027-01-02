@@ -11,3 +11,6 @@ string client
 string account
 # It came from away (rpc/remote/<client>/request).
 bool remote
+# It gave back the mark of a robot_state/json: latch_count is the one of that state, else 0.
+bool marked
+uint32 latch_count

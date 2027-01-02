@@ -694,6 +694,23 @@ TEST(LogicCommands, StillActiveOnlyAfterTheWholeWait) {
   EXPECT_TRUE(core.TakeEvents().empty());
 }
 
+// emergency.reset with a mark releases only what was latched in the state the user saw; without one as before: at home
+// whatever is latched, from away what is latched as the call comes.
+TEST(LogicCommands, AReleaseOfWhatTheClientSaw) {
+  EXPECT_EQ(ReleaseCount(3, 3, false), 3u);
+  EXPECT_EQ(ReleaseCount(3, 3, true), 3u);
+  EXPECT_EQ(ReleaseCount(3, 4, false), std::nullopt);
+  EXPECT_EQ(ReleaseCount(3, 4, true), std::nullopt);
+  // The state was without an emergency: 0 to the driver would release any.
+  EXPECT_EQ(ReleaseCount(0, 1, false), std::nullopt);
+  // The driver started again and counts anew.
+  EXPECT_EQ(ReleaseCount(3, 0, false), std::nullopt);
+  // A driver that does not count.
+  EXPECT_EQ(ReleaseCount(0, 0, false), 0u);
+  EXPECT_EQ(ReleaseCount(std::nullopt, 4, false), 0u);
+  EXPECT_EQ(ReleaseCount(std::nullopt, 4, true), 4u);
+}
+
 // The end of the emergency ends the wait for it: no STILL_ACTIVE once kReleaseSourceS passed.
 TEST(LogicCommands, ReleaseEndsTheWaitForTheAnswer) {
   TestCore core = Idle();

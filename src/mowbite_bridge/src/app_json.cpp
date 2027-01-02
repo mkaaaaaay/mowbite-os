@@ -83,6 +83,7 @@ std::string RobotStateText(const RobotStateView& s) {
                    {"rear_watch", s.rear_watch},
                    {"standby", s.standby},
                    {"waking_for", s.waking_for.empty() ? Json() : Json(s.waking_for)},
+                   {"mark", s.mark},
                    {"pose",
                     {{"x", s.x},
                      {"y", s.y},

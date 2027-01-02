@@ -1,12 +1,18 @@
 #ifndef MOWBITE_LOGIC_RELEASE_PART_H
 #define MOWBITE_LOGIC_RELEASE_PART_H
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
 #include "mowbite_logic/core_access.h"
 
 namespace mowbite_logic {
+
+// The latch_count emergency.reset gives the driver, which keeps the emergency once another reason latched since; 0
+// releases without that check. seen: that of the robot_state the client gave back, unset without a mark. Unset:
+// refused, another reason latched since that state.
+std::optional<uint32_t> ReleaseCount(std::optional<uint32_t> seen, uint32_t now, bool away);
 
 // The release of the emergency by emergency.reset or STOP: the request, the answer of the safety node and the outcome.
 // emergency.reset or STOP asked the safety node: the end of the emergency carries the source (rpc with its client,

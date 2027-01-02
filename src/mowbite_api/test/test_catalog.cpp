@@ -762,6 +762,29 @@ TEST(Catalog, EveryMethodSaysWhetherItGoesFromAway) {
   EXPECT_EQ(open.size() + closed, methods.size());
 }
 
+// Every command that sets wheels or blade going or releases the emergency takes the mark of robot_state, nothing else:
+// above all nothing that stops, pauses or ends something.
+TEST(Catalog, OnlyWhatSetsSomethingGoingTakesAMark) {
+  const std::set<std::string> marked = {"calibration.start", "docking.start",   "docking.test", "emergency.reset",
+                                        "manual_mowing.blade_on", "mowing.continue", "mowing.start", "setup.answer",
+                                        "setup.start",       "undocking.start"};
+  const auto has = [](const std::vector<Field>& fields) {
+    return std::any_of(fields.begin(), fields.end(), [](const Field& f) { return f.name == "mark" && !f.required; });
+  };
+  std::size_t found = 0;
+  for (const auto& command : Commands()) {
+    EXPECT_EQ(TakesMark(command.name), marked.count(command.name) != 0) << command.name;
+    EXPECT_EQ(has(command.params), TakesMark(command.name)) << command.name;
+    found += TakesMark(command.name) ? 1 : 0;
+  }
+  for (const auto& method : Methods()) {
+    EXPECT_EQ(TakesMark(method.name), marked.count(method.name) != 0) << method.name;
+    EXPECT_EQ(has(method.params.fields), TakesMark(method.name)) << method.name;
+    found += TakesMark(method.name) ? 1 : 0;
+  }
+  EXPECT_EQ(found, marked.size());
+}
+
 // Every RPC method once, each with its node; the commands are none of them.
 TEST(Catalog, MethodsSensorsSettingsAndGeometry) {
   const std::set<std::string> nodes = {"mowbite_bridge",      "mowbite_logic", "mowbite_map",   "mowbite_ntrip",

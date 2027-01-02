@@ -6,7 +6,7 @@ uint32 bits
 # Why, for the log of the driver.
 string reason
 # Release only: the latch_count of hw/status or of a STOP LONG on hw/button. The driver refuses with LATCH_CHANGED when
-# another reason latched since. 0 releases without that check (app and HA).
+# another reason latched since. 0 releases without that check (HA, an app without mark).
 uint32 latch_count
 ---
 bool success

@@ -182,9 +182,9 @@ only with fresh corrections from the expected source, otherwise `RTK_FLOAT`.
 - A release waits through a short confirmation window for the active flags to drop; if a new reason appears during that
   window, the release aborts without clearing the latch.
 - `latch_count` in `hw/status` increments with every latching reason and is never 0 once any reason has latched. A
-  release request carrying an outdated `latch_count` is rejected with `LATCH_CHANGED`. A release with `latch_count` 0
-  skips that check (used by the app and Home Assistant); a driver that leaves `latch_count` at 0 receives no automated
-  releases from setup.
+  release request carrying an outdated `latch_count` is rejected with `LATCH_CHANGED`. The app releases with the count
+  of the `robot_state` the user saw (its `mark`). A release with `latch_count` 0 skips that check (Home Assistant, a
+  client without `mark`); a driver that leaves `latch_count` at 0 receives no automated releases from setup.
 - Register any new emergency bit in `EmergencyBits()` in `mowbite_api/src/catalog.cpp` as the next bit (its bit index is
   its position in the list, paired with a description), increment the expected count in `test_catalog.cpp`, and bump
   `kApi`, since emergency bits are part of the API schema. A bit that only indicates a component went silent or timed

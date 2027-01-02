@@ -10,6 +10,8 @@ float32 gps_percentage
 bool emergency
 # Bits as in EMERGENCY events, 0 without emergency.
 uint32 emergency_reason
+# latch_count of the last hw/status: what emergency.reset releases when it gives back the mark of this state.
+uint32 latch_count
 # STOP was pressed or the mower was lifted in this emergency: released only at home, not from away.
 bool emergency_home_only
 bool is_charging

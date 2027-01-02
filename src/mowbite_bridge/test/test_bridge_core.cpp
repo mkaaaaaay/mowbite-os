@@ -1906,6 +1906,134 @@ TEST_F(Core, FromAwayWhatNeedsSomeoneAtTheMowerIsRefused) {
   EXPECT_TRUE(mowbite_api::Schema()["x-reasons"]["REQUEST_REFUSED"].contains("HOME_ONLY"));
 }
 
+namespace {
+
+// A command as the app sends it with the mark it got, on this topic.
+Outbox Marked(BridgeCore& core, const std::string& method, const Json& mark, const std::string& topic = "rpc/request") {
+  core.Take();
+  const Json request = {{"jsonrpc", "2.0"}, {"method", method}, {"id", "m"}, {"params", {{"a", 1}, {"mark", mark}}}};
+  core.OnMqtt(topic, request.dump(), false);
+  return core.Take();
+}
+
+// The error answered there, an empty object without an answer.
+Json ErrorOn(const Outbox& out, const std::string& topic = "rpc/response") {
+  const MqttMessage* answer = Find(out, topic);
+  return answer ? Json::parse(answer->payload).value("error", Json::object()) : Json::object();
+}
+
+// Gives this state to the core and returns the mark it went out with.
+std::string MarkOf(BridgeCore& core, uint32_t latch_count) {
+  core.Take();
+  RobotStateView state;
+  state.latch_count = latch_count;
+  core.OnRobotState(state);
+  const Outbox out = core.Take();
+  return Json::parse(Find(out, "robot_state/json")->payload).at("mark").get<std::string>();
+}
+
+const std::vector<std::string> kMarked = {"calibration.start", "docking.start",  "docking.test", "emergency.reset",
+                                          "manual_mowing.blade_on", "mowing.continue", "mowing.start",
+                                          "setup.answer",      "setup.start",    "undocking.start"};
+
+}  // namespace
+
+// What sets wheels or blade going or releases the emergency is refused once its mark is over 10 s old, on every way;
+// with a younger one it goes on without the mark and with the latch_count of that state.
+TEST_F(Timed, AStartThatCameTooLateIsNotCarriedOut) {
+  core_.OnRpcMethods("logic", kMarked, "");
+  for (const std::string& method : kMarked) {
+    now_ += 100;
+    const std::string mark = MarkOf(core_, 5);
+    now_ += 9.9;
+    MarkOf(core_, 6);
+    Outbox out = Marked(core_, method, mark);
+    ASSERT_EQ(out.requests.size(), 1u) << method;
+    EXPECT_EQ(out.requests[0].params, R"({"a":1})");
+    EXPECT_EQ(out.requests[0].latch_count, 5u);
+    EXPECT_TRUE(out.mqtt.empty());
+    core_.OnRpcResponse(out.requests[0].id, "{}");
+    now_ += 0.6;
+    out = Marked(core_, method, mark);
+    EXPECT_TRUE(out.requests.empty()) << method;
+    Json error = ErrorOn(out);
+    EXPECT_EQ(error["code"], kInvalidRequest);
+    Json data = error["data"];
+    EXPECT_EQ(data["event"], "REQUEST_REFUSED");
+    EXPECT_EQ(data["reason"], "COMMAND_LATE");
+    EXPECT_EQ(data["cause"], "age");
+    EXPECT_EQ(data["age_s"], 10.5);
+    EXPECT_EQ(data["limit_s"], 10);
+  }
+  // From away as well.
+  const std::string mark = MarkOf(core_, 1);
+  now_ += 11;
+  const Outbox out = Marked(core_, "mowing.start", mark, "rpc/remote/app-1/request");
+  EXPECT_TRUE(out.requests.empty());
+  EXPECT_EQ(ErrorOn(out, "rpc/remote/app-1/response")["data"]["reason"], "COMMAND_LATE");
+}
+
+// After a restart of the OS the command the client still sends again does nothing.
+TEST_F(Timed, AMarkOfAnEarlierRunIsRefused) {
+  core_.OnRpcMethods("logic", {"mowing.start"}, "");
+  BridgeCore before(BridgeConfig{"1.2.3", "{}", "", [this] { return now_; }});
+  before.Connected();
+  const std::string old = MarkOf(before, 0);
+  MarkOf(core_, 0);
+  const Outbox out = Marked(core_, "mowing.start", old);
+  EXPECT_TRUE(out.requests.empty());
+  Json data = ErrorOn(out)["data"];
+  EXPECT_EQ(data["reason"], "COMMAND_LATE");
+  EXPECT_EQ(data["cause"], "restart");
+  EXPECT_FALSE(data.contains("age_s"));
+  // A mark that is no text is a mistake of the client.
+  for (const Json& mark : {Json(5), Json(), Json::array()}) {
+    const Outbox wrong = Marked(core_, "mowing.start", mark);
+    EXPECT_TRUE(wrong.requests.empty());
+    EXPECT_EQ(ErrorOn(wrong)["code"], kInvalidParams);
+  }
+}
+
+// What stops, pauses or ends something goes at any age; a command without a mark goes as before, also without a state.
+TEST_F(Timed, StopsAndCommandsWithoutAMarkGoAtAnyAge) {
+  const std::vector<std::string> ends = {"mowing.pause",       "mowing.abort",      "docking.abort",
+                                         "undocking.abort",    "calibration.abort", "manual_mowing.stop",
+                                         "manual_mowing.blade_off", "setup.abort",  "recording.exit"};
+  core_.OnRpcMethods("logic", ends, "");
+  core_.OnRpcMethods("other", kMarked, "");
+  const std::string mark = MarkOf(core_, 1);
+  now_ += 1000;
+  for (const std::string& method : ends) {
+    const Outbox out = Marked(core_, method, mark);
+    ASSERT_EQ(out.requests.size(), 1u) << method;
+    EXPECT_FALSE(out.requests[0].latch_count) << method;
+  }
+  for (const std::string& method : kMarked) {
+    core_.OnMqtt("rpc/request", Json{{"jsonrpc", "2.0"}, {"method", method}, {"id", "n"}}.dump(), false);
+    const Outbox out = core_.Take();
+    ASSERT_EQ(out.requests.size(), 1u) << method;
+    EXPECT_FALSE(out.requests[0].latch_count) << method;
+  }
+  core_.OnMqtt("action", "mower_logic:idle/start_mowing", false);
+  EXPECT_EQ(core_.Take().actions.size(), 1u);
+}
+
+// A flood of them is one line a minute.
+TEST_F(Timed, LateCommandsAreOneLineAMinute) {
+  core_.OnRpcMethods("logic", {"mowing.start"}, "");
+  const std::string mark = MarkOf(core_, 1);
+  now_ += 12;
+  std::vector<std::string> lines;
+  for (int i = 0; i < 70; ++i, now_ += 1) {
+    for (const auto& line : Marked(core_, "mowing.start", mark).logs) lines.push_back(line.text);
+  }
+  EXPECT_EQ(lines, (std::vector<std::string>{
+                       "Bridge: mowing.start came too late: its mark is 12.0 s old, not carried out (1 since the last "
+                       "line)",
+                       "Bridge: mowing.start came too late: its mark is 72.0 s old, not carried out (60 since the "
+                       "last line)"}));
+}
+
 // The host hears nothing on rpc/remote: the bridge hands it what it lets through, with the way of the answer.
 TEST_F(Core, FromAwayTheHostGetsItsCallsFromTheBridge) {
   core_.OnMqtt("mowbite/host/status", R"({"online":true,"methods":["update.status","host.ssh"]})", true);

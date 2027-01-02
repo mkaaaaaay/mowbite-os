@@ -6,6 +6,11 @@
 
 namespace mowbite_logic {
 
+std::optional<uint32_t> ReleaseCount(std::optional<uint32_t> seen, uint32_t now, bool away) {
+  if (seen && *seen != now) return std::nullopt;
+  return seen || away ? now : 0;
+}
+
 std::string ReleasePart::RefuseReset(CoreAccess core, const Reason& why) {
   json details = json::object();
   PutReason(&details, "EMERGENCY_RESET_REFUSED", why);

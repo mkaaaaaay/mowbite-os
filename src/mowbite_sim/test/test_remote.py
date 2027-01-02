@@ -106,6 +106,14 @@ class TestRemote(unittest.TestCase):
                           if top == "rpc/response" and json.loads(p).get("id") == rid])
         return answer
 
+    def next_mark(self):
+        """The mark of the next robot_state/json."""
+        since = len(self.broker.msgs)
+        payload = self.broker.wait(lambda: next((p for top, p in self.broker.msgs[since:]
+                                                 if top == "robot_state/json"), None), 5)
+        self.assertIsNotNone(payload)
+        return json.loads(payload)["mark"]
+
     def assert_announced(self, method, before):
         """The command is announced: the mower stands in the state before for ANNOUNCED s, then that ends."""
         p = self.probe
@@ -198,11 +206,17 @@ class TestRemote(unittest.TestCase):
         self.assertTrue(p.wait(lambda: p.robot.current_state == "PAUSED", 5), p.robot.current_state)
         self.assertIn("result", self.broker.rpc("mowing.continue", rid="on"))
         self.assertTrue(p.wait(lambda: p.robot.current_state == "MOWING" and not p.hw.wheels_at_rest, 30), p.robot)
+        before = self.next_mark()
         self.broker.client.publish("mowbite/stop", json.dumps({"client": "phone"}), qos=1)
         self.assertTrue(p.wait(lambda: p.hw.emergency_reason & HardwareStatus.REASON_REMOTE_STOP, 3), p.hw)
+        # Asked for with a state from before the stop, the stop stays.
+        answer = self.broker.rpc("emergency.reset", {"mark": before}, rid="unseen")
+        self.assertEqual(answer["error"]["data"]["reason"], "LATCH_CHANGED", answer)
         self.assertFalse(p.robot.emergency_home_only)
         self.assertTrue(p.wait(lambda: p.hw.wheels_at_rest and p.hw.blade_at_rest, 15), p.hw)
-        self.assertIn("result", self.away("emergency.reset"))
+        self.assertTrue(p.hw.emergency)
+        seen = self.next_mark()
+        self.assertIn("result", self.away("emergency.reset", {"mark": seen}))
         self.assertTrue(p.wait(lambda: not p.hw.emergency, 5), p.hw)
         since = self.assert_announced("mowing.abort", "PAUSED")
         self.assertIsNotNone(p.event(since, "STATE", 15, state="DOCKING"), p.events[since:])
@@ -210,6 +224,14 @@ class TestRemote(unittest.TestCase):
         # Its event comes on another topic, else it falls into the next test.
         self.assertTrue(p.wait(lambda: [e["state"] for e in p.events if e["type"] == "STATE"][-1] == "IDLE", 5),
                         p.events[since:])
+        # A start that was on its way for the whole drive home does nothing.
+        for answer in (self.broker.rpc("mowing.start", {"mark": seen}, rid="late"),
+                       self.away("mowing.start", {"mark": seen})):
+            self.assertEqual(answer["error"]["data"]["reason"], "COMMAND_LATE", answer)
+            self.assertEqual(answer["error"]["data"]["cause"], "age", answer)
+        time.sleep(1.5)
+        self.assertEqual(p.robot.current_state, "IDLE")
+        self.assertFalse(p.robot.starting)
 
     def test_05_what_needs_someone_at_the_mower(self):
         p = self.probe

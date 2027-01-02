@@ -13,6 +13,7 @@
 
 #include "mowbite_bridge/app_json.h"
 #include "mowbite_bridge/json_rpc.h"
+#include "mowbite_bridge/marks.h"
 #include "mowbite_bridge/method_table.h"
 #include "mowbite_bridge/param_table.h"
 #include "mowbite_bridge/warn_log.h"
@@ -156,6 +157,8 @@ struct RpcForward {
   std::string account;
   // It came over rpc/remote.
   bool remote = false;
+  // latch_count of the robot_state whose mark it gave back; unset without one.
+  std::optional<uint32_t> latch_count;
 };
 
 struct LogLine {
@@ -210,6 +213,8 @@ struct BridgeConfig {
   bool openmower_names = true;
   // The note of the last way back of the data for system.info.data_rollback, read at each call; null without one.
   std::function<Json()> data_rollback = nullptr;
+  // The run in the marks of robot_state, a random one without (marks.h).
+  std::string run = "";
 };
 
 // The bridge between the nodes and MQTT without ROS or MQTT client; retained texts are resent after every connect.
@@ -300,6 +305,14 @@ class BridgeCore {
   Outbox Take();
 
  private:
+  // What a flood may repeat gets one line a minute at most, with the count since the last one: it would push the real
+  // warnings out of logs.recent.
+  struct RareLine {
+    std::size_t count = 0;
+    std::optional<double> told;
+    // Counts one more; how many the line due now tells of, 0 while none is due.
+    std::size_t Due(double now);
+  };
   void SendRemoteStop(double t);
   // Where the answer to a request goes.
   struct Reply {
@@ -336,6 +349,9 @@ class BridgeCore {
   // A notify.* answer outside the box while a password is set: whether a topic and how many phones, not which.
   static Json Withheld(Json answer);
   void Answer(const RpcCall& call, const Reply& to);
+  // Takes the mark out of the params of a command that may carry one (mowbite_api::TakesMark): false once it is
+  // answered with a refusal, else with latch_count of its robot_state, unset without a mark.
+  bool MarkHolds(const RpcCall& call, const Reply& to, Json* params, std::optional<uint32_t>* latch_count);
   // -32600 with data {event REQUEST_REFUSED, reason, ...}.
   std::string RefuseRequest(const Json& id, const std::string& reason, const std::string& message, Json fields = {});
   void Send(const std::string& topic, const std::string& payload, bool retain);
@@ -386,6 +402,7 @@ class BridgeCore {
   // current_state and current_sub_state of the last robot_state, for refused requests.
   std::string state_;
   std::string sub_state_;
+  Marks marks_;
   MethodTable methods_;
   // Offered() as METHODS_CHANGED told it last; the bridge's own methods count as told.
   std::vector<std::string> told_methods_;
@@ -395,13 +412,12 @@ class BridgeCore {
   // provider was missing in.
   std::map<std::string, std::string> node_provider_;
   std::map<std::string, std::string> action_provider_;
-  // Actions with a NUL byte dropped since the last line about them, and when that was.
-  std::size_t nul_actions_ = 0;
-  std::optional<double> nul_logged_;
-  // Stops given out and not answered yet; those dropped beyond kMaxOpenStops since the last line about them.
+  // Actions with a NUL byte dropped, commands refused for their mark.
+  RareLine nul_actions_;
+  RareLine late_commands_;
+  // Stops given out and not answered yet; those dropped beyond kMaxOpenStops.
   std::size_t open_stops_ = 0;
-  std::size_t dropped_stops_ = 0;
-  std::optional<double> stops_logged_;
+  RareLine dropped_stops_;
   // When a stop was answered at rest, until its latch came or another stop latched.
   std::optional<double> at_rest_told_;
   // The REMOTE_STOP latched now was told before the answer of its stop.

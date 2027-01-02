@@ -128,7 +128,7 @@ PoseSnapshot ToPose(const mowbite_msgs::msg::RobotPose& msg) {
   return pose;
 }
 
-mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
+mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state, uint32_t latch_count) {
   mowbite_msgs::msg::RobotState msg;
   msg.current_state = state.state;
   msg.current_sub_state = state.sub_state;
@@ -157,6 +157,7 @@ mowbite_msgs::msg::RobotState ToMessage(const RobotStateData& state) {
   msg.standby = state.standby;
   msg.waking_for = state.waking_for;
   msg.emergency_reason = static_cast<uint32_t>(state.emergency_reason);
+  msg.latch_count = latch_count;
   msg.is_charging = state.is_charging;
   msg.rain_detected = state.rain_detected;
   msg.blade_running = state.blade_running;
