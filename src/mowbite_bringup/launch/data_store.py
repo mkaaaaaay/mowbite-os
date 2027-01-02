@@ -417,6 +417,26 @@ def restore(data_dir, number):
     sync_folder(data_dir)
 
 
+def open_note(data_dir):
+    """The note whose map waits for the user to confirm it, None without one."""
+    note = read_note(data_dir)
+    return note if waits(note) else None
+
+
+def spare(data_dir, number):
+    """Makes room for a new backup-<number>: the one an open note names holds the map the user drew and goes on
+    under a name of its own; write_copies takes it away once the note is confirmed."""
+    note = open_note(data_dir)
+    final = backup_path(data_dir, number)
+    if not note or note.get("backup") != os.path.basename(final) or not os.path.isdir(final):
+        return
+    kept = backup_path(data_dir, f"{LEFT_BY}schema-{number}-map")
+    remove(kept)
+    os.rename(final, kept)
+    sync_folder(data_dir)
+    write_json(data_dir, ROLLBACK_NOTE, {**note, "backup": os.path.basename(kept)})
+
+
 def prune(data_dir, keep):
     """At most KEEP_BACKUPS backups, the lowest number first, but never backup-<keep> just made."""
     numbers = [n for n in backups(data_dir) if n != keep]
@@ -577,6 +597,7 @@ def prepare(data_dir, schema, version="unknown", steps=None, wait=LOCK_WAIT, bes
 def _prepare(data_dir, schema, version, steps, besides, say):
     clean(data_dir)
     state = read_schema(data_dir)
+    cut_off = False
     if state and "pending" in state:
         # An update or a way back was cut off after its backup was complete: back to that backup, then on as usual.
         start = state["schema"]
@@ -584,6 +605,8 @@ def _prepare(data_dir, schema, version, steps, besides, say):
         if not os.path.isdir(backup_path(data_dir, backup)):
             raise Halt("DATA_ERROR", f"An operation on {data_dir} was cut off and {BACKUP}{backup} is missing.", start)
         state = take_back(data_dir, state)
+        # That backup-<start> is of the operation that goes on now, also where the note names it already.
+        cut_off = backup == start
     if state is None:
         current = 1 if has_data(data_dir, besides) else schema
     else:
@@ -594,6 +617,8 @@ def _prepare(data_dir, schema, version, steps, besides, say):
         if missing:
             raise Halt("DATA_ERROR", f"This image has no step from schema {missing[0]}.", current)
         need_room(data_dir, data_size(data_dir), current)
+        if not cut_off:
+            spare(data_dir, current)
         make_backup(data_dir, current)
         write_json(data_dir, SCHEMA_FILE, {"schema": current, "by": state.get("by", "unknown") if state else "unknown",
                                            "pending": {"to": schema}})
@@ -610,15 +635,18 @@ def _prepare(data_dir, schema, version, steps, besides, say):
         need_room(data_dir, max(data_size(data_dir), data_size(backup_path(data_dir, schema))), current)
         # When the backup that comes back was made: it may be months old, with the map of then.
         backup_of = int(os.path.getmtime(backup_path(data_dir, schema)))
-        # A note not confirmed yet stays open: the map of then is still the one in data_dir.
-        earlier = read_note(data_dir)
-        confirm = needs_confirm(data_dir, state, backup_of, schema) or waits(earlier)
+        # A note not confirmed yet stays open with its backup: the map of then is still the one in data_dir.
+        if not cut_off:
+            spare(data_dir, current)
+        earlier = open_note(data_dir)
+        confirm = needs_confirm(data_dir, state, backup_of, schema) or earlier is not None
         make_backup(data_dir, current)
         write_json(data_dir, SCHEMA_FILE, {**state, "pending": {"to": schema}})
         restore(data_dir, schema)
         # Before the schema, so that a cut in between does the way back once more, note included.
-        note = {"from": current, "to": schema, "backup": f"{BACKUP}{current}", "t": time.time(),
-                "backup_of": backup_of, "confirm": confirm}
+        backup = (earlier or {}).get("backup") or f"{BACKUP}{current}"
+        note = {"from": current, "to": schema, "backup": backup, "t": time.time(), "backup_of": backup_of,
+                "confirm": confirm}
         write_json(data_dir, ROLLBACK_NOTE, note)
     if current < schema:
         # Per backup the map right after the update that made it: a way back to it loses what changed since.

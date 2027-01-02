@@ -286,6 +286,25 @@ def test_a_way_back_over_two_updates_asks_for_the_confirmation(data_dir):
     assert start(data_dir, 2)["confirm"] is True
 
 
+# The map drawn under 3 waits for the user; neither another update nor another way back writes over it.
+def test_the_backup_of_an_open_note_is_never_written_over(data_dir):
+    garden(data_dir, "old")
+    start(data_dir, 2)
+    start(data_dir, 3)
+    write(os.path.join(data_dir, "map.json"), '{"map": "drawn"}')
+    assert start(data_dir, 2)["confirm"] is True
+    start(data_dir, 3)
+    write(os.path.join(data_dir, "map.json"), '{"map": "later"}')
+    note = start(data_dir, 2)
+    assert note["confirm"] is True
+    assert read(os.path.join(data_dir, note["backup"], "map.json")) == '{"map": "drawn"}'
+    assert read(os.path.join(data_dir, "backup-3", "map.json")) == '{"map": "later"}'
+    start(data_dir, 3)
+    start(data_dir, 4, steps={**STEPS, 3: lambda d: None})
+    kept = json.loads(read(os.path.join(data_dir, "data_rollback.json")))["backup"]
+    assert read(os.path.join(data_dir, kept, "map.json")) == '{"map": "drawn"}'
+
+
 def test_a_way_back_over_two_updates_without_a_change_asks_for_nothing(data_dir):
     garden(data_dir, "old")
     start(data_dir, 2)
