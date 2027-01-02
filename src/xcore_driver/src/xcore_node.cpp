@@ -985,6 +985,7 @@ class XcoreNode : public rclcpp::Node {
     msg.dock_contact_raw = s.dock_contact_raw;
     msg.moving = s.moving;
     msg.blade_on = s.blade_on;
+    msg.blade_runs_down = s.blade_runs_down;
     msg.blade_off_reason = static_cast<uint8_t>(s.blade_off_reason);
     if (s.battery.known) {
       msg.battery_source = HardwareStatus::BATTERY_SOURCE_ESTIMATE;

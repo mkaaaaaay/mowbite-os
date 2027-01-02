@@ -238,6 +238,8 @@ struct ControlStatus {
   bool dock_contact_raw = false;
   bool moving = false;
   bool blade_on = false;
+  // Off after it ran, and until blade_stop_time_s no speed since was below blade_still_rpm; or it turns on after that.
+  bool blade_runs_down = false;
   BladeOffReason blade_off_reason = BladeOffReason::kNone;
   Battery battery;
   MotorReport blade_motor;
@@ -350,6 +352,7 @@ class XcoreControl {
   bool BumperHolds(double now) const;
   // No speed of the blade since kBladeSilent, long after its off.
   bool BladeLongSilent(double now) const;
+  bool BladeRunsDown(double now) const;
   bool DockContact() const;
   void DropBlade(BladeOffReason reason);
   bool Due(std::optional<double>& next, double period, double now);

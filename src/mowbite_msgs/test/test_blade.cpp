@@ -20,8 +20,11 @@ TEST(Blade, StillOnlyWhenOffAndNotTurning) {
   // Running down after off, in either direction, also below blade_running_rpm.
   EXPECT_TRUE(mowbite_msgs::BladeMayTurn(Status(false, true, 40)));
   EXPECT_TRUE(mowbite_msgs::BladeMayTurn(Status(false, true, -3)));
-  // An rpm without a report says nothing.
-  EXPECT_FALSE(mowbite_msgs::BladeMayTurn(Status(false, false, 40)));
+  // An rpm without a report says nothing, the driver knows that it ran a moment ago.
+  mowbite_msgs::msg::HardwareStatus silent = Status(false, false, 40);
+  EXPECT_FALSE(mowbite_msgs::BladeMayTurn(silent));
+  silent.blade_runs_down = true;
+  EXPECT_TRUE(mowbite_msgs::BladeMayTurn(silent));
 }
 
 }  // namespace

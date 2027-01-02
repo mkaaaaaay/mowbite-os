@@ -439,6 +439,32 @@ TEST(XcoreControl, BladeOffIsSentRegularly) {
   EXPECT_EQ(offs, 3);
 }
 
+// A motor without a report does not say that the blade stands: it runs down until a slow speed or the stop time.
+TEST(XcoreControl, ABladeWithoutReportsRunsDownForItsStopTime) {
+  Fixture f;
+  f.control.Tick(0);
+  EXPECT_FALSE(f.control.Status(0).blade_runs_down);
+  f.control.SetBlade({true, 0, 0, 1}, 0);
+  f.control.Tick(0);
+  EXPECT_FALSE(f.control.Status(0).blade_runs_down);
+  f.control.SetBlade({false, 0, 0, 0}, 0.1);
+  EXPECT_TRUE(f.control.Status(0.1).blade_runs_down);
+  f.control.Tick(0.1);
+  EXPECT_TRUE(f.control.Status(5.0).blade_runs_down);
+  EXPECT_FALSE(f.control.Status(5.2).blade_runs_down);
+  // The speed tells it sooner, and later as well.
+  f.control.SetBlade({true, 0, 0, 1}, 6);
+  f.control.Tick(6);
+  f.control.SetBlade({false, 0, 0, 0}, 6.1);
+  f.control.Tick(6.1);
+  f.control.OnOutput(kMowerService, mower::kOutRpm, F32(3000), 0, 7.5);
+  EXPECT_TRUE(f.control.Status(7.5).blade_runs_down);
+  f.control.OnOutput(kMowerService, mower::kOutRpm, F32(10), 0, 8);
+  EXPECT_FALSE(f.control.Status(8).blade_runs_down);
+  f.control.OnOutput(kMowerService, mower::kOutRpm, F32(500), 0, 11.2);
+  EXPECT_TRUE(f.control.Status(11.2).blade_runs_down);
+}
+
 TEST(XcoreControl, BladeStillTurningLatches) {
   Fixture f;
   f.control.SetBlade({true, 0, 0, 1}, 0);

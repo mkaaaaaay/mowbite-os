@@ -1138,6 +1138,7 @@ McuControlStatus McuControl::Status(double now) const {
   status.wheels_silent = WheelReportMissing();
   status.wheels_at_rest = WheelsAtRest(now);
   status.blade_at_rest = BladeAtRest(now);
+  status.blade_runs_down = BladeRunsDown(now);
   status.drive_held = DriveHeld(now);
   status.drive_hold_clears = drive_hold_clears_;
   status.dock_contact = DockContact();
@@ -1193,6 +1194,12 @@ void McuControl::UpdateDriveHold(double now, bool blocked, std::vector<SubPacket
   drive_hold_clear_s_ = now;
   drive_hold_clears_++;
   drive_hold_tries_++;
+}
+
+bool McuControl::BladeRunsDown(double now) const {
+  if (blade_turning_) return true;
+  if (blade_on_ || !blade_off_since_s_ || now - *blade_off_since_s_ >= config_.blade_stop_time_s) return false;
+  return !blade_report_s_ || *blade_report_s_ <= *blade_off_since_s_ || blade_rpm_high_;
 }
 
 bool McuControl::BladeAtRest(double now) const {

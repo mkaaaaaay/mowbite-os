@@ -86,6 +86,10 @@ uint8 blade_off_reason
 bool wheels_at_rest
 bool blade_at_rest
 
+# The blade went off and may still run down: no report since has shown it below its still speed and its stop time is
+# not over, or it was due to stand and nothing shows it. So a motor without a report does not count as at rest.
+bool blade_runs_down
+
 uint8 BATTERY_SOURCE_NONE = 0
 uint8 BATTERY_SOURCE_BMS = 1
 uint8 BATTERY_SOURCE_ESTIMATE = 2

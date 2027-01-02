@@ -197,6 +197,9 @@ only with fresh corrections from the expected source, otherwise `RTK_FLOAT`.
   `hw/status`, a blade that may not turn, idle logic, no active drive commands, and no moving setup step), so drivers
   that leave them false latch on every such stop, even while docked. After a reconnect, both remain false until fresh
   reports arrive (`tron_mcu`: `wheel_stop_time`, `wheel_still_speed`, `blade_stop_time`, `blade_still_rpm`).
+- `blade_runs_down` in `hw/status` is true from the blade's off until a fresh report shows it below its still speed or
+  its stop time is over, and while a blade that should stand counts as not stopped. Without it a motor that does not
+  report right after an off counts as at rest, and reversing or a close approach may begin too early.
 - `blade_allowed` in `hw/capabilities` is true when `hw/blade` will accept an enable request (`allow_blade`, false in
   `read_only` mode). While it is false or has not arrived yet, mowing with the blade is rejected with
   `BLADE_NOT_RELEASED`. The `blade` setup step writes `allow_blade`.

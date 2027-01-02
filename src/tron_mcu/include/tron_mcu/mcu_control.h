@@ -271,6 +271,8 @@ struct McuControlStatus {
   // blade_stop_time_s, no off frames left to send, the last rpm report at most 1 s old and below blade_still_rpm.
   bool wheels_at_rest = false;
   bool blade_at_rest = false;
+  // Off, and until blade_stop_time_s no report since shows it below blade_still_rpm; or it counts as not stopped.
+  bool blade_runs_down = false;
   // A drive board keeps current at rest on the station for drive_hold_s or more, and how many stop and clear frames
   // went out for it.
   bool drive_held = false;
@@ -465,6 +467,7 @@ class McuControl {
   void CheckMissingReports(double now);
   bool WheelsAtRest(double now) const;
   bool BladeAtRest(double now) const;
+  bool BladeRunsDown(double now) const;
   bool DriveHeld(double now) const;
   // The frames of a release for a drive board that keeps current at rest, when due.
   void UpdateDriveHold(double now, bool blocked, std::vector<SubPacket>& out);

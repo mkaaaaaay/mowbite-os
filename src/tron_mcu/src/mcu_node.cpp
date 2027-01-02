@@ -1149,6 +1149,7 @@ class McuNode : public rclcpp::Node {
       msg.blade_off_reason = static_cast<uint8_t>(state.blade_off_reason);
       msg.wheels_at_rest = state.wheels_at_rest;
       msg.blade_at_rest = state.blade_at_rest;
+      msg.blade_runs_down = state.blade_runs_down;
       if (state.drive_held != drive_held_logged_) {
         drive_held_logged_ = state.drive_held;
         if (state.drive_held) {

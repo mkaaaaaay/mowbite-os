@@ -3344,6 +3344,28 @@ TEST_F(RestTest, PushedByHandIsMotion) {
   EXPECT_TRUE(WheelsAtRest());
 }
 
+// A motor without a report does not say that the blade stands.
+TEST_F(RestTest, TheBladeRunsDownUntilAReportShowsItSlowOrItsStopTimeIsOver) {
+  const auto runs_down = [this] { return control_.Status(now_).blade_runs_down; };
+  Run(3.5);
+  EXPECT_FALSE(runs_down());
+  ASSERT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+  Run(4.0);
+  EXPECT_FALSE(runs_down());
+  blade_rpm_ = 3000;
+  Run(4.5);
+  control_.SetBlade(BladeRequest{}, now_);
+  Run(4.6);
+  EXPECT_TRUE(runs_down());
+  feed_blade_rpm_ = false;
+  Run(5.5);
+  EXPECT_TRUE(runs_down());
+  feed_blade_rpm_ = true;
+  blade_rpm_ = 0;
+  Run(5.6);
+  EXPECT_FALSE(runs_down());
+}
+
 TEST_F(RestTest, TheBladeRestsOnlyOffRunDownAndSlow) {
   Run(4.0);
   ASSERT_TRUE(BladeAtRest());

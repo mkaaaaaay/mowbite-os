@@ -880,6 +880,12 @@ bool XcoreControl::BumperHolds(double now) const {
   return bump_back_ ? command_->linear <= 0 : command_->linear >= 0;
 }
 
+bool XcoreControl::BladeRunsDown(double now) const {
+  if (blade_) return false;
+  return blade_turning_ ||
+         (blade_ran_ && (!blade_off_since_s_ || now - *blade_off_since_s_ < config_.blade_stop_time_s));
+}
+
 bool XcoreControl::BladeLongSilent(double now) const {
   if (blade_ || !blade_off_since_s_) return false;
   return now - std::max(*blade_off_since_s_, last_blade_rpm_s_.value_or(0)) >= kBladeSilent;
@@ -907,6 +913,7 @@ ControlStatus XcoreControl::Status(double now) const {
   s.dock_contact_raw = dock_raw_;
   s.moving = moving_;
   s.blade_on = blade_.has_value();
+  s.blade_runs_down = BladeRunsDown(now);
   s.blade_off_reason = blade_off_reason_;
   if (last_battery_s_ && now - *last_battery_s_ <= config_.battery_timeout_s) s.battery = battery_;
   s.blade_motor = blade_motor_;
