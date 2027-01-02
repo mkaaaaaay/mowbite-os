@@ -359,6 +359,13 @@ ChargeCheck::Result ChargeCheck::OnTick(double now) {
   return result_;
 }
 
+namespace {
+
+// Percent below expected_below from which a battery no charge was seen for since it was full is not charged any more.
+constexpr double kRestDrop = 15.0;
+
+}  // namespace
+
 ChargeWatch::Change ChargeWatch::OnSample(const ChargeSample& sample, bool emergency) {
   if (!sample.contact) {
     good_since_.reset();
@@ -395,6 +402,8 @@ ChargeWatch::Change ChargeWatch::OnSample(const ChargeSample& sample, bool emerg
     current_gone_since_.reset();
   }
   if (!confirmed_) {
+    // The time without a current counts from the end of an emergency.
+    if (emergency) stay_since_ = sample.time;
     if (good_since_ && sample.time - *good_since_ >= config_.time) {
       confirmed_ = true;
       ForgetSlow();
@@ -412,12 +421,11 @@ ChargeWatch::Change ChargeWatch::OnSample(const ChargeSample& sample, bool emerg
     return Change::kNoCurrent;
   }
   // Confirmed: a current that stops near full ends there, below it is lost after lost_time; unknown tells nothing.
-  if (current || !charging_ || !sample.battery_ok) {
-    current_gone_since_.reset();
-    return Change::kNone;
-  }
-  if (full) {
-    charging_ = false;
+  // Where none was seen since (full, or back in IDLE) the battery has to run down clearly first: a charger begins
+  // again only below its own limit.
+  if (full) charging_ = false;
+  if (current || full || !sample.battery_ok ||
+      (!charging_ && sample.percentage >= config_.expected_below - kRestDrop)) {
     current_gone_since_.reset();
     return Change::kNone;
   }
@@ -426,12 +434,15 @@ ChargeWatch::Change ChargeWatch::OnSample(const ChargeSample& sample, bool emerg
     emergency_ = false;
   }
   emergency_ = emergency_ || emergency;
-  if (sample.time - *current_gone_since_ < config_.lost_time) return Change::kNone;
+  if (sample.time - *current_gone_since_ < (charging_ ? config_.lost_time : config_.timeout)) return Change::kNone;
+  const Change lost = charging_ ? Change::kCurrentLost : Change::kNoCurrent;
   charging_ = false;
   current_gone_since_.reset();
   confirmed_ = false;
-  no_current_told_ = true;
-  return emergency_ ? Change::kNone : Change::kCurrentLost;
+  // An emergency takes the current away as well: told after it, when the current stays away.
+  no_current_told_ = !emergency_;
+  stay_since_ = sample.time;
+  return emergency_ ? Change::kNone : lost;
 }
 
 ChargeWatch::Change ChargeWatch::WatchSlow(const ChargeSample& sample, bool trickle, bool emergency) {
@@ -453,7 +464,7 @@ ChargeWatch::Change ChargeWatch::WatchSlow(const ChargeSample& sample, bool tric
   if (!slow_gone_since_) slow_gone_since_ = sample.time;
   if (sample.time - *slow_gone_since_ < config_.lost_time) return Change::kNone;
   ForgetSlow();
-  no_current_told_ = true;
+  no_current_told_ = !emergency;
   return emergency ? Change::kNone : Change::kSlowStopped;
 }
 

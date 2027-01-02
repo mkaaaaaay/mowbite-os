@@ -1870,6 +1870,52 @@ TEST(ChargingLost, NotWhenChargingEndsNearFull) {
   EXPECT_TRUE(core.TakeEvents().empty());
 }
 
+TEST(ChargingLost, AStationThatNoLongerChargesIsToldOnceTheBatteryRanDown) {
+  TestCore core = OnTheStation();
+  core.OnHardwareStatus(Charging(20.0, 0.0f, 97));
+  core.OnHardwareStatus(Charging(100.0, 0.0f, 80));
+  core.OnHardwareStatus(Charging(200.0, 0.0f, 80));
+  EXPECT_TRUE(core.TakeEvents().empty());
+  core.OnHardwareStatus(Charging(300.0, 0.0f, 79));
+  core.OnHardwareStatus(Charging(319.9, 0.0f, 79));
+  EXPECT_TRUE(core.TakeEvents().empty());
+  core.OnHardwareStatus(Charging(320.0, 0.0f, 79));
+  const auto events = core.TakeEvents();
+  ASSERT_EQ(Types(events), (std::vector<std::string>{"CHARGING_LOST"}));
+  EXPECT_EQ(events[0].details["reason"], "NO_CHARGE_CURRENT");
+  EXPECT_NE(events[0].details["message"].get<std::string>().find("no charge current for 20 s"), std::string::npos);
+  core.OnHardwareStatus(Charging(400.0, 0.0f, 60));
+  EXPECT_TRUE(core.TakeEvents().empty());
+}
+
+TEST(ChargingLost, ACurrentThatStaysAwayAfterALeaveThatNeverDroveIsTold) {
+  ChargeWatch watch;
+  watch.Confirm();
+  watch.OnBusy(false);
+  EXPECT_EQ(watch.OnSample({10.0, true, true, 0.0, 70}, false), ChargeWatch::Change::kNone);
+  EXPECT_EQ(watch.OnSample({29.9, true, true, 0.0, 70}, false), ChargeWatch::Change::kNone);
+  EXPECT_EQ(watch.OnSample({30.0, true, true, 0.0, 70}, false), ChargeWatch::Change::kNoCurrent);
+}
+
+TEST(ChargingLost, ACurrentThatStaysAwayAfterAnEmergencyIsToldThen) {
+  for (const bool back : {false, true}) {
+    TestCore core = OnTheStation();
+    HardwareSnapshot stop = Charging(20.0, 0.0f);
+    stop.emergency = true;
+    stop.emergency_reason = kEmergencyLatch | kEmergencyStop;
+    for (const double t : {20.0, 60.0, 100.0}) {
+      stop.time_s = t;
+      core.OnHardwareStatus(stop);
+    }
+    EXPECT_FALSE(Find(core.TakeEvents(), "CHARGING_LOST"));
+    core.OnHardwareStatus(Charging(101.0, 0.0f));
+    core.OnHardwareStatus(Charging(119.9, back ? 1.0f : 0.0f));
+    EXPECT_FALSE(Find(core.TakeEvents(), "CHARGING_LOST"));
+    core.OnHardwareStatus(Charging(120.0, back ? 1.0f : 0.0f));
+    EXPECT_EQ(static_cast<bool>(Find(core.TakeEvents(), "CHARGING_LOST")), !back);
+  }
+}
+
 TEST(ChargingLost, AStayThatNeverChargesIsToldOnceAfterTheDeadline) {
   // Put on the station by hand, or started there: unconfirmed until the charge holds.
   TestCore core = Ready();

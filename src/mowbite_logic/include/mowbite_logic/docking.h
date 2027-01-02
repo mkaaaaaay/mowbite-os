@@ -282,8 +282,8 @@ class ChargeWatch {
  public:
   // kConfirmed: DOCKED. kSlow (unconfirmed, at least slow_current for time s, once until confirmed or it stops):
   // CHARGING_SLOW. kContactLost, kCurrentLost (it charged, and stopped below expected_below), kSlowStopped (the slow
-  // charge below slow_current for lost_time s) and kNoCurrent (unconfirmed for timeout s without a current, once per
-  // stay): CHARGING_LOST.
+  // charge below slow_current for lost_time s) and kNoCurrent (timeout s without a current, unconfirmed, or confirmed
+  // and run down; once per stay): CHARGING_LOST.
   enum class Change { kNone, kConfirmed, kSlow, kContactLost, kCurrentLost, kSlowStopped, kNoCurrent };
 
   explicit ChargeWatch(const ChargeConfig& config = ChargeConfig()) : config_(config) {}
