@@ -137,17 +137,69 @@ TEST_F(LocalTrackerTest, WhatWasSeenBeforeTheDarkIsInViewAMinuteLonger) {
 }
 
 TEST_F(LocalTrackerTest, WithTheHeadingItTellsNothingAndForgetsWhatStoodThere) {
+  Tracker map;
   Run(1.0, 0.0, 0.0, {Person(1.5, 0.0)});
   ASSERT_TRUE(local.StatusAt(t)->stop);
-  local.OnHeading(true);
+  local.OnHeading(true, map);
   EXPECT_FALSE(local.StatusAt(t));
   Run(1.0, 0.0, 0.0, {Person(1.5, 0.0)});
   EXPECT_FALSE(local.StatusAt(t));
-  local.OnHeading(false);
+  local.OnHeading(false, map);
   const auto status = local.StatusAt(t);
   ASSERT_TRUE(status);
   EXPECT_TRUE(status->tracks.empty());
   EXPECT_FALSE(status->stop);
+}
+
+// A person beside the mower, out of view, stays there as the heading becomes known and as it is lost again.
+TEST_F(LocalTrackerTest, WhoStandsBesideTheMowerStaysAsTheHeadingComesAndGoes) {
+  Tracker map;
+  map.SetSources({"stereo"});
+  map.SetBody({0.605, 0.12, 0.235});
+  Run(1.0, 0.0, 0.0, {Person(0.9, 0.5)});
+  ASSERT_TRUE(local.StatusAt(t)->stop);
+  // A quarter turn to the left: on its right now.
+  Run(2.0, 0.0, 45.0 * kDeg);
+  ASSERT_TRUE(local.StatusAt(t)->stop);
+  const double ahead = local.StatusAt(t)->tracks[0].ahead, aside = local.StatusAt(t)->tracks[0].aside;
+  ASSERT_LT(aside, -0.8);
+  map.OnPose({t, 20.0, -7.0, 200.0 * kDeg, 0.02, 0.01}, t);
+  const std::vector<uint32_t> taken = local.OnHeading(true, map);
+  ASSERT_EQ(taken.size(), 1u);
+  EXPECT_EQ(map.TrackOf(taken[0])->kind, Kind::kPerson);
+  map.Tick(t);
+  Status status = map.StatusAt(t);
+  EXPECT_TRUE(status.stop);
+  EXPECT_EQ(status.stop_id, taken[0]);
+  ASSERT_EQ(status.tracks.size(), 1u);
+  EXPECT_NEAR(status.tracks[0].ahead, ahead, 0.02);
+  EXPECT_NEAR(status.tracks[0].aside, aside, 0.01);
+  // Told again it is the same.
+  EXPECT_TRUE(local.OnHeading(true, map).empty());
+  // It backs up by 0.3 m and loses the heading.
+  Run(1.0, -0.3, 0.0);
+  map.OnPose({t, 20.0 - 0.3 * std::cos(200.0 * kDeg), -7.0 - 0.3 * std::sin(200.0 * kDeg), 200.0 * kDeg, 0.02, 0.01},
+             t);
+  EXPECT_TRUE(local.OnHeading(false, map).empty());
+  const auto back = local.StatusAt(t);
+  ASSERT_TRUE(back && back->tracks.size() == 1);
+  EXPECT_NEAR(back->tracks[0].ahead, ahead + 0.3, 0.02);
+  EXPECT_NEAR(back->tracks[0].aside, aside, 0.01);
+  // Known again: one the map still has is not there twice.
+  EXPECT_TRUE(local.OnHeading(true, map).empty());
+  EXPECT_EQ(map.tracks().size(), 1u);
+}
+
+// One find alone is no person yet, and none goes over without a pose.
+TEST_F(LocalTrackerTest, OnlyWhatIsConfirmedGoesOver) {
+  Tracker map;
+  map.OnPose({t, 0.0, 0.0, 0.0, 0.02, 0.01}, t);
+  Run(0.2, 0.0, 0.0, {Person(1.5, 0.0)});
+  EXPECT_TRUE(local.OnHeading(true, map).empty());
+  local.OnHeading(false, map);
+  Run(1.0, 0.0, 0.0, {Person(1.5, 0.0)});
+  Tracker without_pose;
+  EXPECT_TRUE(local.OnHeading(true, without_pose).empty());
 }
 
 TEST_F(LocalTrackerTest, WithoutMotionItSeesNothing) {

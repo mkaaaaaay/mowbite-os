@@ -1,12 +1,17 @@
 #include "mowbite_obstacles/local_tracker.h"
 
 #include <cmath>
+#include <utility>
 
 namespace mowbite_obstacles {
 
-void LocalTracker::OnHeading(bool known) {
-  heading_known_ = known;
+std::vector<uint32_t> LocalTracker::OnHeading(bool known, Tracker& map) {
+  const bool changed = std::exchange(heading_known_, known) != known;
+  std::vector<uint32_t> taken;
+  if (changed && known) taken = map.TakeOver(tracker_);
+  if (changed && !known) tracker_.TakeOver(map);
   if (known) tracker_.Clear();
+  return taken;
 }
 
 void LocalTracker::OnMotion(double stamp, double speed, double turn_rate, double now) {

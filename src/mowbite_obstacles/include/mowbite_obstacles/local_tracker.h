@@ -1,7 +1,7 @@
 // The obstacles around the mower while the localization does not know its heading, without ROS: tracks as Tracker keeps
 // them, in a frame of their own that follows the speed and the turn rate of the mower. Good for the metre of the
-// alignment or of the way off a station; the frame has nothing to do with the map, and the tracks go once the heading
-// is known.
+// alignment or of the way off a station; the frame has nothing to do with the map. What is confirmed goes over to the
+// tracks in the map once the heading is known, and back once it is not.
 #ifndef MOWBITE_OBSTACLES_LOCAL_TRACKER_H
 #define MOWBITE_OBSTACLES_LOCAL_TRACKER_H
 
@@ -28,8 +28,9 @@ class LocalTracker {
     tracker_.SetSources(sources, watch);
   }
   void SetBody(const Body& body) { tracker_.SetBody(body); }
-  // Whether the localization knows the heading; not before the first call.
-  void OnHeading(bool known);
+  // Whether the localization knows the heading; not before the first call. Where that changes the confirmed tracks go
+  // over from this one to map, which has the pose already, or back; returns the ids map gave them.
+  std::vector<uint32_t> OnHeading(bool known, Tracker& map);
   // The speed (m/s, negative backing up) and the turn rate (rad/s, counter-clockwise) at stamp; now: when they arrived.
   void OnMotion(double stamp, double speed, double turn_rate, double now);
   // Left out while the heading is known.

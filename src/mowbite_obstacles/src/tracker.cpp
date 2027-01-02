@@ -617,6 +617,34 @@ FrameResult Tracker::OnFrame(const Frame& frame, double now) {
   return result;
 }
 
+std::vector<uint32_t> Tracker::TakeOver(const Tracker& from) {
+  std::vector<uint32_t> taken;
+  if (poses_.empty() || from.poses_.empty()) return taken;
+  const Pose& here = poses_.back();
+  const Pose& there = from.poses_.back();
+  const double turn = here.heading - there.heading;
+  const double c = std::cos(turn), s = std::sin(turn);
+  for (const auto& [id, theirs] : from.tracks_) {
+    if (!theirs.confirmed) continue;
+    Track track = theirs;
+    const double dx = theirs.x - there.x, dy = theirs.y - there.y;
+    track.x = here.x + c * dx - s * dy;
+    track.y = here.y + s * dx + c * dy;
+    track.cov_xx = c * c * theirs.cov_xx - 2.0 * c * s * theirs.cov_xy + s * s * theirs.cov_yy;
+    track.cov_xy = c * s * (theirs.cov_xx - theirs.cov_yy) + (c * c - s * s) * theirs.cov_xy;
+    track.cov_yy = s * s * theirs.cov_xx + 2.0 * c * s * theirs.cov_xy + c * c * theirs.cov_yy;
+    const bool known = std::any_of(tracks_.begin(), tracks_.end(), [&](const auto& own) {
+      return own.second.confirmed && own.second.kind == track.kind &&
+             std::hypot(own.second.x - track.x, own.second.y - track.y) <= config_.match_distance;
+    });
+    if (known) continue;
+    track.id = next_id_++;
+    taken.push_back(track.id);
+    tracks_[track.id] = std::move(track);
+  }
+  return taken;
+}
+
 std::vector<uint32_t> Tracker::Tick(double now) {
   std::vector<uint32_t> ended;
   for (auto it = tracks_.begin(); it != tracks_.end();) {

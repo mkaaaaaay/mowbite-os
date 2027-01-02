@@ -192,12 +192,15 @@ class ObstaclesNode : public rclcpp::Node {
     pose_sub_ = create_subscription<mowbite_msgs::msg::RobotPose>(
         "localization/pose", 10, [this](const mowbite_msgs::msg::RobotPose& msg) {
           emergency_->OnSpeed(Seconds(msg.header.stamp), msg.speed);
-          local_.OnHeading(msg.heading_valid);
           // Without its heading a pose would put the finds anywhere: frames then have no pose.
-          if (!msg.heading_valid) return;
-          tracker_.OnPose(
-              {Seconds(msg.header.stamp), msg.x, msg.y, msg.heading, msg.position_accuracy, msg.heading_accuracy},
-              Steady());
+          if (msg.heading_valid) {
+            tracker_.OnPose(
+                {Seconds(msg.header.stamp), msg.x, msg.y, msg.heading, msg.position_accuracy, msg.heading_accuracy},
+                Steady());
+          }
+          FrameResult taken;
+          taken.confirmed = local_.OnHeading(msg.heading_valid, tracker_);
+          if (!taken.confirmed.empty()) service_->OnFrame(tracker_, taken, Now());
         });
     odometry_sub_ = create_subscription<nav_msgs::msg::Odometry>("odom", 10, [this](const nav_msgs::msg::Odometry& m) {
       local_.OnMotion(Seconds(m.header.stamp), m.twist.twist.linear.x, m.twist.twist.angular.z, Steady());

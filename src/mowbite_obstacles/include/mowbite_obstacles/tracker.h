@@ -292,6 +292,9 @@ class Tracker {
   FrameResult OnFrame(const Frame& frame, double now);
   // Ends tracks that ran out of time and keeps which lie in the stop zone; returns the ids of those that ended.
   std::vector<uint32_t> Tick(double now);
+  // The confirmed tracks of a tracker with another frame, as they lie around the mower at the latest pose of both; one
+  // where a track of its kind is confirmed already is left out. Returns the ids they got here.
+  std::vector<uint32_t> TakeOver(const Tracker& from);
   // The sight of the sensors, the tracks and the zones at the latest pose.
   Status StatusAt(double now) const;
   const std::map<uint32_t, Track>& tracks() const { return tracks_; }
