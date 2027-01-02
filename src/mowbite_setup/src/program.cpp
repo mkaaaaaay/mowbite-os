@@ -1758,6 +1758,8 @@ void Program::PartDone(double now, double wall) {
 }
 
 void Program::Tick(double now, double wall) {
+  since_tick_ = ticked_ < 0 ? 0 : now - ticked_;
+  ticked_ = now;
   TrackWorld(now);
   JudgeProof();
   // The firmware the run measures changed under it: the run does not count.

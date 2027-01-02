@@ -417,6 +417,11 @@ void Program::TickDrive(double now, double wall) {
     DriveFail("RELEASED", "No setup.keep for " + std::to_string(now - run.keep) + " s", json::object(), now, wall);
     return;
   }
+  // A setup.keep that waited in the queue while the program stood still says nothing about the hand of now.
+  if (!asks && since_tick_ > mowbite_api::kSetupKeepTimeout) {
+    DriveFail("RELEASED", "The step stood still for " + std::to_string(since_tick_) + " s", json::object(), now, wall);
+    return;
+  }
   if (!run.left_setup.empty()) {
     DriveFail("LOGIC_REFUSED", "The logic ended SETUP during the step, it went to " + run.left_setup,
               {{"mower_state", run.left_setup}}, now, wall);

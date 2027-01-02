@@ -619,6 +619,8 @@ struct Mower {
   double blade_stop = 0.3;
   // Once switched off the motor tells a speed that is no number.
   bool blade_no_number = false;
+  // Off the motor tells nothing.
+  bool blade_mute = false;
   bool blade_runs_on = false;
   bool restarts_blade = false;
   // The wheels or the blade stand whatever is asked; a new driver sends hw/wheel_odom odom_delay s after it began.

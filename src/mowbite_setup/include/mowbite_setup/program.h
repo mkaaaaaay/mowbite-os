@@ -977,6 +977,9 @@ class Program {
   double left_filtered_ = 0;
   double right_filtered_ = 0;
   double wheels_at_ = -1;
+  // Of Tick: the last one, and how long it was after the one before.
+  double ticked_ = -1;
+  double since_tick_ = 0;
   double still_since_ = -1;
   // still_since_ by the stamp of that hw/wheel_odom, below 0 for none.
   double still_stamp_ = -1;
