@@ -401,7 +401,7 @@ struct Mower {
       rpm = 3000;
     }
     if (blade_stalled) rpm = 0;
-    hardware.blade_ok = true;
+    hardware.blade_ok = on || !blade_mute;
     hardware.blade_rpm = !on && blade_no_number ? std::nan("") : rpm;
   }
 
@@ -1606,13 +1606,31 @@ TEST(Ground, AMowerThatDoesNotStandClosesTheLock) {
     runs_on.PutOnGround();
     ASSERT_EQ(runs_on.Start("ground", json::array({"area_clear"})), "");
     const json end = runs_on.RunToEnd(30);
-    ASSERT_EQ(end["reason"], "NO_STANDSTILL") << end.dump();
+    // At once past the limit, not only once it stands.
+    ASSERT_EQ(end["reason"], "LIMIT") << end.dump();
     EXPECT_EQ(end["part"], "straight");
+    EXPECT_EQ(end["value_id"], "straight_stand");
+    EXPECT_LT(end["value"], 1.4);
     const auto text = runs_on.program.TakeLock();
     ASSERT_TRUE(text);
-    EXPECT_EQ(json::parse(*text)["causes"][0]["reason"], "NO_STANDSTILL");
+    EXPECT_EQ(json::parse(*text)["causes"][0]["reason"], "LIMIT");
     runs_on.Run(0.1);
     EXPECT_FALSE(runs_on.program.CommandNow());
+  }
+  {
+    json list = json::parse(GroundList());
+    for (auto& step : list["steps"]) {
+      if (step["id"] == "ground") step["params"]["quiet_way"] = 0.1;
+    }
+    const std::string near = list.dump();
+    Mower runs_on(true, near.c_str());
+    runs_on.watchdog = false;
+    runs_on.PutOnGround();
+    ASSERT_EQ(runs_on.Start("ground", json::array({"area_clear"})), "");
+    const json end = runs_on.RunToEnd(30);
+    ASSERT_EQ(end["reason"], "LIMIT") << end.dump();
+    EXPECT_EQ(end["value_id"], "straight_way");
+    EXPECT_LT(end["value"], 0.2);
   }
   Mower slow(true, GroundList().c_str());
   slow.watchdog_s = 1.5;
@@ -2649,6 +2667,46 @@ TEST(Firmware, ARealFailureNeedsTwoRunsAndTakesTheEntryBack) {
   EXPECT_EQ(end["state"], "ok") << end.dump();
   EXPECT_TRUE(listed.Fw()["written"].is_null());
   EXPECT_EQ(listed.restarts, 0);
+}
+
+// Motors that do not do or tell what they were told are a failed measurement; STOP by hand may be repeated.
+TEST(Firmware, MotorsThatDoNotStopOrTellFailTheRun) {
+  const std::vector<std::pair<uint32_t, std::string>> cases = {{Bit("STOP"), "running"},
+                                                               {Bit("MOWER_NOT_STOPPED"), "failed"},
+                                                               {Bit("WHEEL_RUNAWAY") | Bit("STOP"), "failed"}};
+  for (const auto& [bits, result] : cases) {
+    FwMower mower;
+    const json before = mower.UpToWheels();
+    ASSERT_TRUE(before.is_null()) << before.dump();
+    ASSERT_EQ(mower.Start("fw_wheels"), "");
+    mower.Run(1.5);
+    ASSERT_TRUE(mower.program.running());
+    mower.Latch(bits | Bit("LATCH"));
+    const json end = mower.RunToEnd(1);
+    ASSERT_TRUE(end.is_object());
+    EXPECT_EQ(end["reason"], "EMERGENCY") << end.dump();
+    EXPECT_EQ(mower.program.Export()["runs"][0]["result"], result) << end.dump();
+  }
+
+  json list = json::parse(FwList());
+  list["steps"].insert(list["steps"].end() - 1, json::parse(R"(
+    {"id": "fw_blade", "stage": "firmware", "firmware": true, "check": "blade",
+     "params": {"node": "tron_mcu", "rpm": 2500, "emergency": ["HIGH_LEVEL"]},
+     "confirm": ["blade_removed", "hand_at_stop"]})"));
+  FwMower mower("none", list.dump());
+  mower.capabilities.blade_allowed = true;
+  mower.program.OnCapabilities(mower.capabilities);
+  mower.Run(0.2);
+  const json before = mower.PassRun();
+  ASSERT_TRUE(before.is_null()) << before.dump();
+  mower.Run(1.0);
+  // The motor reports while it is driven, nothing while it runs down.
+  mower.blade_mute = true;
+  ASSERT_EQ(mower.Start("fw_blade", json::array({"blade_removed", "hand_at_stop"})), "");
+  const json end = mower.RunToEnd(30);
+  ASSERT_TRUE(end.is_object());
+  EXPECT_EQ(end["reason"], "NO_DATA") << end.dump();
+  EXPECT_EQ(mower.program.Export()["runs"][0]["result"], "failed") << end.dump();
 }
 
 TEST(Firmware, OperatorErrorsRepeatAndOnlyTooManyEndTheRun) {

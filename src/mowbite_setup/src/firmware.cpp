@@ -37,12 +37,20 @@ constexpr int kOperatorErrors = 2;
 // Runs kept for the export; the oldest passed one goes first.
 constexpr size_t kKeptRuns = 30;
 
-// What ends a step without a measurement of the device: the user, the app, the driver or the OS, never the board.
+// What ends a step without a measurement of the device: the user, the app, the driver or the OS, never the board
+// (NoteMeasured tells the emergencies and missing values of its motors apart).
 bool OperatorError(const std::string& reason) {
   static const std::set<std::string> reasons = {
       "NOT_DONE",      "STOPPED",   "INTERRUPTED", "RELEASED",  "NO_DATA",          "LOGIC_REFUSED",
       "DRIVER_REFUSED", "NOT_OPENED", "RESTARTS_LOW", "EMERGENCY", "NO_RETURN", "FIRMWARE_CHANGED"};
   return reasons.count(reason) > 0;
+}
+
+// Emergencies that say of a motor of the board that it does not do or tell what it was told: a failed measurement.
+uint32_t MotorBits() {
+  static const uint32_t bits = EmergencyBit("MOWER_NOT_STOPPED") | EmergencyBit("WHEEL_RUNAWAY") |
+                               EmergencyBit("MOWER_RPM_TIMEOUT") | EmergencyBit("MOWER_RPM_LIMIT");
+  return bits;
 }
 
 template <typename Sum>
@@ -217,7 +225,10 @@ void Program::NoteMeasured(const Step& step, const std::string& state, const std
                               {"values", record.values},
                               {"rounds", record.rounds}};
   if (state == "ok") return;
-  if (state == "failed" && !OperatorError(reason)) {
+  const bool motor = reason == "EMERGENCY" && (hardware_.emergency_reason & MotorBits()) != 0;
+  const bool blade_silent =
+      reason == "NO_DATA" && IsBlade(step) && (!hardware_.blade_ok || !std::isfinite(hardware_.blade_rpm));
+  if (state == "failed" && (motor || blade_silent || !OperatorError(reason))) {
     EndMeasureRun("failed", step.id + " " + reason, wall);
     return;
   }
