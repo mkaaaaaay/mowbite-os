@@ -281,6 +281,16 @@ TEST_F(RestartDir, SessionFileStates) {
   EXPECT_NE(ReadSessionFile(path).error.find("larger"), std::string::npos);
 }
 
+TEST(Restart, BrokenBytesOfAKernelRecordStillHold) {
+  const std::string record = "1800000100 panic \xff\xfe\n x";
+  const Verdict v = JudgeStart(Session("MOWING", kOtherBoot, false), kBoot, record);
+  EXPECT_TRUE(v.hold);
+  EXPECT_EQ(v.detail, "panic ??? x");
+  Verdict broken = v;
+  broken.state_before = "\xff";
+  EXPECT_NO_THROW(RestartHoldText(broken, 1));
+}
+
 TEST_F(RestartDir, RestartHoldFile) {
   const std::string path = dir_ + "/" + kRestartHoldFile;
   EXPECT_FALSE(RestartHoldPresent(path));

@@ -2,6 +2,7 @@
 
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -18,9 +19,11 @@ constexpr size_t kMaxFileBytes = 4096;
 // A reason of the kernel record or an error text in an event: at most this long.
 constexpr size_t kMaxDetail = 200;
 
+// A record of a crash may hold broken bytes, which no JSON takes: they read as '?'.
 std::string Clip(std::string text) {
   while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' ')) text.pop_back();
   if (text.size() > kMaxDetail) text.resize(kMaxDetail);
+  std::replace_if(text.begin(), text.end(), [](char c) { return c < ' ' || c > '~'; }, '?');
   return text;
 }
 
@@ -68,7 +71,7 @@ std::string SessionText(const SessionRecord& record) {
                         {"waiting", record.waiting},
                         {"drivers_off", record.drivers_off},
                         {"home_only", record.home_only}}
-             .dump() +
+             .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) +
          "\n";
 }
 
@@ -189,7 +192,7 @@ std::string RestartHoldText(const Verdict& verdict, int64_t since) {
                         {"state_before", verdict.state_before},
                         {"job_id_before", verdict.job_id_before},
                         {"since", since}}
-             .dump() +
+             .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) +
          "\n";
 }
 
