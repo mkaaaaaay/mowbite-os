@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -109,6 +110,25 @@ class Base(unittest.TestCase):
 
 
 class Files(Base):
+    # Cut off between the name and the group, a file stayed of root alone and the broker never read it.
+    def test_each_file_has_its_group_before_its_name_and_at_every_start(self):
+        before, after = [], []
+        group = mock.Mock(gr_gid=4711)
+
+        def fchown(fd, _uid, gid):
+            before.append((os.readlink(f"/proc/self/fd/{fd}"), gid))
+
+        with mock.patch("os.geteuid", return_value=0), mock.patch("grp.getgrnam", return_value=group), \
+                mock.patch("os.fchown", side_effect=fchown), \
+                mock.patch("os.chown", side_effect=lambda path, uid, gid: after.append((path, gid))):
+            self.auth.files.internal("key")
+            named = {os.path.basename(path) for path, gid in before if gid == 4711}
+            self.assertLessEqual({"bridge.key.tmp", "internal.passwd.tmp", "internal.acl.tmp"}, named)
+            after.clear()
+            self.auth.files.internal("key")
+        self.assertIn((self.paths.bridge_key, 4711), after)
+        self.assertIn((self.auth.files.path("internal.acl"), 4711), after)
+
     # A message and the connections of each outer listener are bounded, the internal listener is not; the
     # configuration of the compose carrier names the same bounds.
     def test_conf_bounds_messages_and_outer_connections(self):

@@ -169,20 +169,26 @@ class BrokerFiles:
     def _write(self, path, text, mode=0o640):
         old = files.read_text(path)
         if old == text:
+            # One written before the power went may still be of root alone.
+            self._group(path, "mosquitto")
             return False
-        files.write_new(path, text, mode=mode)
-        self._group(path, "mosquitto")
+        files.write_new(path, text, mode=mode, group=self._gid("mosquitto"))
         self.on_change()
         return True
 
     @staticmethod
-    def _group(path, name):
+    def _gid(name):
         if os.geteuid() != 0:
-            return
+            return None
         try:
-            os.chown(path, 0, grp.getgrnam(name).gr_gid)
+            return grp.getgrnam(name).gr_gid
         except KeyError:
-            pass
+            return None
+
+    def _group(self, path, name):
+        group = self._gid(name)
+        if group is not None and os.stat(path).st_gid != group:
+            os.chown(path, 0, group)
 
     def internal(self, host_key):
         """The internal accounts: the bridge keeps its key while the file is there, the host takes a new one."""
@@ -196,8 +202,8 @@ class BrokerFiles:
             os.makedirs(folder, exist_ok=True)
             os.chmod(folder, 0o750)
             self._group(folder, "mowbite")
-            files.write_new(self.paths.bridge_key, bridge_key + "\n", mode=0o640)
-            self._group(self.paths.bridge_key, "mowbite")
+            files.write_new(self.paths.bridge_key, bridge_key + "\n", mode=0o640, group=self._gid("mowbite"))
+        self._group(self.paths.bridge_key, "mowbite")
         lines = files.read_text(self.path("internal.passwd")) or ""
         bridge_line = next((line.split(":", 1)[1] for line in lines.splitlines() if line.startswith("bridge:")), None)
         if bridge_line is None or not self._fits(bridge_key, bridge_line):

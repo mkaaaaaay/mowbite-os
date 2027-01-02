@@ -97,7 +97,8 @@ def read_json(path, limit=MAX_TEXT):
 
 # text (str or bytes) as the file at path in a folder of another user: whole or not at all, and nothing is written
 # through a link that waits there.
-def write_new(path, text, mode=0o644):
+# group: its gid, set before the file takes its name.
+def write_new(path, text, mode=0o644, group=None):
     tmp = path + ".tmp"
     with WRITING:
         remove(tmp)
@@ -105,6 +106,8 @@ def write_new(path, text, mode=0o644):
         with os.fdopen(fd, "wb" if isinstance(text, bytes) else "w") as f:
             f.write(text)
             f.flush()
+            if group is not None:
+                os.fchown(f.fileno(), -1, group)
             os.fsync(f.fileno())
         os.replace(tmp, path)
         sync_dir(os.path.dirname(path))
