@@ -42,7 +42,9 @@ with open(CONFIG, "w") as f:
             "    blade_stop_time: 8.0\n"
             "mowbite_logic:\n  ros__parameters:\n    mow_with_blade: true\n    gps_wait_time: 2.0\n"
             # The antenna of fake_tron, as in sim.yaml, which this file replaces.
-            "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n")
+            "    geometry:\n      antenna_x: 0.098\n      antenna_y: 0.0\n"
+            # From a lane 0.25 m inside the blade goes off 0.50 m beside it, where the follower would end the path.
+            "mowbite_follower:\n  ros__parameters:\n    max_cross_track: 0.7\n")
 
 
 def generate_test_description():
