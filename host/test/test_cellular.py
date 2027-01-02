@@ -53,6 +53,9 @@ class FakeModem:
         self.target = os.ttyname(self.slave)
         self.calls = []
         self.registered = "+CEREG: 0,1"
+        # Registered in GSM or UMTS: for data and for SMS.
+        self.gsm_data = "+CGREG: 0,2"
+        self.gsm = "+CREG: 0,2"
         self.silent = False
         self.inbox = []
         self.sms = []
@@ -91,7 +94,8 @@ class FakeModem:
             "AT+CGDCONT?": [f'+CGDCONT: 1,"IPV4V6","{self.apn}","0.0.0.0",0,0,0,0',
                             '+CGDCONT: 2,"IPV4V6","INTERNET.TELEKOM","0.0.0.0",0,0,0,0',
                             '+CGDCONT: 3,"IPV4V6","ims","0.0.0.0",0,0,0,0'],
-            "AT+CEREG?": [self.registered], 'AT+COPS?': ['+COPS: 0,0,"Telekom.de Telekom.de",7'],
+            "AT+CEREG?": [self.registered], "AT+CGREG?": [self.gsm_data], "AT+CREG?": [self.gsm],
+            'AT+COPS?': ['+COPS: 0,0,"Telekom.de Telekom.de",7'],
             "AT+QCSQ": ['+QCSQ: "LTE",72,-105,75,-13'], "AT+QIACT?": [], "AT+QIACT=1": [], "AT+QIDEACT=1": [],
             "AT+CMGL=4": self.inbox_lines(),
             "AT+CGPADDR": [f'+CGPADDR: 1,"{self.pdp if self.active else "0.0.0.0"}"', f'+CGPADDR: 2,"{self.bearer or "0.0.0.0"},0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0"',
@@ -291,10 +295,10 @@ class Base(unittest.TestCase):
 
 class Parsers(unittest.TestCase):
     def test_registration(self):
-        self.assertEqual(modem.parse_cereg(["+CEREG: 0,1"]), 1)
-        self.assertEqual(modem.parse_cereg(["+CEREG: 2,5,\"1A2B\",\"01\",7"]), 5)
-        self.assertEqual(modem.parse_cereg(["+CEREG: 3"]), 3)
-        self.assertIsNone(modem.parse_cereg([]))
+        self.assertEqual(modem.parse_registration(["+CEREG: 0,1"], "CEREG"), 1)
+        self.assertEqual(modem.parse_registration(["+CEREG: 2,5,\"1A2B\",\"01\",7"], "CEREG"), 5)
+        self.assertEqual(modem.parse_registration(["+CEREG: 3"], "CEREG"), 3)
+        self.assertIsNone(modem.parse_registration([], "CEREG"))
         self.assertTrue(modem.registered(1) and modem.registered(5))
         self.assertFalse(modem.registered(0) or modem.registered(2) or modem.registered(3) or modem.registered(None))
 
@@ -1092,6 +1096,25 @@ class Watchdog(Base):
         self.cell.restart()
         self.pump(15, 15.0)
         self.assertAlmostEqual(self._until_fault(), cellular.FAULT_RETRY, delta=60)
+
+    def test_without_lte_an_sms_goes_over_gsm(self):
+        self.modem.registered = "+CEREG: 0,0"
+        for gsm in ("+CREG: 0,1", "+CREG: 0,5", "+CREG: 0,6"):
+            self.modem.gsm = gsm
+            self.cell.sms_send("+4915112345678", gsm, "emergency")
+            self.cell.tick()
+            self.assertEqual(self.modem.sms[-1:], [("+4915112345678", gsm)])
+
+    def test_data_only_where_the_network_has_it(self):
+        self.modem.registered = "+CEREG: 0,0"
+        self.modem.gsm = "+CREG: 0,1"
+        self.cell.set(mode="always")
+        self.pump(4 * cellular.UNREGISTERED_RESTART, 15.0)
+        self.assertEqual(self.cell.get()["state"], "registered")
+        self.assertNotIn("AT+QIACT=1", self.modem.calls)
+        self.modem.gsm_data = "+CGREG: 0,1"
+        self.pump(120, 15.0)
+        self.assertEqual(self.cell.get()["state"], "data")
 
     def test_an_sms_in_the_wait_of_a_fault_goes_out_and_ends_it_with_a_network(self):
         self.modem.registered = "+CEREG: 0,2"

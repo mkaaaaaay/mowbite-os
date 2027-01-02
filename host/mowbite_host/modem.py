@@ -340,16 +340,18 @@ def _int(text):
         return None
 
 
-# 1 or 5 (home, roaming) is registered; None when the answer has no state.
-def parse_cereg(lines):
-    fields = _value(lines, "+CEREG")
+# The state of a registration, None when the answer has none. kind: CEREG in LTE, CGREG for data and CREG for SMS in
+# GSM and UMTS.
+def parse_registration(lines, kind):
+    fields = _value(lines, "+" + kind)
     if not fields:
         return None
     return _int(fields[1]) if len(fields) > 1 else _int(fields[0])
 
 
-def registered(state):
-    return state in (1, 5)
+# 1 or 5 (home, roaming) is registered; sms: also 6 or 7, for SMS only.
+def registered(state, sms=False):
+    return state in ((1, 5, 6, 7) if sms else (1, 5))
 
 
 TECHNIQUES = {0: "GSM", 2: "UMTS", 3: "GSM", 4: "UMTS", 5: "UMTS", 6: "UMTS", 7: "LTE", 9: "LTE", 10: "5G", 11: "5G",

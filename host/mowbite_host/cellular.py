@@ -248,7 +248,9 @@ class Cellular:
         self._firewall_reason = None
         self._firewall_next = 0.0
         self._seen = {}
+        # In a network at all, which is enough for an SMS, and in one with data.
         self._registered = False
+        self._packet = False
         self._profiles = None
         # Profiles whose notifications did not go out yet.
         self._unsent = set()
@@ -583,7 +585,7 @@ class Cellular:
             self._undial()
             with self._lock:
                 self._message = "the data limit of the month is reached"
-        if self._powered and want and not self._data and self._registered and now >= self._next_data and \
+        if self._powered and want and not self._data and self._packet and now >= self._next_data and \
                 not self._over_limit():
             self._next_data = now + DATA_RETRY
             self._dial()
@@ -684,10 +686,16 @@ class Cellular:
             self._route_ready = False
 
     def _read_state(self, at):
-        seen, registered = {}, None
-        with contextlib.suppress(AtError):
-            registered = modem.parse_cereg(at.command("AT+CEREG?", 3.0))
-        if modem.registered(registered):
+        seen, packet, network = {}, False, False
+        # Without LTE the modem falls back to GSM or UMTS: an SMS goes there too, where data may not.
+        for kind in ("CEREG", "CGREG", "CREG"):
+            with contextlib.suppress(AtError):
+                state = modem.parse_registration(at.command(f"AT+{kind}?", 3.0), kind)
+                packet = kind != "CREG" and modem.registered(state)
+                network = packet or kind == "CREG" and modem.registered(state, sms=True)
+            if network:
+                break
+        if network:
             with contextlib.suppress(AtError):
                 seen.update(modem.parse_cops(at.command("AT+COPS?", 5.0)))
             with contextlib.suppress(AtError):
@@ -698,8 +706,8 @@ class Cellular:
                     if rssi is not None:
                         seen["rssi"] = rssi
         with self._lock:
-            self._registered, self._seen = modem.registered(registered), seen
-            if not self._registered:
+            self._registered, self._packet, self._seen = network, packet, seen
+            if not packet:
                 self._data = False
             self._message = None if self._registered else "searching for a network"
 
@@ -853,7 +861,7 @@ class Cellular:
         self._power_off()
         with self._lock:
             self._powered = self._data = False
-            self._registered, self._seen = False, {}
+            self._registered, self._packet, self._seen = False, False, {}
             self._fails, self._unregistered_since, self._redial = 0, None, False
 
     def _recent(self):
