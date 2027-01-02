@@ -3,7 +3,7 @@
  * Unit tests of the XC9080 driver, compiled into xc9080.c (CONFIG_VIDEO_METOAK_STEREO_KUNIT_TEST): the enumerations
  * refuse every index but 0 (the vendor's driver read past its table there), setting a format writes nothing, the bus
  * and frame interval rkcif asks for before a stream are reported, and a stream start and stop write exactly the
- * vendor's sequences, on a fake i2c bus that records every write.
+ * vendor's sequences, on a fake i2c bus that records every write. The chip id is read again until the bridge answers.
  */
 
 #include <kunit/test.h>
@@ -14,6 +14,10 @@ struct xc9080_test_bus {
 	unsigned int writes;
 	/* 1-based number of the write that fails, 0 for none. */
 	unsigned int fail_at;
+	/* Reads of a register, and how many of the first get no answer or a wrong one. */
+	unsigned int reads;
+	unsigned int silent;
+	unsigned int wrong;
 };
 
 static int xc9080_test_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
@@ -31,6 +35,16 @@ static int xc9080_test_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int 
 		}
 		bus->writes++;
 		return 1;
+	}
+	if (num == 2 && msgs[0].len == 2 && (msgs[1].flags & I2C_M_RD) && msgs[1].len == 1) {
+		u16 reg = msgs[0].buf[0] << 8 | msgs[0].buf[1];
+
+		if (++bus->reads <= bus->silent)
+			return -ENXIO;
+		msgs[1].buf[0] = reg == XC9080_REG_ID_HI ? XC9080_ID >> 8 : XC9080_ID & 0xff;
+		if (bus->reads <= bus->wrong)
+			msgs[1].buf[0] = 0;
+		return 2;
 	}
 	return -EOPNOTSUPP;
 }
@@ -217,12 +231,45 @@ static void xc9080_test_stream_error(struct kunit *test)
 	KUNIT_EXPECT_EQ(test, bus->writes, (unsigned int)(3 + off));
 }
 
+/* A bridge that comes up late or answers wrongly at first is found; one that never answers ends after all tries. */
+static void xc9080_test_identify(struct kunit *test)
+{
+	struct xc9080_test_ctx *ctx = test->priv;
+	struct xc9080_test_bus *bus = ctx->bus;
+
+	KUNIT_EXPECT_EQ(test, xc9080_identify(ctx->xc), 0);
+	KUNIT_EXPECT_EQ(test, bus->reads, 2u);
+
+	bus->reads = 0;
+	bus->silent = 3;
+	KUNIT_EXPECT_EQ(test, xc9080_identify(ctx->xc), 0);
+	KUNIT_EXPECT_EQ(test, bus->reads, 5u);
+
+	bus->reads = 0;
+	bus->silent = 0;
+	bus->wrong = 2;
+	KUNIT_EXPECT_EQ(test, xc9080_identify(ctx->xc), 0);
+	KUNIT_EXPECT_EQ(test, bus->reads, 4u);
+
+	bus->reads = 0;
+	bus->silent = UINT_MAX;
+	KUNIT_EXPECT_EQ(test, xc9080_identify(ctx->xc), -ENXIO);
+	KUNIT_EXPECT_EQ(test, bus->reads, (unsigned int)XC9080_ID_TRIES);
+
+	bus->reads = 0;
+	bus->silent = 0;
+	bus->wrong = UINT_MAX;
+	KUNIT_EXPECT_EQ(test, xc9080_identify(ctx->xc), -ENODEV);
+	KUNIT_EXPECT_EQ(test, ctx->bus->writes, 0u);
+}
+
 static struct kunit_case xc9080_test_cases[] = {
 	KUNIT_CASE(xc9080_test_enum_index),
 	KUNIT_CASE(xc9080_test_set_fmt),
 	KUNIT_CASE(xc9080_test_bus),
 	KUNIT_CASE(xc9080_test_stream),
 	KUNIT_CASE(xc9080_test_stream_error),
+	KUNIT_CASE(xc9080_test_identify),
 	{}
 };
 

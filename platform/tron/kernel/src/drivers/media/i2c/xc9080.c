@@ -34,6 +34,8 @@
 #define XC9080_REG_ID_HI	0xfffb
 #define XC9080_REG_ID_LO	0xfffc
 #define XC9080_ID		0x7160
+#define XC9080_ID_TRIES		10
+#define XC9080_ID_WAIT_MS	500
 
 #define XC9080_PAGE_MIPI	0x26
 #define XC9080_REG_MIPI_CTRL	0x8010
@@ -322,11 +324,41 @@ static int xc9080_init_controls(struct xc9080 *xc)
 	return 0;
 }
 
+/*
+ * The bridge may need longer than its time after the power, and a probe that failed is never tried again: the stereo
+ * camera would stay away until the next boot.
+ */
+static int xc9080_identify(struct xc9080 *xc)
+{
+	struct device *dev = &xc->client->dev;
+	unsigned int try;
+	u8 hi = 0, lo = 0;
+	int ret;
+
+	for (try = 1; ; try++) {
+		ret = xc9080_read(xc, XC9080_REG_ID_HI, &hi);
+		ret = ret ?: xc9080_read(xc, XC9080_REG_ID_LO, &lo);
+		if (!ret && (hi << 8 | lo) == XC9080_ID) {
+			if (try > 1)
+				dev_warn(dev, "answered at try %u\n", try);
+			return 0;
+		}
+		if (try == XC9080_ID_TRIES)
+			break;
+		msleep(XC9080_ID_WAIT_MS);
+	}
+	if (ret) {
+		dev_err(dev, "no answer: %d\n", ret);
+		return ret;
+	}
+	dev_err(dev, "unexpected chip id %02x%02x\n", hi, lo);
+	return -ENODEV;
+}
+
 static int xc9080_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct xc9080 *xc;
-	u8 hi, lo;
 	int ret;
 
 	xc = devm_kzalloc(dev, sizeof(*xc), GFP_KERNEL);
@@ -350,17 +382,9 @@ static int xc9080_probe(struct i2c_client *client)
 		return ret;
 	usleep_range(2000, 3000);
 
-	ret = xc9080_read(xc, XC9080_REG_ID_HI, &hi);
-	ret = ret ?: xc9080_read(xc, XC9080_REG_ID_LO, &lo);
-	if (ret) {
-		dev_err(dev, "no answer: %d\n", ret);
+	ret = xc9080_identify(xc);
+	if (ret)
 		goto err_clk;
-	}
-	if ((hi << 8 | lo) != XC9080_ID) {
-		dev_err(dev, "unexpected chip id %02x%02x\n", hi, lo);
-		ret = -ENODEV;
-		goto err_clk;
-	}
 
 	v4l2_i2c_subdev_init(&xc->sd, client, &xc9080_subdev_ops);
 	ret = metoak_subdev_name(&xc->sd, dev, XC9080_NAME);
