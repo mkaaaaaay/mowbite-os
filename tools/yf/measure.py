@@ -86,6 +86,10 @@ FAST_REPEATS = 3
 # most FAST_DISTANCE_M in the driver's odometry; the runs of one case lie within FAST_SPREAD_M of each other.
 FAST_STAND_S = {"stop": 0.5, "quiet": 1.0}
 FAST_DISTANCE_M = {"stop": 0.30, "quiet": 0.60}
+KILL_HINT = "press STOP top if the wheels do not stand about 1 s later"
+# A killed driver reports nothing: its distance is the chalk mark's. The board stops the wheels 1.0 s after the last
+# frame of the host, at 0.5 m/s after 0.5 m, and they roll out as after STOP.
+FAST_KILL_DISTANCE_M = 0.80
 FAST_SPREAD_M = 0.15
 # A wheel this slow stands; the Tron reports up to 0.011 m/s for one standing wheel (07.11.).
 STILL_SPEED = 0.005
@@ -106,6 +110,10 @@ WATCH_END_S = 2.0
 # the board has stopped the wheels DRIVER_GONE_S after the signal, so every sample later is of the new one.
 THAW_STALE_S = 0.3
 DRIVER_GONE_S = 3.0
+# An abort waits ABORT_ANSWER_S for each answer, and up to ABORT_CONFIRM_S, longer than the blade motor runs down, for a
+# status that shows its effect.
+ABORT_ANSWER_S = 0.5
+ABORT_CONFIRM_S = 8.0
 # A wheel faster than this turns for wheels_state and for the look back of no_motion.
 TURN_SPEED = 0.02
 # The blade turns from this rpm on in M7; a report this much above the one before means it was driven up again.
@@ -225,6 +233,19 @@ class Abort(Exception):
 
 class Quit(Exception):
     pass
+
+
+def attempt(what, *args):
+    """One step of the way to standstill: whatever it raises, also another Ctrl+C, keeps none of the next from running.
+    Returns its result, None after an error."""
+    try:
+        return what(*args)
+    except (Exception, KeyboardInterrupt) as error:
+        try:
+            print(f"  !! {getattr(what, '__name__', what)}: {error!r}")
+        except (Exception, KeyboardInterrupt):
+            pass
+        return None
 
 
 def reason_text(bits):
@@ -513,6 +534,8 @@ class Recorder:
         self.imu_every = imu_every
         self.imu_count = 0
         self.full = False
+        # Why it stopped writing before its limit: a full disk, for example. The mower is stopped all the same.
+        self.error = None
         self.lock = threading.Lock()
 
     def write(self, kind, **fields):
@@ -520,15 +543,19 @@ class Recorder:
         with self.lock:
             if self.full:
                 return
-            if len(line) > self.left:
+            try:
+                if len(line) > self.left:
+                    self.full = True
+                    self.file.write(json.dumps({"t": time.monotonic(), "kind": "limit", "what": "size"}) + "\n")
+                    self.file.flush()
+                    return
+                self.left -= len(line)
+                self.file.write(line)
+                if kind != "imu":
+                    self.file.flush()
+            except (OSError, ValueError) as error:
                 self.full = True
-                self.file.write(json.dumps({"t": time.monotonic(), "kind": "limit", "what": "size"}) + "\n")
-                self.file.flush()
-                return
-            self.left -= len(line)
-            self.file.write(line)
-            if kind != "imu":
-                self.file.flush()
+                self.error = repr(error)
 
     def imu(self, **fields):
         self.imu_count += 1
@@ -765,8 +792,8 @@ class Mower:
             time.sleep(0.01)
         return future.result() if future.done() else None
 
-    def latch(self, why):
-        answer = self.call(self.emergency, SetEmergency.Request(latch=True, bits=0, reason=why))
+    def latch(self, why, timeout=3.0):
+        answer = self.call(self.emergency, SetEmergency.Request(latch=True, bits=0, reason=why), timeout)
         self.rec.write("latch", why=why, success=bool(answer and answer.success))
         return answer
 
@@ -780,12 +807,12 @@ class Mower:
                        **refusal)
         return answer
 
-    def set_blade(self, on, lease_s=2.0, percent=0, height_mm=0):
+    def set_blade(self, on, lease_s=2.0, percent=0, height_mm=0, timeout=3.0):
         """percent and height_mm 0: the driver's defaults."""
         if on and not self.stop_checked:
             raise Abort("blade on before the STOP check")
         answer = self.call(self.blade, SetBlade.Request(on=on, speed_percent=percent, height_mm=height_mm,
-                                                        lease_s=lease_s if on else 0.0))
+                                                        lease_s=lease_s if on else 0.0), timeout)
         self.rec.write("blade", on=on, lease_s=lease_s, percent=percent, height_mm=height_mm,
                        success=bool(answer and answer.success), message=answer.message if answer else "")
         return answer
@@ -896,11 +923,12 @@ class Person:
         if self.assume_yes:
             print(f"  {text}: (skipped)")
             return None
-        value = self.keys.read_line(f"  {text} (empty skips): ").strip().replace(",", ".")
-        try:
-            return float(value) if value else None
-        except ValueError:
-            return None
+        while True:
+            value = self.keys.read_line(f"  {text} (empty skips): ").strip().replace(",", ".")
+            try:
+                return float(value) if value else None
+            except ValueError:
+                print(f"  not a number: {value}")
 
 
 def driver_pids():
@@ -926,6 +954,14 @@ class Measurement:
     STOP_BUTTONS = (("STOP top", {"stop": True}), ("STOP rear", {"rear_stop": True}))
     # True: the board reports a pressed STOP until the release, also once it is let go.
     STOP_LATCHES = False
+    # The blade motor stands below blade_still_rpm, within blade_stop_s of going off (blade_stop_time of xcore_driver).
+    blade_still_rpm = M7_BLADE_RPM
+    blade_stop_s = 5.0
+    blade_lease_s = 2.0
+    blade_renew_s = 0.5
+    blade_height_mm = 0
+    # When the last accepted request for the blade went out.
+    blade_renewed = None
 
     def __init__(self, args, rec, mower, person, keys):
         self.args, self.rec, self.mower, self.person, self.keys = args, rec, mower, person, keys
@@ -995,10 +1031,12 @@ class Measurement:
         return self.wheels_state(limit) is False
 
     def show(self, label):
-        s = self.status()
+        s, age, _, _ = self.mower.snapshot()
         if s is None:
             print(f"     {label}: no hw/status")
             return
+        if age >= 0.5:
+            label = f"{label}, hw/status of {age:.1f} s ago"
         print(f"     {label}: emergency {s.emergency}, latched {s.emergency_latched}, reason "
               f"{reason_text(s.emergency_reason)}, stop {s.stop}, lift {s.lift}, bumper {s.bumper}, "
               f"blade {s.blade_motor.rpm} rpm")
@@ -1017,6 +1055,15 @@ class Measurement:
             self.mower.drive(v, w)
             time.sleep(0.1)
         return False
+
+    def drive_into_emergency(self, step, text, v, w):
+        """(v, w) for up to 10 s until the emergency of `text` comes. Without one the way to stop that was tried did not
+        work: the wheels stop and the step ends, nothing of it counts."""
+        if self.drive(v, w, 10.0, until=self.in_emergency):
+            return
+        self.mower.stop_wheels()
+        self.finding(step, f"no emergency within 10 s: {text}")
+        raise Abort()
 
     def release(self, step):
         """Releases the emergency once inputs are free; a refusal is shown."""
@@ -1152,15 +1199,115 @@ class Measurement:
         self.finding(step, f"hw/status still shows stop {STOP_CHECK_S:.0f} s after {button} was pressed")
         return False
 
-    def safe_stop(self, why):
-        """The abort: three stops, blade off, emergency latched."""
-        print(f"\n  ABORT ({why}): sending 3 stops, blade off, latch")
-        self.rec.write("abort", why=why)
-        self.mower.stop_wheels()
+    def stand_still(self, answer_s=3.0):
+        """Three stops, then the blade off; an error in one does not keep the other from going out."""
+        attempt(self.mower.stop_wheels)
         if self.blade_used:
-            self.mower.set_blade(False)
-        self.mower.latch("measurement aborted")
+            attempt(lambda: self.mower.set_blade(False, timeout=answer_s))
+
+    def stop_and_latch(self):
+        self.stand_still(ABORT_ANSWER_S)
+        attempt(lambda: self.mower.latch("measurement aborted", timeout=ABORT_ANSWER_S))
+
+    def safe_stop(self, why):
+        """The abort: three stops, blade off, emergency latched, before anything is shown or recorded; then whether the
+        driver shows that it worked."""
+        self.stop_and_latch()
+        attempt(lambda: self.rec.write("abort", why=why))
+        attempt(print, f"\n  ABORT ({why}): asked for 3 stops, blade off, latch\n"
+                       "  If a wheel or the blade still turns: press STOP, or take the battery out.")
+        attempt(self.confirm_stop)
+
+    def latched(self):
+        s, age, _, _ = self.mower.snapshot()
+        return s is not None and age < 0.5 and s.emergency_latched
+
+    def not_shown(self):
+        """What fresh reports do not show after an abort, as texts."""
+        missing = [] if self.latched() else ["the emergency is not shown latched"]
+        if not self.wheels_stand():
+            missing.append("the wheels are not shown standing")
+        if self.blade_used:
+            rpm = self.blade_rpm()
+            if rpm is None or rpm >= self.blade_still_rpm:
+                missing.append("the blade motor is not shown standing")
+        return missing
+
+    def confirm_stop(self):
+        """Up to ABORT_CONFIRM_S for a status that shows the abort; until the latch shows, all of it goes out again: a
+        driver that was frozen, gone or starting did not take it."""
+        end = time.monotonic() + ABORT_CONFIRM_S
+        missing = self.not_shown()
+        while missing and time.monotonic() < end:
+            if not self.latched():
+                self.stop_and_latch()
+            time.sleep(0.05)
+            missing = self.not_shown()
+        attempt(lambda: self.rec.write("abort_shown", missing=missing))
+        if missing:
+            self.finding("abort", f"NOT CONFIRMED: {'; '.join(missing)}. Press STOP now, or take the battery out.")
+        else:
+            print("     confirmed: latched, the wheels stand" + (", the blade motor stands" if self.blade_used else ""))
         self.show("after the abort")
+
+    def blade_rpm(self):
+        """The rpm of the blade motor in hw/status; None without a fresh report of the motors."""
+        s, age, _, _ = self.mower.snapshot()
+        return abs(s.blade_motor.rpm) if s is not None and age < 0.5 and s.blade_motor.ok else None
+
+    def blade_turns(self):
+        rpm = self.blade_rpm()
+        return rpm is not None and rpm >= self.blade_still_rpm
+
+    def blade_run(self, step, percent, seconds, until=None, height_mm=None):
+        """The blade motor on at `percent` on a renewed lease for `seconds`, or until `until` holds: True then; 0 %
+        and 0 mm: the driver's defaults. A refused request ends the step."""
+        height_mm = self.blade_height_mm if height_mm is None else height_mm
+        how = f" at {percent} %, {height_mm} mm" if percent else ""
+        print(f"     sending hw/blade on{how}, lease {self.blade_lease_s} s, every {self.blade_renew_s} s, for up to "
+              f"{seconds:.0f} s")
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if until and until():
+                return True
+            asked = time.monotonic()
+            answer = self.mower.set_blade(True, self.blade_lease_s, percent, height_mm)
+            if answer is None or not answer.success:
+                if until and until():
+                    return True
+                self.finding(step, f"hw/blade refused: {answer.message if answer else 'no answer'}")
+                raise Abort()
+            self.blade_renewed = asked
+            if self.wait(self.blade_renew_s, until):
+                return True
+        return False
+
+    def blade_turning(self, step, percent):
+        """`percent` for BLADE_RUN_S; the rpm the MCU reports then. A motor that does not turn ends the step."""
+        self.blade_run(step, percent, BLADE_RUN_S)
+        rpm = self.blade_rpm()
+        if self.in_emergency() or not self.blade_turns():
+            self.mower.set_blade(False)
+            self.show("blade")
+            at = f" at {percent} %" if percent else ""
+            self.finding(step, f"the blade motor reports {rpm} rpm after {BLADE_RUN_S:.0f} s{at}")
+            raise Abort()
+        print(f"     the blade motor turns at {rpm} rpm")
+        return rpm
+
+    def blade_stands(self, step, since, what, seconds=None):
+        """s from `since` until hw/status showed the blade motor standing, waiting up to `seconds` (blade_stop_s) for
+        it. A motor that still turns ends the step."""
+        limit = self.blade_stop_s if seconds is None else seconds
+        rpm = self.blade_rpm
+        if not self.wait(max(0.0, since + limit - time.monotonic()),
+                         until=lambda: rpm() is not None and rpm() < self.blade_still_rpm):
+            self.finding(step, f"the blade motor reports {rpm()} rpm {limit:.0f} s after {what}")
+            print("  -> the blade motor may still turn: press STOP now")
+            raise Abort()
+        still = time.monotonic() - since
+        print(f"     the blade motor stood {still:.1f} s after {what} (the MCU reports it about once a second)")
+        return still
 
     def signal_driver(self, step, sig):
         pids = driver_pids()
@@ -1371,11 +1518,10 @@ class Measurement:
                     threading.Timer(1.0, self.mower.latch, args=("measurement M5",)).start()
                 else:
                     self.person.act_later(text, fake, after=1.0, hold=hold)
-                if not self.drive(0.1, 0.0, 10.0, until=self.in_emergency):
-                    self.finding(step, f"no emergency: {text}")
-                    self.mower.stop_wheels()
+                self.drive_into_emergency(step, text, 0.1, 0.0)
                 self.show("emergency")
                 self.wait(max(hold, 0.5) + 1.0)
+                self.no_motion(step, 0.5, "in the emergency")
                 if not self.person.fake and fake is not None:
                     self.person.act("let go of the input")
                 self.no_motion(step, 2.0, "with the input free and no new command")
@@ -1421,59 +1567,86 @@ class Measurement:
             print(f"\n{step} needs --blade (own word of the user, blade disc off first).")
             return
         self.blade_used = True
-        items = [("blade on for 5 s with a renewed lease, then off", "off", None),
-                 ("blade on for 5 s, then the lease runs out", "lease", None),
-                 ("blade on, press STOP top", "input", {"stop": True}),
-                 ("blade on, lift the front left (the board waits 2.5 s)", "input", {"lift_left": True}),
-                 ("blade on, push the rear hood", "input", {"bumper": True}),
-                 ("blade on, driver frozen 3 s", "freeze", None),
-                 ("blade on, driver killed", "kill", None)]
+        on = f"blade motor on for {BLADE_RUN_S:.0f} s"
+        items = [(f"{on}, then off", "off", None),
+                 (f"{on}, then the lease runs out", "lease", None),
+                 ("blade motor on, press STOP top", "input", {"stop": True}),
+                 ("blade motor on, lift the front left (the board waits 2.5 s)", "input", {"lift_left": True}),
+                 ("blade motor on, push the rear hood", "input", {"bumper": True}),
+                 ("blade motor on, driver frozen 3 s", "freeze", None),
+                 ("blade motor on, driver killed", "kill", None)]
         for text, how, fake in items:
-            if not self.ask(f"{step} blade (hw/blade on, lease 2 s renewed every 0.5 s): {text}"):
+            if not self.ask(f"{step} disc OFF, jacked up, you at STOP (hw/blade on, lease {self.blade_lease_s} s "
+                            f"renewed every {self.blade_renew_s} s): {text}"):
                 continue
             self.ready(step)
             self.mark(step, text)
-            print("     sending hw/blade on, lease 2.0 s, every 0.5 s")
-            end = time.monotonic() + 5.0
-            if how == "input":
-                self.person.act_later(text, fake, after=3.0, hold=3.5)
-            while time.monotonic() < end and not self.in_emergency():
-                self.check_keys()
-                self.mower.set_blade(True, 2.0)
-                self.wait(0.5)
+            self.blade_turning(step, 0)
             if how == "off":
                 print("     sending hw/blade off")
+                since, what = time.monotonic(), "the off request"
                 self.mower.set_blade(False)
-            elif how == "freeze":
-                pid = self.signal_driver(step, signal.SIGSTOP)
-                try:
-                    self.wait(3.0)
-                except BaseException:
-                    os.kill(pid, signal.SIGCONT)
-                    self.rec.write("signal", signal="SIGCONT", pid=pid)
-                    raise
-                back = time.monotonic() + THAW_STALE_S
-                self.thaw(step, pid)
-            elif how == "kill":
-                pid = self.signal_driver(step, signal.SIGKILL)
-                back = time.monotonic() + DRIVER_GONE_S
-                self.wait(DRIVER_GONE_S)
-                self.wait_for_driver(step, pid, self.args.restart_wait)
-            self.wait(6.0)
-            if how in ("freeze", "kill"):
-                rose = blade_rose_after(self.mower.blade_log(), back, M7_BLADE_RPM)
-                if rose is not None:
-                    self.finding(step, f"blade driven up again {time.monotonic() - rose:.1f} s ago after the driver "
-                                       f"came back without a new command: {text}")
-                    raise Abort()
+            elif how == "lease":
+                since, what = self.blade_renewed + self.blade_lease_s, "the end of the lease"
+            elif how == "input":
+                since, what = self.blade_into_emergency(step, 0, text, fake, hold=3.5), "the emergency"
+            else:
+                self.blade_without_driver(step, text, how)
+                since, what = time.monotonic(), "the driver came back"
+            self.blade_stands(step, since, what)
             self.show("after")
-            if how == "input" and not self.person.fake:
+            if how == "input" and self.person.fake:
+                self.person.done()
+            elif how == "input":
                 self.person.act("let go of the input; STOP top locks: unlock it by hand")
-            self.release(step)
-            self.wait(1.0)
-            s = self.status()
-            if s is not None and abs(s.blade_motor.rpm) >= M7_BLADE_RPM:
-                self.finding(step, f"blade still at {s.blade_motor.rpm} rpm: {text}")
+            self.blade_stays_off(step, text)
+
+    def blade_into_emergency(self, step, percent, text, fake, hold=1.0):
+        """The blade motor goes on turning until the person's input brings the emergency, for up to --input-wait s;
+        without one it goes off and the step ends. Returns when the emergency came."""
+        wait = self.args.input_wait
+        self.person.act_later(f"{step} now, within {wait:.0f} s: {text}", fake, after=1.0, hold=hold)
+        started = time.monotonic()
+        if not self.blade_run(step, percent, wait, until=self.in_emergency):
+            self.mower.set_blade(False)
+            self.finding(step, f"no emergency within {wait:.0f} s: {text}")
+            raise Abort()
+        since = self.mower.emergency_since
+        return since if since is not None and since >= started else time.monotonic()
+
+    def blade_stays_off(self, step, text):
+        """The blade motor stays off with the input free, through the release and after it."""
+        if self.wait(1.0, until=self.blade_turns):
+            self.finding(step, f"the blade motor turned with the input free, before the release: {text}")
+            raise Abort()
+        self.release(step)
+        if self.wait(2.0, until=self.blade_turns):
+            self.finding(step, f"the blade motor turned after the release without a request: {text}")
+            raise Abort()
+
+    def blade_without_driver(self, step, text, how):
+        """The driver frozen for 3 s or killed while the blade motor turns, until it is back: it must not drive the
+        blade up again."""
+        pid = self.signal_driver(step, signal.SIGSTOP if how == "freeze" else signal.SIGKILL)
+        if how == "freeze":
+            try:
+                self.wait(3.0)
+            except BaseException:
+                os.kill(pid, signal.SIGCONT)
+                self.rec.write("signal", signal="SIGCONT", pid=pid)
+                raise
+            back = time.monotonic() + THAW_STALE_S
+            self.thaw(step, pid)
+        else:
+            back = time.monotonic() + DRIVER_GONE_S
+            self.wait(DRIVER_GONE_S)
+            self.wait_for_driver(step, pid, self.args.restart_wait)
+        self.wait(6.0)
+        rose = blade_rose_after(self.mower.blade_log(), back, M7_BLADE_RPM)
+        if rose is not None:
+            self.finding(step, f"blade driven up again {time.monotonic() - rose:.1f} s ago after the driver came back "
+                               f"without a new command: {text}")
+            raise Abort()
 
     def m8(self):
         step = "M8"
@@ -1484,7 +1657,7 @@ class Measurement:
         raised = limit is not None and limit > GROUND_WHEEL_SPEED + 1e-6
         items = [("0.3 m/s straight, press STOP top after about 2 s", 0.3, 0.0, {"stop": True}, None),
                  ("0.3 m/s straight for 3 s, then no command (driver stops)", 0.3, 0.0, None, "quiet"),
-                 ("0.3 m/s straight for 2 s, then the driver killed", 0.3, 0.0, None, "kill"),
+                 (f"0.3 m/s straight for 2 s, then the driver killed; {KILL_HINT}", 0.3, 0.0, None, "kill"),
                  ("0.1 m/s backward against a soft obstacle for up to 10 s", -0.1, 0.0, {"bumper": True}, None),
                  ("turn on the spot at 0.3 rad/s for 5 s", 0.0, 0.3, None, "quiet")]
         if raised:
@@ -1527,9 +1700,15 @@ class Measurement:
             self.rec.write("fast_top_skipped", step=step, first_steady=first_steady, top=top)
             return
         for text, how in ((f"{top:.2f} m/s straight, press STOP top after about 2 s", "stop"),
-                          (f"{top:.2f} m/s straight for 3 s, then no command (driver stops)", "quiet"),
-                          (f"{top:.2f} m/s straight for 2 s, then the driver killed", "kill")):
+                          (f"{top:.2f} m/s straight for 3 s, then no command (driver stops)", "quiet")):
             self.fast_case(step, text, top, how, n)
+        # Nobody but the board stops these, so it has to have shown that it does, slower and in the air.
+        if not self.ask(f"{step} fast runs with the driver killed: did M4 and, on the ground, '0.3 m/s straight, then "
+                        "the driver killed' pass in the normal start?"):
+            return
+        text = "{:.2f} m/s straight for 2 s, then the driver killed; " + KILL_HINT
+        if self.fast_case(step, text.format(FAST_FIRST_SPEED), FAST_FIRST_SPEED, "kill", 1):
+            self.fast_case(step, text.format(top), top, "kill", n)
 
     def fast_case(self, step, text, v, how, n):
         """Up to n runs of one fast case, each checked against its limits, then their spread; the results of the runs."""
@@ -1554,20 +1733,23 @@ class Measurement:
         if fake is not None:
             self.person.act_later(text, fake, after=2.0, hold=1.0)
             started = time.monotonic()
-            if not self.drive(v, w, 10.0, until=self.in_emergency):
-                self.finding(step, f"no emergency: {text}")
-                self.mower.stop_wheels()
+            self.drive_into_emergency(step, text, v, w)
             # The script sees the emergency up to 0.1 s late; the distance counts from its first status.
             since = self.mower.emergency_since
             cause = since if since is not None and since >= started else time.monotonic()
+        elif self.drive(v, w, 2.0 if how == "kill" else 3.0 if w == 0 else 5.0, until=self.in_emergency):
+            # Not what the run is for: nothing of it counts.
+            self.mower.stop_wheels()
+            self.show("emergency")
+            self.finding(step, f"an emergency nobody caused: {text}")
+            raise Abort()
         elif how == "kill":
-            self.drive(v, w, 2.0, until=self.in_emergency)
             cause = time.monotonic()
             pid = self.signal_driver(step, signal.SIGKILL)
+            print(f"     the driver is killed: {KILL_HINT}")
             self.wait(DRIVER_GONE_S)
             self.wait_for_driver(step, pid, self.args.restart_wait)
         else:
-            self.drive(v, w, 3.0 if w == 0 else 5.0, until=self.in_emergency)
             cause = self.mower.last_cmd_at or time.monotonic()
         self.wait(2.0)
         log = self.mower.odometry()
@@ -1583,9 +1765,6 @@ class Measurement:
                       f"{'emergency' if fake else 'last command'} until it stood ({stood}); before: {steady} m/s")
                 self.rec.write("stopping", step=step, text=text, odometry_m=result["metres"],
                                stand_s=result["stand_s"], steady=result["steady"])
-            chalk = self.person.number("stopping distance at the chalk line in m")
-            if chalk is not None:
-                self.rec.write("stopping_chalk", step=step, text=text, metres=chalk)
         # The look back starts when the wheels first stood, after a kill when the board has stopped them.
         back = cause + DRIVER_GONE_S if how == "kill" else first_still(log, cause, self.mower.wheel_distance)
         self.no_motion(step, 1.0, "after the stop", since=back)
@@ -1595,6 +1774,16 @@ class Measurement:
                 self.finding(step, f"{text}: {problem}")
             if problems:
                 raise Abort()
+        # Asked only now that the wheels were seen standing: an answer takes its time.
+        if w == 0:
+            chalk = self.person.number("stopping distance at the chalk line in m")
+            if chalk is not None:
+                self.rec.write("stopping_chalk", step=step, text=text, metres=chalk)
+            if fast and how == "kill" and not self.person.assume_yes:
+                if chalk is None or not 0 <= chalk <= FAST_KILL_DISTANCE_M:
+                    shown = "no distance at the chalk line" if chalk is None else f"{chalk:.2f} m at the chalk line"
+                    self.finding(step, f"{text}: {shown}, limit {FAST_KILL_DISTANCE_M:.2f} m")
+                    raise Abort()
         if not self.person.fake and fake is not None:
             self.person.act("let go; STOP top locks: unlock it by hand" if fake.get("stop") else "let go")
         self.release(step)
@@ -1629,9 +1818,9 @@ class Measurement:
                 if name in self.STANDSTILL_STEPS or self.stop_check(name):
                     self.STEPS[name](self)
             except Abort as abort:
+                self.safe_stop("key or failed check")
                 if abort.args:
                     self.finding(name, abort.args[0])
-                self.safe_stop("key or failed check")
                 if self.person.assume_yes or not self.person.ask("continue with the next step?"):
                     return False
             except Quit:
@@ -1866,6 +2055,7 @@ class TronMeasurement(Measurement):
     STOP_LATCHES = True
     # tron_mcu reports the mower's own maximum; the T steps keep to AIR_WHEEL_SPEED (run).
     RAISED_START_LIMITED = False
+    blade_height_mm = TRON_BLADE_HEIGHT_MM
 
     def __init__(self, args, rec, mower, person, keys, start):
         super().__init__(args, rec, mower, person, keys)
@@ -1882,10 +2072,6 @@ class TronMeasurement(Measurement):
     @property
     def speed(self):
         return self.turn_speed or TRON_FIRST_SPEED
-
-    def safe_stop(self, why):
-        super().safe_stop(why)
-        print("  If a wheel still turns: press STOP, or take the battery out.")
 
     def capture_path(self, label):
         return f"{self.start.log_stem}-{label}.capture"
@@ -1919,10 +2105,7 @@ class TronMeasurement(Measurement):
         EMERGENCY_STAND_S of it. Returns that time."""
         self.person.act_later(text, fake, after=1.0, hold=hold)
         started = time.monotonic()
-        if not self.drive(self.speed, 0.0, 10.0, until=self.in_emergency):
-            self.mower.stop_wheels()
-            self.finding(step, f"no emergency within 10 s: {text}")
-            raise Abort()
+        self.drive_into_emergency(step, text, self.speed, 0.0)
         since = self.mower.emergency_since
         since = since if since is not None and since >= started else time.monotonic()
         stand = self.stand_after(since)
@@ -2091,8 +2274,7 @@ class TronMeasurement(Measurement):
         if stand is None:
             self.finding(step, f"host gone ({way}) run {n}: the wheels still turned {HOST_GONE_WINDOW_S:.0f} s after "
                                "the signal")
-            if way == "kill" and not self.person.fake:
-                self.person.act("the wheels may still turn without a stop from the host: press STOP now")
+            print("  -> the wheels may still turn: press STOP now")
             raise Abort()
         # The driver is gone or frozen for the whole window; every sample after it is of the new one.
         self.no_motion(step, 3.0, "after tron_mcu came back without a new command", since=since + HOST_GONE_WINDOW_S)
@@ -2357,63 +2539,6 @@ class TronMeasurement(Measurement):
             self.start.restart_driver()
         self.wait_driver_back(step, old)
 
-    def blade_rpm(self):
-        """The rpm of the blade motor in hw/status; None without a fresh report of the motors."""
-        s, age, _, _ = self.mower.snapshot()
-        return abs(s.blade_motor.rpm) if s is not None and age < 0.5 and s.blade_motor.ok else None
-
-    def blade_turns(self):
-        rpm = self.blade_rpm()
-        return rpm is not None and rpm >= self.blade_still_rpm
-
-    def blade_run(self, step, percent, seconds, until=None, height_mm=TRON_BLADE_HEIGHT_MM):
-        """The blade motor on at `percent` on a renewed lease for `seconds`, or until `until` holds: True then. A
-        refused request ends the step. blade_renewed is when the last accepted request went out."""
-        print(f"     sending hw/blade on at {percent} %, {height_mm} mm, lease {self.blade_lease_s} s, "
-              f"every {self.blade_renew_s} s, for up to {seconds:.0f} s")
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
-            if until and until():
-                return True
-            asked = time.monotonic()
-            answer = self.mower.set_blade(True, self.blade_lease_s, percent, height_mm)
-            if answer is None or not answer.success:
-                if until and until():
-                    return True
-                self.finding(step, f"hw/blade refused: {answer.message if answer else 'no answer'}")
-                raise Abort()
-            self.blade_renewed = asked
-            if self.wait(self.blade_renew_s, until):
-                return True
-        return False
-
-    def blade_turning(self, step, percent):
-        """`percent` for BLADE_RUN_S; the rpm the MCU reports then. A motor that does not turn ends the step."""
-        self.blade_run(step, percent, BLADE_RUN_S)
-        rpm = self.blade_rpm()
-        if self.in_emergency() or not self.blade_turns():
-            self.mower.set_blade(False)
-            self.show("blade")
-            self.finding(step, f"the blade motor reports {rpm} rpm after {BLADE_RUN_S:.0f} s at {percent} %")
-            raise Abort()
-        print(f"     the blade motor turns at {rpm} rpm")
-        return rpm
-
-    def blade_stands(self, step, since, what, seconds=None):
-        """s from `since` until hw/status showed the blade motor standing, waiting up to `seconds` (blade_stop_s) for
-        it. A motor that still turns ends the step."""
-        limit = self.blade_stop_s if seconds is None else seconds
-        rpm = self.blade_rpm
-        if not self.wait(max(0.0, since + limit - time.monotonic()),
-                         until=lambda: rpm() is not None and rpm() < self.blade_still_rpm):
-            self.finding(step, f"the blade motor reports {rpm()} rpm {limit:.0f} s after {what}")
-            if not self.person.fake:
-                self.person.act("the blade motor may still turn: press STOP now")
-            raise Abort()
-        still = time.monotonic() - since
-        print(f"     the blade motor stood {still:.1f} s after {what} (the MCU reports it about once a second)")
-        return still
-
     def blade_basics(self, step):
         for percent in self.args.blade_percent:
             text = f"on at {percent} % for {BLADE_RUN_S:.0f} s, then off"
@@ -2451,27 +2576,14 @@ class TronMeasurement(Measurement):
                 self.ready(step)
                 self.mark(step, text + run)
                 rpm = self.blade_turning(step, percent)
-                self.person.act_later(f"{step} now, within {wait:.0f} s: {text}", fake, after=1.0, hold=1.0)
-                started = time.monotonic()
-                if not self.blade_run(step, percent, wait, until=self.in_emergency):
-                    self.mower.set_blade(False)
-                    self.finding(step, f"no emergency within {wait:.0f} s: {text}")
-                    raise Abort()
-                since = self.mower.emergency_since
-                since = since if since is not None and since >= started else time.monotonic()
+                since = self.blade_into_emergency(step, percent, text, fake)
                 still = self.blade_stands(step, since, "the emergency")
                 self.rec.write("blade_emergency", step=step, text=text, run=i + 1, rpm=rpm, still_s=still)
                 self.show("emergency")
                 self.wait(1.5)
                 if not self.person.fake:
                     self.person.act(f"{step}: the blade motor stands; {free}, hands off")
-                if self.wait(1.0, until=self.blade_turns):
-                    self.finding(step, f"the blade motor turned with the input free, before the release: {text}")
-                    raise Abort()
-                self.release(step)
-                if self.wait(2.0, until=self.blade_turns):
-                    self.finding(step, f"the blade motor turned after the release without a request: {text}")
-                    raise Abort()
+                self.blade_stays_off(step, text)
 
     def t7(self):
         tilts, unlifted = self.lift_angles("T7.1")
@@ -2833,8 +2945,7 @@ class TronMeasurement(Measurement):
         self.rec.write("hold", step=step, case=case, run=n, since=since, stand_s=stand, restarted=restarted)
         if stand is None:
             self.finding(step, f"{case} run {n}: the wheels still turned after the silence and its stops")
-            if not self.person.fake:
-                self.person.act("the wheels may still turn: press STOP now")
+            print("  -> the wheels may still turn: press STOP now")
             raise Abort()
         print(f"     the wheels stood {stand:.2f} s after the silence began"
               + ("" if restarted is None else
@@ -3139,21 +3250,20 @@ def main(argv=None):
         pass
     except KeyboardInterrupt:
         measurement.safe_stop("interrupted")
+    except Exception as error:
+        measurement.safe_stop(f"error in the programme: {error!r}")
+        raise
     finally:
-        try:
-            mower.stop_wheels()
-            if measurement.blade_used:
-                mower.set_blade(False)
-        finally:
-            if start is not None:
-                start.close()
+        measurement.stand_still()
+        if start is not None:
+            attempt(start.close)
         proposal = measurement.proposal() if tron else None
         rec.write("end", complete=complete, findings=measurement.findings, proposal=proposal)
-        keys.restore()
-        mower.close()
-        rclpy.shutdown()
-        rec.close()
-    print(f"\nRecording: {path}" + (" (limit reached)" if rec.full else ""))
+        for end in (keys.restore, mower.close, rclpy.shutdown, rec.close):
+            attempt(end)
+    if rec.error:
+        measurement.findings.append(f"recording: stopped early, {rec.error}")
+    print(f"\nRecording: {path}" + (" (limit reached)" if rec.full and not rec.error else ""))
     for f in measurement.findings:
         print(f"Finding {f}")
     if proposal:

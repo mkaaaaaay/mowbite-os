@@ -440,16 +440,14 @@ class TestStandstill(unittest.TestCase):
         run.args = types.SimpleNamespace(blade=True, restart_wait=1.0)
         run.ask = lambda text: "frozen" in text
         run.ready = run.mark = run.show = run.release = lambda *a: None
-        run.in_emergency = lambda: True
         run.wait = lambda *a, **k: False
-        run.status = lambda: None
         run.person = types.SimpleNamespace(fake=True)
         returned = []
         run.signal_driver = lambda step, sig: 1
         run.thaw = lambda step, pid: returned.append(time.monotonic() + m.THAW_STALE_S)
         run.mower.blade_log = lambda: [(returned[0] - 0.2, 2800, True)] + [
             (returned[0] + 0.5 + k, rpm, True) for k, rpm in enumerate(rpm_after_return)]
-        run.mower.set_blade = lambda *a: None
+        run.blade_turning = run.blade_stands = run.blade_stays_off = lambda *a: None
         return run
 
     # M7: a blade the returned driver drives up again without a new command is a finding, running down is not.
@@ -505,6 +503,378 @@ class TestStandstill(unittest.TestCase):
         with mock.patch.object(m, "host_gone_result", return_value=result):
             run.host_gone_run("T2", "kill", 9, 1)
         self.assertEqual(watches[0], 100.0 + m.HOST_GONE_WINDOW_S)
+
+
+class Clock:
+    """Stands in for the module time: it goes on only while the programme sleeps."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self):
+        self.now += 1e-4
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def time(self):
+        return self.now
+
+
+class Bench:
+    """Stands in for Mower: the wheels follow the last command for 0.5 s, the blade motor the lease, and STOP latches.
+    Faults: deaf (STOP brings no emergency), blade_refused, blade_dead (it does not turn), blade_unknown (its reports
+    are not ok), blade_runs_on (also without lease, off or in the emergency), wheels_run_on (in the emergency),
+    emergency_at (of its own, s after the first command), gone_for (s without an answer or a report after SIGKILL)."""
+    wheel_distance = 0.4
+    stop_checked = True
+
+    def __init__(self, clock, **faults):
+        self.clock, self.faults = clock, faults
+        self.presses, self.log, self.blade_reports, self.calls = [], [], [], []
+        self.command, self.last_cmd_at, self.lease_until = 0.0, None, 0.0
+        self.first_cmd_at = self.emergency_since = self.emergency_cause = None
+        self.turned, self.gone_until = False, 0.0
+        self.wheel_limit = self.max_linear_speed = m.GROUND_WHEEL_SPEED
+
+    def snapshot(self):
+        now = self.clock.now
+        stop = any(start <= now < end for start, end in self.presses) and not self.faults.get("deaf")
+        own = self.faults.get("emergency_at")
+        own = own is not None and self.first_cmd_at is not None and now >= self.first_cmd_at + own
+        if (stop or own) and self.emergency_since is None:
+            self.emergency_since, self.emergency_cause = now, "STOP" if stop else "its own"
+        latched = self.emergency_since is not None
+        if latched:
+            self.lease_until = 0.0
+        driven = self.last_cmd_at is not None and now - self.last_cmd_at < 0.5
+        v = self.command if driven and (not latched or self.faults.get("wheels_run_on")) else 0.0
+        on = now < self.lease_until and not latched and not self.faults.get("blade_dead")
+        self.turned = self.turned or on
+        rpm = 2800 if on or (self.turned and self.faults.get("blade_runs_on")) else 0
+        ok = not self.faults.get("blade_unknown")
+        self.log.append((now, v, 0.0))
+        self.blade_reports.append((now, rpm, ok))
+        status = types.SimpleNamespace(stop=stop, emergency=latched, emergency_latched=latched, telemetry_ok=True,
+                                       emergency_reason=4 if latched else 0, lift=False, bumper=False,
+                                       blade_motor=types.SimpleNamespace(rpm=rpm, ok=ok))
+        age = max(0.0, self.gone_until - now)
+        return status, age, (v, 0.0), age
+
+    def wheel_speeds(self, v, w):
+        return v - w * self.wheel_distance / 2, v + w * self.wheel_distance / 2
+
+    def clamp(self, v, w):
+        return max(-self.wheel_limit, min(self.wheel_limit, v)), w
+
+    def drive(self, v, w):
+        self.command, self.last_cmd_at = self.clamp(v, w)[0], self.clock.now
+        self.first_cmd_at = self.first_cmd_at or self.clock.now
+        self.calls.append(("drive", self.command))
+
+    def stop_wheels(self):
+        if not (self.faults.get("wheels_run_on") and self.emergency_since):
+            self.command = 0.0
+        self.calls.append(("stop",))
+
+    def set_blade(self, on, lease_s=2.0, percent=0, height_mm=0, timeout=3.0):
+        self.calls.append(("blade", on))
+        self.snapshot()
+        good = not on or not (self.faults.get("blade_refused") or self.emergency_since)
+        if good:
+            self.lease_until = self.clock.now + lease_s if on else 0.0
+        return types.SimpleNamespace(success=good, message="" if good else "refused")
+
+    def latch(self, why, timeout=3.0):
+        self.calls.append(("latch", why))
+        if self.clock.now < self.gone_until:
+            self.clock.sleep(timeout)
+            return None
+        self.emergency_since = self.emergency_since or self.clock.now
+        return types.SimpleNamespace(success=True)
+
+    def release(self):
+        self.calls.append(("release",))
+        self.emergency_since = None
+        return types.SimpleNamespace(success=True, message="", code="")
+
+    def odometry(self):
+        return list(self.log)
+
+    def blade_log(self):
+        return list(self.blade_reports)
+
+    def travelled(self, since):
+        return sum(abs(v) * (b - a) for (a, v, _), (b, _, _) in zip(self.log, self.log[1:]) if a >= since)
+
+    def tripped(self):
+        # Asked all the time while the programme waits: the reports go on.
+        self.snapshot()
+
+    def set_guard(self, guard):
+        pass
+
+
+class Hands:
+    """Stands in for Person at a mower (not a rehearsal): answers y to the questions that hold `steps`, presses in time
+    and notes what it was asked, with the calls of the mower up to then."""
+    fake, assume_yes, chalk = False, True, None
+
+    def __init__(self, bench, steps):
+        self.bench, self.steps, self.asked, self.acts, self.numbers = bench, steps, [], [], []
+
+    def ask(self, text):
+        self.asked.append(text)
+        return self.steps in text
+
+    def act(self, text, fake=None, hold=0.0):
+        self.acts.append(text)
+        self.bench.presses.clear()
+        return True
+
+    def act_later(self, text, fake=None, after=1.0, hold=1.0):
+        if fake is not None:
+            self.bench.presses.append((self.bench.clock.now + after, self.bench.clock.now + after + hold))
+
+    def number(self, text):
+        self.numbers.append(text)
+        return self.chalk
+
+
+class TestWithoutEffect(unittest.TestCase):
+    """What M5, M7 and M8 do at a mower where a way to stop has no effect: the step ends, and nothing of it counts."""
+
+    def measure(self, name, steps="", chalk=(), **faults):
+        clock = Clock()
+        for patch in (mock.patch.object(m, "time", clock), mock.patch("builtins.print")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        bench = Bench(clock, **faults)
+        if steps == "fast":
+            bench.max_linear_speed = m.FAST_WHEEL_SPEED
+        args = types.SimpleNamespace(blade=True, ground=True, fast=True, repeats=1, input_wait=10.0, restart_wait=1.0)
+        rec = types.SimpleNamespace(written=[], over=lambda: False)
+        rec.write = lambda kind, **fields: rec.written.append((kind, fields))
+        keys = types.SimpleNamespace(pressed=lambda: False)
+        hands = Hands(bench, steps)
+        if chalk:
+            hands.assume_yes, hands.chalk = False, chalk[0]
+        run = m.Measurement(args, rec, bench, hands, keys)
+        run.stop_check = lambda before: True
+
+        def signal_driver(step, sig):
+            bench.calls.append(("signal", sig, bench.command))
+            bench.gone_until = clock.now + faults.get("gone_for", 0.0)
+            return bench.set_blade(False) and 1
+        run.signal_driver = signal_driver
+        run.thaw = run.wait_for_driver = lambda *a: True
+        run.complete = run.run([name])
+        return run
+
+    def assert_stopped(self, run, text):
+        """One finding with `text`, one more if the abort did not show; the last calls are the abort's, and neither a
+        release nor a new command came."""
+        self.assertFalse(run.complete)
+        shown, = [fields["missing"] for kind, fields in run.rec.written if kind == "abort_shown"]
+        findings = [f for f in run.findings if "NOT CONFIRMED" not in f]
+        self.assertEqual((len(findings), len(run.findings)), (1, 2 if shown else 1), run.findings)
+        self.assertIn(text, findings[0])
+        calls = [c for c in run.mower.calls if c != ("blade", False)]
+        self.assertEqual(calls[-2:], [("stop",), ("latch", "measurement aborted")])
+        self.assertNotIn(("release",), run.mower.calls)
+
+    def test_m5_ends_without_an_emergency(self):
+        run = self.measure("M5", "press STOP top", deaf=True)
+        self.assert_stopped(run, "no emergency within 10 s: press STOP top")
+        self.assertEqual({v for kind, v in [c for c in run.mower.calls if c[0] == "drive"]}, {0.1})
+        self.assertEqual(run.person.acts, [])
+
+    def test_m5_passes_with_one(self):
+        run = self.measure("M5", "press STOP top")
+        self.assertTrue(run.complete, run.findings)
+        self.assertEqual(run.findings, [])
+
+    def test_m5_asks_for_nothing_while_the_wheels_turn(self):
+        with mock.patch.object(Bench, "snapshot", self.rolling(Bench.snapshot)):
+            run = self.measure("M5", "press STOP top", wheels_run_on=True)
+        self.assert_stopped(run, "wheels turned in the emergency")
+        self.assertEqual(run.person.acts, [])
+
+    @staticmethod
+    def rolling(snapshot):
+        """Wheels that never stop once they turned."""
+        def rolls(bench):
+            if bench.first_cmd_at is not None:
+                bench.last_cmd_at = bench.clock.now
+            return snapshot(bench)
+        return rolls
+
+    def test_m8_fast_stays_at_the_first_speed_without_an_emergency(self):
+        run = self.measure("M8", "fast", deaf=True)
+        self.assert_stopped(run, "no emergency within 10 s: fast 0.40 m/s")
+        self.assertEqual(max(c[1] for c in run.mower.calls if c[0] == "drive"), m.FAST_FIRST_SPEED)
+
+    def test_m8_fast_goes_on_to_the_top_speed_with_one(self):
+        run = self.measure("M8", "fast")
+        self.assertEqual(run.findings, [])
+        self.assertTrue(run.complete)
+        self.assertEqual(max(c[1] for c in run.mower.calls if c[0] == "drive"), m.FAST_WHEEL_SPEED)
+
+    def test_m8_an_emergency_nobody_caused_ends_it(self):
+        for steps in ("then no command (driver stops)", "then the driver killed"):
+            with self.subTest(steps):
+                self.assert_stopped(self.measure("M8", steps, emergency_at=1.0), "an emergency nobody caused")
+
+    def test_m8_the_chalk_line_waits_for_standing_wheels(self):
+        with mock.patch.object(Bench, "snapshot", self.rolling(Bench.snapshot)):
+            run = self.measure("M8", "0.3 m/s straight, press STOP", wheels_run_on=True)
+        self.assert_stopped(run, "wheels turned after the stop")
+        self.assertEqual((run.person.numbers, run.person.acts), ([], []))
+        run = self.measure("M8", "0.3 m/s straight, press STOP")
+        self.assertEqual((len(run.person.numbers), run.findings), (1, []))
+
+    def kills(self, run):
+        return [c[2] for c in run.mower.calls if c[0] == "signal"]
+
+    def test_m8_fast_kills_the_driver_at_the_first_speed_first(self):
+        run = self.measure("M8", "fast", chalk=(0.55,))
+        self.assertEqual(run.findings, [])
+        self.assertEqual(self.kills(run), [m.FAST_FIRST_SPEED, m.FAST_WHEEL_SPEED])
+        question, = [text for text in run.person.asked if "did M4" in text]
+        self.assertLess(run.person.asked.index(question),
+                        min(i for i, text in enumerate(run.person.asked) if "then the driver killed;" in text))
+        for text in run.person.asked:
+            if "then the driver killed;" in text:
+                self.assertIn("press STOP", text)
+
+    def test_m8_fast_ends_after_a_kill_that_went_too_far(self):
+        for chalk in (0.81, None, float("nan")):
+            with self.subTest(chalk):
+                run = self.measure("M8", "fast", chalk=(chalk,))
+                self.assertEqual(self.kills(run), [m.FAST_FIRST_SPEED])
+                finding, = run.findings
+                self.assertIn("at the chalk line, limit 0.80 m", finding)
+                self.assertEqual(run.mower.calls[-1], ("latch", "measurement aborted"))
+
+    def test_m8_fast_kills_nothing_without_the_slower_runs(self):
+        with mock.patch.object(Hands, "ask", lambda hands, text: "did M4" not in text):
+            run = self.measure("M8", "fast")
+        self.assertEqual((self.kills(run), run.findings, run.complete), ([], [], True))
+
+    def test_an_abort_tells_what_it_did_not_reach(self):
+        for gone_for, seconds, missing in ((0.0, 1.0, []), (4.0, 6.0, []),
+                                           (60.0, 12.0, ["the emergency is not shown latched",
+                                                         "the wheels are not shown standing"])):
+            with self.subTest(gone_for):
+                run = self.measure("M8", "nothing")
+                bench = run.mower
+                bench.gone_until = bench.clock.now + gone_for
+                since = bench.clock.now
+                run.safe_stop("test")
+                self.assertLess(bench.clock.now - since, seconds)
+                shown, = [fields["missing"] for kind, fields in run.rec.written if kind == "abort_shown"]
+                self.assertEqual(shown, missing)
+                self.assertEqual(["NOT CONFIRMED" in f and "Press STOP now" in f for f in run.findings],
+                                 [True] if missing else [])
+                # Back in time it takes the latch of a later attempt.
+                self.assertEqual(run.latched(), not missing)
+
+    def test_an_abort_with_a_blade_that_runs_on_says_so(self):
+        run = self.measure("M7", "then off", blade_runs_on=True)
+        self.assertIn("the blade motor is not shown standing", run.findings[-1])
+
+    def test_m7_every_item_says_disc_off_and_passes(self):
+        run = self.measure("M7")
+        self.assertEqual(run.findings, [])
+        self.assertTrue(run.complete)
+        self.assertEqual(len(run.person.asked), 7)
+        self.assertTrue(all("disc OFF" in text for text in run.person.asked))
+
+    def test_m7_ends_without_an_emergency(self):
+        run = self.measure("M7", "press STOP top", deaf=True)
+        self.assert_stopped(run, "no emergency within 10 s: blade motor on, press STOP top")
+        self.assertEqual(run.mower.blade_reports[-1][1], 0)
+
+    def test_m7_ends_with_a_refused_request(self):
+        self.assert_stopped(self.measure("M7", "then off", blade_refused=True), "hw/blade refused: refused")
+
+    def test_m7_proves_nothing_with_a_motor_that_stands_or_does_not_report(self):
+        for fault, rpm in (("blade_dead", 0), ("blade_unknown", None)):
+            with self.subTest(fault):
+                self.assert_stopped(self.measure("M7", "press STOP top", **{fault: True}),
+                                    f"the blade motor reports {rpm} rpm")
+
+    def test_m7_ends_with_a_motor_that_runs_on(self):
+        for steps in ("then off", "the lease runs out", "press STOP top", "driver frozen", "driver killed"):
+            with self.subTest(steps):
+                run = self.measure("M7", steps, blade_runs_on=True)
+                self.assert_stopped(run, "the blade motor reports 2800 rpm 5 s after")
+                # Nobody is asked to do or confirm anything before the stops went out.
+                self.assertEqual(run.person.acts, [])
+
+
+class TestTheWayToStandstill(unittest.TestCase):
+    """Stops, blade off and latch go out whatever else fails."""
+
+    def measurement(self, **broken):
+        calls = []
+
+        def step(name):
+            def call(*a, **fields):
+                calls.append(name)
+                if name in broken:
+                    raise broken[name]
+            return call
+        mower = types.SimpleNamespace(stop_wheels=step("stop"), set_blade=step("blade"), latch=step("latch"))
+        rec = types.SimpleNamespace(write=lambda kind, **fields: step("write")())
+        run = m.Measurement(None, rec, mower, None, None)
+        run.blade_used = True
+        run.confirm_stop = step("confirm")
+        return run, calls
+
+    def test_an_error_in_one_keeps_none_of_the_others(self):
+        for name, error in (("stop", RuntimeError("no publisher")), ("blade", KeyboardInterrupt()),
+                            ("latch", OSError(5, "input/output")), ("write", OSError(28, "no space"))):
+            with self.subTest(name), mock.patch("builtins.print"):
+                run, calls = self.measurement(**{name: error})
+                run.safe_stop("test")
+                self.assertEqual(calls, ["stop", "blade", "latch", "write", "confirm"])
+
+    def test_a_lost_terminal_keeps_none(self):
+        run, calls = self.measurement()
+        with mock.patch("builtins.print", side_effect=OSError(5, "input/output")):
+            run.safe_stop("test")
+        self.assertEqual(calls[:3], ["stop", "blade", "latch"])
+
+    def test_a_full_disk_ends_the_recording_not_the_programme(self):
+        with tempfile.TemporaryDirectory() as folder:
+            rec = m.Recorder(os.path.join(folder, "r.jsonl"), 10000, 60.0, 1)
+            rec.write("mark", step="M5")
+            self.assertFalse(rec.over())
+            rec.file.close()
+            rec.file = open("/dev/full", "w")
+            rec.write("cmd", v=0.1, w=0.0)
+            self.assertTrue(rec.over())
+            self.assertIn("28", rec.error)
+            rec.write("cmd", v=0.0, w=0.0)
+            m.attempt(rec.close)
+
+    def test_an_error_in_a_step_stops_and_latches(self):
+        calls = []
+        mower = mock.MagicMock()
+        mower.stop_wheels.side_effect = lambda: calls.append("stop")
+        mower.latch.side_effect = lambda why, timeout: calls.append("latch")
+        mower.snapshot.return_value = (None, 0.0, (0.0, 0.0), 0.0)
+        mower.wheel_speeds.return_value = (0.0, 0.0)
+        with tempfile.TemporaryDirectory() as folder, mock.patch("builtins.print"), \
+                mock.patch.multiple(m, start_ros=mock.DEFAULT, Keys=mock.DEFAULT, Mower=lambda *a: mower,
+                                    start_refusal=lambda *a: None, ABORT_CONFIRM_S=0.0), \
+                mock.patch.object(m.rclpy, "shutdown"), \
+                mock.patch.object(m.Measurement, "run", side_effect=ZeroDivisionError("a bug")):
+            with self.assertRaises(ZeroDivisionError):
+                m.main(["--steps", "M3", "--record-dir", folder])
+        self.assertEqual(calls, ["stop", "latch", "stop"])
 
 
 class TestStartRefusal(unittest.TestCase):

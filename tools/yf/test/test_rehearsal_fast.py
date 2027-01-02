@@ -219,9 +219,10 @@ class TestRehearsalFast(unittest.TestCase):
             # The driver's 0.5 s at 0.5 m/s, then its stop.
             self.assertGreater(s["odometry_m"], 0.2)
         marks = [e["text"] for e in entries("fast", "mark")]
-        self.assertEqual(len(marks), 12)
+        self.assertEqual(len(marks), 13)
         self.assertTrue(all(t.startswith("fast ") for t in marks), marks)
-        self.assertEqual(sum("driver killed" in t for t in marks), 3)
+        # Once at the first speed, then at the top one.
+        self.assertEqual([t[:9] for t in marks if "driver killed" in t], ["fast 0.40"] + 3 * ["fast 0.50"])
 
     def test_e_capture(self):
         self.measurement_only()
@@ -234,7 +235,7 @@ class TestRehearsalFast(unittest.TestCase):
                 self.assertLessEqual(max(abs(g["speed_left"]), abs(g["speed_right"])), m.FAST_ABORT_SPEED)
         runs = [r for r in drive["runs"] if "fast" in (r.get("step") or "")]
         killed = [r for r in runs if "killed" in r["step"]]
-        self.assertEqual(len(killed), 3)
+        self.assertEqual(len(killed), 4)
         for r in killed:
             with self.subTest(r["step"]):
                 self.assertGreater(r["since_emergency_input_s"], 0.98)
