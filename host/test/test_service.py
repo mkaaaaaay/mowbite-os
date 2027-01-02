@@ -9,7 +9,6 @@ import hmac
 import json
 import os
 import shutil
-import socket
 import sys
 import tempfile
 import threading
@@ -2692,7 +2691,6 @@ class ArmedBrokerTest(CallsBase):
     def setUp(self):
         super().setUp()
         import signal
-        import subprocess
         import paho.mqtt.client as mqtt
         from mowbite_host import broker
         self.mqtt = mqtt
@@ -2706,15 +2704,7 @@ class ArmedBrokerTest(CallsBase):
         def start_broker():
             if self.process:
                 support.end(self.process)
-            self.process = subprocess.Popen(["mosquitto", "-c", self.paths.mosquitto_conf],
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            deadline = time.time() + 5
-            while time.time() < deadline:
-                try:
-                    socket.create_connection(("127.0.0.1", outer), 0.2).close()
-                    return
-                except OSError:
-                    time.sleep(0.05)
+            self.process = support.broker(self.paths.mosquitto_conf, outer)
 
         def systemctl(argv):
             if argv[1] == "restart":
@@ -2728,7 +2718,7 @@ class ArmedBrokerTest(CallsBase):
                               info=lambda: {"name": None, "platform": "tron"},
                               read_topics=lambda: [service.HOST_STATUS, service.HOST_FIRMWARE,
                                                                 service.UPDATE_STATUS])
-        self.auth.files.ports = tuple(support.free_port() for _ in range(5))
+        self.auth.files.ports = support.free_ports(5)
         internal, outer, *_ = self.auth.files.ports
         self.device_key = "devicekey"
         self.auth.login.state = "unset"

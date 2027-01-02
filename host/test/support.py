@@ -25,16 +25,38 @@ def sign(path, key, namespace):
                    capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
 
 
-# Below the ports the kernel hands to connections: one of those could be taken again before the test uses it.
-def free_port():
-    while True:
+# Different ports free on every address, below those the kernel hands to connections: one of those could be taken again
+# before the test uses it.
+def free_ports(count):
+    ports = set()
+    while len(ports) < count:
         port = random.randrange(10000, 32000)
         with socket.socket() as s:
             try:
-                s.bind(("127.0.0.1", port))
+                s.bind(("", port))
             except OSError:
                 continue
-        return port
+        ports.add(port)
+    return tuple(ports)
+
+
+def free_port():
+    return free_ports(1)[0]
+
+
+# A mosquitto with this configuration once it takes connections on port.
+def broker(conf, port):
+    process = subprocess.Popen(["mosquitto", "-c", conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 15
+    while time.time() < deadline and process.poll() is None:
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.2).close()
+            return process
+        except OSError:
+            time.sleep(0.05)
+    code = process.poll()
+    end(process)
+    raise AssertionError(f"the broker does not run: exit code {code}")
 
 
 # A mosquitto on 127.0.0.1:port with its configuration in folder, once it takes connections.
@@ -42,15 +64,7 @@ def mosquitto(folder, port):
     conf = os.path.join(folder, "mosquitto.conf")
     with open(conf, "w") as f:
         f.write(f"listener {port} 127.0.0.1\nallow_anonymous true\npersistence false\n")
-    process = subprocess.Popen(["mosquitto", "-c", conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.time() + 5
-    while time.time() < deadline:
-        try:
-            socket.create_connection(("127.0.0.1", port), 0.2).close()
-            break
-        except OSError:
-            time.sleep(0.05)
-    return process
+    return broker(conf, port)
 
 
 # Ends a mosquitto: it can miss a signal that comes right before it waits for the next message.

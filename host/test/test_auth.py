@@ -9,7 +9,6 @@ import os
 import secrets
 import shutil
 import signal
-import subprocess
 import sys
 import tempfile
 import threading
@@ -792,7 +791,7 @@ class BrokerBase(Base):
         super().setUp()
         import paho.mqtt.client as mqtt
         self.mqtt = mqtt
-        self.auth.files.ports = tuple(support.free_port() for _ in range(5))
+        self.auth.files.ports = support.free_ports(5)
         self.internal, self.outer, self.app, self.remote, self.tls = self.auth.files.ports
         # mosquitto reads its files as the user mosquitto, after it gave up root.
         os.chmod(self.root, 0o755)
@@ -814,18 +813,7 @@ class BrokerBase(Base):
 
     def start_broker(self):
         self.stop_broker()
-        self.process = subprocess.Popen(["mosquitto", "-c", self.paths.mosquitto_conf], stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL)
-        self.run.process = self.process
-        deadline = time.time() + 15
-        import socket
-        while time.time() < deadline and self.process.poll() is None:
-            try:
-                socket.create_connection(("127.0.0.1", self.outer), 0.2).close()
-                return
-            except OSError:
-                time.sleep(0.05)
-        self.fail(f"the broker does not run: exit code {self.process.poll()}")
+        self.process = self.run.process = support.broker(self.paths.mosquitto_conf, self.outer)
 
     def connect(self, port, user=None, password=None, client_id=None, subscribe=()):
         got = []
