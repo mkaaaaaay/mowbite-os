@@ -39,6 +39,8 @@ constexpr double kBladeInputHold = 1.0;
 constexpr double kLayerRetry = 5.0;
 // Wheels or a blade that stood this long already at the trigger did not stop by it: the pass measured nothing (s).
 constexpr double kStoodBefore = 0.3;
+// Both wheels stand for this long in a row (s): a slow one between two ticks of its encoder does not count.
+constexpr double kStandHold = 0.3;
 
 // The day of a unix time in UTC, YYYY-MM-DD.
 inline std::string UtcDate(double wall) {

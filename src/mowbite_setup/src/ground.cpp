@@ -14,7 +14,7 @@ using namespace util;
 
 namespace {
 
-// The mower stands within this time of a stop, else NO_STANDSTILL (s); the catalog names it.
+// The mower stands within this time of the zero after a side of turn, else NO_STANDSTILL (s).
 constexpr double kStandWait = 3.0;
 // straight and each side of turn drive at most this long, below the bound of a single move (s).
 constexpr double kAutoMove = 8.0;
@@ -108,13 +108,20 @@ void Program::NextGroundPart(double now, double wall) {
 bool Program::GroundStood(double max_time, double max_way, double now, double wall) {
   Run& run = *run_;
   const std::string& id = StepOf(run).parts[run.part].id;
+  const auto too_long = [&](double took) {
+    DriveFail("LIMIT", "The mower did not stand within " + std::to_string(max_time) + " s of the stop",
+              {{"value_id", id + "_stand"}, {"value", Rounded(took, 100)}, {"limit", max_time}, {"unit", "s"}}, now,
+              wall);
+  };
+  const auto too_far = [&] {
+    DriveFail("LIMIT", "The mower went " + std::to_string(run.way) + " m after the stop",
+              {{"value_id", id + "_way"}, {"value", Rounded(run.way, 100)}, {"limit", max_way}, {"unit", "m"}}, now,
+              wall);
+  };
+  // Past a limit the step ends while the mower still drives: somebody stands beside it.
   if (!Standing(now)) {
-    if (now - run.trigger > kStandWait) {
-      DriveFail("NO_STANDSTILL",
-                "The mower did not stand within " + std::to_string(kStandWait) + " s, it went " +
-                    std::to_string(run.way) + " m",
-                {{"value", Rounded(run.way, 100)}}, now, wall);
-    }
+    if (now - run.trigger > max_time + kStandHold) too_long(now - run.trigger);
+    else if (run.way > max_way) too_far();
     return false;
   }
   if (StoodBefore(still_since_, run.trigger)) {
@@ -124,16 +131,9 @@ bool Program::GroundStood(double max_time, double max_way, double now, double wa
   const double stand = std::max(0.0, still_since_ - run.trigger);
   run.ground[id + "_stand"] = stand;
   run.ground[id + "_way"] = run.way;
-  if (stand > max_time) {
-    DriveFail("LIMIT", "The mower stood " + std::to_string(stand) + " s after the stop",
-              {{"value_id", id + "_stand"}, {"value", Rounded(stand, 100)}, {"limit", max_time}, {"unit", "s"}}, now,
-              wall);
-    return false;
-  }
-  if (run.way > max_way) {
-    DriveFail("LIMIT", "The mower went " + std::to_string(run.way) + " m after the stop",
-              {{"value_id", id + "_way"}, {"value", Rounded(run.way, 100)}, {"limit", max_way}, {"unit", "m"}}, now,
-              wall);
+  if (stand > max_time || run.way > max_way) {
+    if (stand > max_time) too_long(stand);
+    else too_far();
     return false;
   }
   run.stood = still_since_;

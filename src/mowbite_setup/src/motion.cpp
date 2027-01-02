@@ -22,10 +22,8 @@ constexpr double kRunUp = 0.5;
 constexpr double kRestartWait = 2.0;
 // The wheels stand again within this time of the zero at the end of a pass (s).
 constexpr double kPauseWait = 3.0;
-// A wheel below kStandSpeed (m/s) stands; both have to for kStandHold s in a row, so that a slow wheel between two
-// ticks of its encoder does not count as standing.
+// A wheel below kStandSpeed (m/s) stands; both have to for kStandHold s in a row.
 constexpr double kStandSpeed = 0.01;
-constexpr double kStandHold = 0.3;
 // A wheel faster than this (m/s), now and filtered, has started.
 constexpr double kStartedSpeed = 0.02;
 // Time constant of the filtered speeds (s); a gap in hw/wheel_odom this long starts the filter anew (s).

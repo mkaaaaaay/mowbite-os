@@ -1131,6 +1131,20 @@ TEST(Motion, WithoutKeepOrLogicTheStepStops) {
   EXPECT_FALSE(aborted.program.CommandNow());
 }
 
+// The node stood still for 1.5 s: setup.keep and hw/status of that time come before the next tick.
+TEST(Motion, AKeepThatWaitedThroughAStallDoesNotCount) {
+  for (const double stall : {0.5, 1.5}) {
+    Mower mower;
+    ASSERT_EQ(mower.Start("no_command"), "");
+    mower.Run(1);
+    mower.now += stall;
+    json result;
+    ASSERT_FALSE(mower.program.Keep({{"step", "no_command"}}, mower.now, &result, mower.keeper));
+    mower.Run(0.1);
+    EXPECT_EQ(mower.program.running(), stall < mowbite_api::kSetupKeepTimeout) << stall;
+  }
+}
+
 // setup.keep of any other client, or of the same one with another account or none, keeps nothing going.
 TEST(Motion, OnlyTheClientThatStartedAStepKeepsItGoing) {
   const Caller phone{"phone", "anna"};
