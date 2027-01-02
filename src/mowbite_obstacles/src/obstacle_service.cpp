@@ -223,9 +223,8 @@ void ObstacleService::OnRobotState(const std::string& state, const std::string& 
   const bool start = robot_state_ == "IDLE" && (state == "UNDOCKING" || state == "MOWING" || state == "PAUSED");
   list_.SetJob(job_id);
   robot_state_ = state;
-  if (!start || sight_.ok || mode() == Mode::kOff) return;
-  events_.push_back(
-      {"OBSTACLE_SIGHT", {{"ok", false}, {"reason", sight_.reason}, {"source", sight_.source}, {"at_start", true}}});
+  if (state == "IDLE") started_blind_.reset();
+  if (start && !sight_.ok && mode() != Mode::kOff) started_blind_ = now_;
 }
 
 void ObstacleService::OnFrame(const Tracker& tracker, const FrameResult& frame, double now) {
@@ -381,6 +380,14 @@ void ObstacleService::Tick(double now) {
         details["source"] = sight_.source;
       }
       events_.push_back({"OBSTACLE_SIGHT", details});
+    }
+  }
+  // On the station the heading may come only with the start: what sees within sight_settle is no start without sight.
+  if (started_blind_ && (sight_.ok || now - *started_blind_ >= config_.sight_settle)) {
+    started_blind_.reset();
+    if (!sight_.ok && mode() != Mode::kOff) {
+      events_.push_back({"OBSTACLE_SIGHT",
+                         {{"ok", false}, {"reason", sight_.reason}, {"source", sight_.source}, {"at_start", true}}});
     }
   }
   if (now - pruned_at_ >= config_.prune_gap) {

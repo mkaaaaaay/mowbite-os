@@ -107,6 +107,20 @@ TEST_F(TrackerTest, FramesWithoutAPoseOrAnOldPoseLeaveNoSight) {
   EXPECT_TRUE(tracker.StatusAt(1.9).sight);
 }
 
+// Of several sensors the one that does not run is told before one that only lacks the pose, in any order.
+TEST(Sight, ASensorThatDoesNotRunIsToldBeforeAMissingPose) {
+  using Names = std::vector<std::string>;
+  for (const Names& sources : {Names{"stereo", "other"}, Names{"other", "stereo"}}) {
+    Tracker two{TrackerConfig{}};
+    two.SetSources(sources);
+    two.OnFrame(At(1.6), 1.65);
+    const Status status = two.StatusAt(1.7);
+    EXPECT_FALSE(status.sight);
+    EXPECT_EQ(status.source, "other");
+    EXPECT_EQ(status.reason, "NO_SIGNAL");
+  }
+}
+
 // A box cut at the lower edge of the image: the thing may reach down to where the view begins.
 TEST_F(TrackerTest, AFindCutAtTheBottomReachesToTheStartOfTheView) {
   Stand(0, 0, 0);

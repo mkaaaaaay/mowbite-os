@@ -689,15 +689,20 @@ const Track* Tracker::TrackOf(uint32_t id) const {
 
 bool Tracker::FirstBlind(const std::vector<std::string>& sources, double stale, double now, std::string* source,
                          std::string* reason) const {
+  bool blind = false;
   for (const std::string& name : sources) {
     const auto sensor = sensors_.find(name);
     const bool fresh = sensor != sensors_.end() && sensor->second.heard && now - sensor->second.last <= stale;
     if (fresh && sensor->second.sight) continue;
+    const std::string why = fresh ? sensor->second.reason : "NO_SIGNAL";
+    if (blind && why == "NO_POSE") continue;
+    blind = true;
     *source = name;
-    *reason = !fresh ? "NO_SIGNAL" : sensor->second.reason;
-    return true;
+    *reason = why;
+    // A sensor that runs and only lacks the pose is told after one that does not.
+    if (why != "NO_POSE") break;
   }
-  return false;
+  return blind;
 }
 
 Status Tracker::StatusAt(double now) const {

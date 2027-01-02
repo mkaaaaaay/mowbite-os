@@ -10214,7 +10214,7 @@
     },
     "event.OBSTACLE_SIGHT": {
       "additionalProperties": false,
-      "description": "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with at_start as a job starts while they do not see. Only while obstacle_mode is show or more. A mower that rests (STANDBY) sends none, neither as it falls asleep nor as it wakes",
+      "description": "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with at_start when a job starts and they do not see within 2 s either. Only while obstacle_mode is show or more. A mower that rests (STANDBY) sends none, neither as it falls asleep nor as it wakes",
       "properties": {
         "at_start": {
           "description": "Only true: a job starts without sight; reason and source as in vision.obstacles.list",

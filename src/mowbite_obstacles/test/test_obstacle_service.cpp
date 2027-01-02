@@ -575,13 +575,17 @@ TEST_F(ServiceTest, AnEntryNamesTheJobItWasLastSeenIn) {
   EXPECT_EQ(Call("vision.obstacles.list")["obstacles"], before);
 }
 
-// A job that starts without sight tells it once more as a warning, with the reason and source of the list.
+// A job that starts without sight tells it once more as a warning after sight_settle, with the reason and source of the
+// list.
 TEST_F(ServiceTest, AJobStartingWithoutSightIsToldAgain) {
   service->SetMode(1);
   service->SetSight(false, "COVERED", "stereo", kT);
   service->Tick(kT + 2.1);
   ASSERT_EQ(Types(), std::vector<std::string>{"OBSTACLE_SIGHT"});
   for (const char* state : {"IDLE", "UNDOCKING", "MOWING"}) service->OnRobotState(state);
+  service->Tick(kT + 4.0);
+  EXPECT_TRUE(Types().empty());
+  service->Tick(kT + 4.2);
   auto events = service->TakeEvents();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0].first, "OBSTACLE_SIGHT");
@@ -591,33 +595,66 @@ TEST_F(ServiceTest, AJobStartingWithoutSightIsToldAgain) {
   EXPECT_TRUE(mowbite_api::CheckEvent("OBSTACLE_SIGHT", events[0].second).empty());
   // A pause and its end, docking and driving home start nothing.
   for (const char* state : {"PAUSED", "MOWING", "DOCKING", "IDLE", "DOCKING"}) service->OnRobotState(state);
+  service->Tick(kT + 9.0);
   EXPECT_TRUE(Types().empty());
-  // From the lawn into mowing, before the new sight was told.
-  service->SetSight(false, "SELF_TEST", "stereo", kT + 10.0);
+  // From the lawn into mowing with another reason.
+  service->SetSight(false, "SELF_TEST", "stereo", kT + 9.0);
+  service->Tick(kT + 11.5);
+  EXPECT_EQ(Types(), std::vector<std::string>{"OBSTACLE_SIGHT"});
   service->OnRobotState("IDLE");
   service->OnRobotState("MOWING");
+  service->Tick(kT + 14.0);
   events = service->TakeEvents();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0].second["reason"], "SELF_TEST");
   EXPECT_EQ(events[0].second["at_start"], true);
 }
 
+// On the station the heading comes with the start: seeing soon after is no start without sight, and a job that ended
+// before tells nothing either.
+TEST_F(ServiceTest, AJobThatSeesSoonAfterItsStartTellsNothing) {
+  service->SetMode(1);
+  service->SetSight(false, "NO_POSE", "stereo", kT);
+  service->Tick(kT + 2.1);
+  ASSERT_EQ(Types(), std::vector<std::string>{"OBSTACLE_SIGHT"});
+  service->OnRobotState("IDLE");
+  service->OnRobotState("UNDOCKING");
+  service->SetSight(true, "", "", kT + 2.5);
+  service->Tick(kT + 2.6);
+  service->SetSight(false, "COVERED", "stereo", kT + 2.7);
+  service->Tick(kT + 4.5);
+  EXPECT_TRUE(Types().empty());
+
+  service->Tick(kT + 5.0);
+  EXPECT_EQ(Types(), std::vector<std::string>{"OBSTACLE_SIGHT"});
+  service->OnRobotState("IDLE");
+  service->OnRobotState("MOWING");
+  service->OnRobotState("IDLE");
+  service->Tick(kT + 9.0);
+  EXPECT_TRUE(Types().empty());
+}
+
 TEST_F(ServiceTest, NoWordAtTheStartWithSightOrWithTheObstaclesOff) {
   service->SetMode(1);
   service->OnRobotState("IDLE");
   service->OnRobotState("MOWING");
+  service->Tick(kT + 3.0);
   EXPECT_TRUE(Types().empty());
   service->SetMode(0);
-  service->SetSight(false, "COVERED", "stereo", kT);
+  service->SetSight(false, "COVERED", "stereo", kT + 3.0);
   service->OnRobotState("IDLE");
   service->OnRobotState("UNDOCKING");
+  service->Tick(kT + 9.0);
   EXPECT_TRUE(Types().empty());
   // The first state after a restart of the node is no start.
   Make();
   service->SetMode(1);
   service->SetSight(false, "COVERED", "stereo", kT);
   service->OnRobotState("MOWING");
+  service->Tick(kT + 1.0);
   EXPECT_TRUE(Types().empty());
+  service->Tick(kT + 3.0);
+  EXPECT_EQ(Types(), std::vector<std::string>{"OBSTACLE_SIGHT"});
 }
 
 TEST_F(ServiceTest, ANewEntryIsWrittenSoonAFollowingOneSeldom) {

@@ -94,7 +94,8 @@ class ObstacleService {
   // The sensor os_obstacle_sight: ok, the reason why not, or off with the obstacles off.
   std::string SightText() const;
   // current_state and job_id of robot_state: a job starts when it leaves IDLE for UNDOCKING, MOWING or PAUSED; without
-  // sight then OBSTACLE_SIGHT once more with at_start. The sightings from now on belong to job_id.
+  // sight then and for sight_settle s after, OBSTACLE_SIGHT once more with at_start. The sightings from now on belong
+  // to job_id.
   void OnRobotState(const std::string& state, const std::string& job_id = "");
 
   // After a frame: confirmed tracks become entries, the seen ones move their entries, ended ones are forgotten.
@@ -167,6 +168,8 @@ class ObstacleService {
   Sight sight_;
   double sight_since_ = 0.0;
   Sight told_;
+  // When a job started without sight that is not told yet.
+  std::optional<double> started_blind_;
   std::string robot_state_;
   std::deque<Image> images_;
   std::vector<Pending> pending_;

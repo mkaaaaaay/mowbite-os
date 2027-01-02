@@ -3605,8 +3605,8 @@ const std::vector<EventEntry>& Events() {
             Notice({Nullable(Integer("obstacle_id", "", "The entry, null for all", true))})),
       Event("OBSTACLE_SIGHT", "obstacles",
             "The obstacle sensors see again, or no longer and why, after 2 s in the new state; once more with "
-            "at_start as a job starts while they do not see. Only while obstacle_mode is show or more. A mower that "
-            "rests (STANDBY) sends none, neither as it falls asleep nor as it wakes",
+            "at_start when a job starts and they do not see within 2 s either. Only while obstacle_mode is show or "
+            "more. A mower that rests (STANDBY) sends none, neither as it falls asleep nor as it wakes",
             {Bool("ok", "All of them see"), Text("reason", "Why not, only without ok (x-reasons)"),
              Text("source", "The sensor without sight, only without ok"),
              Bool("at_start", "Only true: a job starts without sight; reason and source as in vision.obstacles.list",
