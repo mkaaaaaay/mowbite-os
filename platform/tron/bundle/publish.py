@@ -3,10 +3,11 @@
 
   python3 -I publish.py [--stable] [--notes <notes.json>] <private key> <bundle.tar.gz>...
   python3 -I publish.py --listed [--stable] [--notes <notes.json>] <private key> <bundle.tar.gz>...
-  python3 -I publish.py --base [--stable] <private key> <platform>-base-<revision>...
+  python3 -I publish.py --base [--stable] <private key> <platform>-base-<revision>=<base.json built here>...
   python3 -I publish.py --promote [--notes <notes.json>] <private key> <component>-<revision>
   python3 -I publish.py --approve <private key> <mowbite-kernel package>
   python3 -I publish.py --image <private key> os-<revision> <image> <folder of models>
+  python3 -I publish.py --restore
 
 preview by default, --stable and --promote (preview to stable) only on the owner's word. Each bundle of any component
 has to hold for allowed_signers of the rootfs (or MOWBITE_SIGNERS); one with a model or the NPU runtime of the vendor
@@ -18,8 +19,9 @@ net.MAX_NOTE characters each: since the release before for a preview, since the 
 --stable. The app shows them before the update (update.news). Releases stay. Needs gh logged in with write access to
 the repo; GH runs another gh (tests).
 --listed names bundles whose release is already there with the same file. --base names base systems of the installer
-by their release, from its base.json (<platform>-base, base number); updaters take no such entry, the installer takes
-the newest base an OS bundle fits from it.
+by their release with the base.json that was built here, which the one of the release has to equal: the index signs its
+sum (<platform>-base, base number); updaters take no such entry, the installer takes the newest base an OS bundle fits
+from it.
 A kernel package of the installer (mowbite-kernel-<release>.tar.gz of platform/tron/kernel/package.sh, signed for
 mowbite-kernel) is published like a bundle: component kernel, its release as revision, its build number as serial. So
 is a base system for the app (mowbite-base-<id>.tar of platform/tron/rootfs/make-image.sh --update, signed for
@@ -32,6 +34,8 @@ OS with Docker: the MowBite Updater of a mower on OpenMower offers it to the mow
 (docker/mower/models). The image has to be public, built from the commit of the entry and for arm64; the files of the
 folder go into the release first (models.json with each picture's type, sum and size), then the entry gets image and
 the platforms of the models. A stable entry with an image is offered to every such mower.
+--restore puts up the index of the last publish again, which is kept on this PC (KEPT): one that broke off between
+index.json.sig and index.json leaves a pair no mower takes. Not over an index that holds and is as new.
 """
 import argparse
 import collections
@@ -40,6 +44,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -59,6 +64,7 @@ KEEP = 10
 # What the installer and the MowBite Updater read of the index, in bytes; the mower takes more.
 MAX_INDEX = 256 * 1024
 LOCK = os.path.expanduser(os.environ.get("MOWBITE_PUBLISH_LOCK", "~/.local/state/mowbite-sign/publish.lock"))
+KEPT = os.path.join(os.path.dirname(LOCK), "index")
 # Never published: models and the NPU runtime of the vendor.
 VENDOR = re.compile(r"\.rknn$|librknnrt", re.IGNORECASE)
 # The image of an OS release and the name of the release as the MowBite Updater reads them from the index.
@@ -211,8 +217,13 @@ def listed_entry_of(path, channel, work):
 
 
 # The index entry of a base system of the installer, from base.json of its release <platform>-base-<revision>.
-def base_entry_of(tag, channel, work):
+def base_entry_of(item, channel, work):
+    tag, _, built = item.partition("=")
+    if not os.path.isfile(built):
+        raise Stop(f"{tag} needs the base.json that was built here: {tag}=<base.json>")
     path = fetched(tag, "base.json", work)
+    if sha256(path) != sha256(built):
+        raise Stop(f"release {tag} holds another base.json than {built}")
     try:
         with open(path) as f:
             sidecar = json.load(f)
@@ -362,6 +373,33 @@ def write_index(work, index, key):
     return path, index["serial"]
 
 
+# Kept before the upload, for --restore.
+def keep_index(path):
+    os.makedirs(KEPT, exist_ok=True)
+    for name in (origin.INDEX, origin.INDEX + ".sig"):
+        shutil.copyfile(os.path.join(os.path.dirname(path), name), os.path.join(KEPT, name + ".new"))
+    for name in (origin.INDEX, origin.INDEX + ".sig"):
+        os.replace(os.path.join(KEPT, name + ".new"), os.path.join(KEPT, name))
+
+
+def restore_index(work):
+    path = os.path.join(KEPT, origin.INDEX)
+    try:
+        bundle.verify(path, path + ".sig", "index", SIGNERS)
+        with open(path) as f:
+            serial = json.load(f)["serial"]
+    except (Refused, OSError, ValueError, KeyError) as why:
+        raise Stop(f"no index of a last publish that holds in {KEPT}: {why}")
+    try:
+        live = current_index(work)["serial"]
+    except Stop:
+        live = 0
+    if live >= serial:
+        raise Stop(f"the index of {REPO} holds and has serial {live}, the kept one {serial}")
+    upload_index(path, fresh=False)
+    return serial
+
+
 def upload_index(path, fresh):
     files = (path + ".sig", path)
     if fresh:
@@ -379,10 +417,13 @@ def main(argv):
     parser.add_argument("--base", action="store_true")
     parser.add_argument("--image", action="store_true")
     parser.add_argument("--approve", action="store_true")
+    parser.add_argument("--restore", action="store_true")
     parser.add_argument("--notes")
-    parser.add_argument("key")
-    parser.add_argument("items", nargs="+")
+    parser.add_argument("key", nargs="?")
+    parser.add_argument("items", nargs="*")
     args = parser.parse_args(argv)
+    if args.restore != (not args.key) or args.restore != (not args.items):
+        parser.error("the private key and what to publish, or --restore alone")
     if args.promote + args.listed + args.base + args.image + args.approve > 1:
         parser.error("one of --promote, --listed, --base, --image and --approve")
     if args.approve and (args.stable or args.notes or len(args.items) != 1):
@@ -395,6 +436,9 @@ def main(argv):
     try:
         with open(LOCK, "w") as lock, tempfile.TemporaryDirectory(prefix="mowbite-publish-") as work:
             fcntl.flock(lock, fcntl.LOCK_EX)
+            if args.restore:
+                print(f"index serial {restore_index(work)} is up again")
+                return 0
             notes = notes_from(args.notes) if args.notes else None
             index = current_index(work)
             fresh = index["serial"] == 0 and not index["bundles"]
@@ -451,6 +495,7 @@ def main(argv):
                        "--latest=false", *flags)
                     index["bundles"].append(entry)
             path, serial = write_index(work, index, args.key)
+            keep_index(path)
             upload_index(path, fresh)
             print(f"index serial {serial}: {', '.join(args.items)}")
     except Stop as why:

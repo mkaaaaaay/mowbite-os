@@ -1119,6 +1119,27 @@ class PublishTest(Base):
         self.assertNotEqual(self.publish("--listed", self.key, self.bundle(B, component="app")).returncode, 0)
         self.assertNotEqual(self.publish("--listed", self.key, a).returncode, 0)
 
+    def test_an_index_that_broke_off_is_put_up_again(self):
+        self.assertIn("no index of a last publish", self.publish("--restore").stderr)
+        self.assertEqual(self.publish(self.key, self.bundle(A)).returncode, 0)
+        before = os.path.join(self.root, "before")
+        shutil.copytree(os.path.join(self.store, "index"), before)
+        self.assertEqual(self.publish(self.key, self.bundle(B)).returncode, 0)
+        serial = self.index()["serial"]
+        # There and as new: nothing to put up.
+        self.assertNotEqual(self.publish("--restore").returncode, 0)
+        # The new signature is up, the index still the one before.
+        shutil.copy(os.path.join(before, "index.json"), os.path.join(self.store, "index"))
+        self.assertIn("does not hold", self.publish(self.key, self.bundle(C)).stderr)
+        done = self.publish("--restore")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.index()["serial"], serial)
+        self.assertEqual(self.taken("preview")[1], [("os", B)])
+        os.remove(os.path.join(self.store, "index", "index.json"))
+        self.assertEqual(self.publish("--restore").returncode, 0)
+        self.assertEqual(self.index()["serial"], serial)
+        self.assertNotEqual(self.publish(self.key).returncode, 0)
+
     def test_a_base_system_is_listed_for_the_installer_only(self):
         self.assertEqual(self.publish(self.key, self.bundle(A)).returncode, 0)
         for tag, sidecar in (("tron-base-10b", {"platform": "tron", "base": 2}),
@@ -1126,10 +1147,18 @@ class PublishTest(Base):
                              ("other-base-1", {"platform": "tron", "base": 1})):
             os.makedirs(os.path.join(self.store, tag))
             self.write(os.path.join(self.store, tag, "base.json"), json.dumps(sidecar))
-        done = self.publish("--base", self.key, "tron-base-10b")
+            self.write(os.path.join(self.root, tag + ".json"), json.dumps(sidecar))
+
+        def base(tag, built=None):
+            return self.publish("--base", self.key, f"{tag}={os.path.join(self.root, (built or tag) + '.json')}")
+        # The index signs the sum of the one that was built here, never of whatever the release holds.
+        self.write(os.path.join(self.root, "other.json"), json.dumps({"platform": "tron", "base": 2, "more": 1}))
+        self.assertIn("another base.json", base("tron-base-10b", "other").stderr)
+        self.assertNotEqual(self.publish("--base", self.key, "tron-base-10b").returncode, 0)
+        done = base("tron-base-10b")
         self.assertEqual(done.returncode, 0, done.stderr)
         for bad in ("tron-base-bad", "other-base-1", "tron-base-10b", "tron-base-none"):
-            self.assertNotEqual(self.publish("--base", self.key, bad).returncode, 0, bad)
+            self.assertNotEqual(base(bad).returncode, 0, bad)
         base = [e for e in self.index()["bundles"] if e["component"] == "tron-base"]
         self.assertEqual([(e["revision"], e["base"], e["url"]) for e in base], [("10b", 2, "tron-base-10b/base.json")])
         with open(os.path.join(self.store, "index", "index.json")) as f:
