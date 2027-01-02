@@ -473,6 +473,9 @@ class Installer:
             log(f"back to {before or 'the one of the OS'}")
             try:
                 since = time.time()
+                # A start leaves the one that failed running where its stop failed.
+                if self.carrier.active() and not self.carrier.restart():
+                    raise OSError("the service did not start again")
                 back, back_line = self._start()
                 if back is None:
                     back, back_line = self.health.wait_healthy(since)

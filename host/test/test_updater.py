@@ -1173,6 +1173,8 @@ class FlowTest(Base):
         self.assertEqual(self.install(B)["result"], "rolled_back")
         self.assertEqual(os.readlink(self.paths.os.current), A)
         self.assertFalse(os.path.lexists(self.paths.os.pending))
+        # A, then B, which went on after the stop that failed.
+        self.assertEqual(self.fake.stops, 2)
 
     # From its stop on the host holds the mower itself, also when the OS was off and nobody granted a hold.
     def test_switch_holds_the_os_it_starts(self):
