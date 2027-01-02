@@ -27,6 +27,7 @@
 #include "tron_gnss/board_link.h"
 #include "tron_gnss/gnss_tracker.h"
 #include "tron_gnss/nmea.h"
+#include "tron_gnss/port_queue.h"
 
 namespace tron_gnss {
 
@@ -49,6 +50,8 @@ static_assert(static_cast<uint8_t>(tron::Solution::kRtkFixed) == GnssFix::RTK_FI
 static_assert(static_cast<uint8_t>(tron::Solution::kDeadReckoning) == GnssFix::DEAD_RECKONING);
 // RTCM waiting for the port; beyond this the newest is dropped (the receiver wants fresh corrections, not all of them).
 constexpr size_t kMaxQueue = size_t{32} * 1024;
+// A port that takes nothing for this long is closed and opened anew.
+constexpr double kWriteStallS = 1.0;
 
 }  // namespace
 
@@ -259,7 +262,7 @@ class GnssNode : public rclcpp::Node {
     RCLCPP_INFO(get_logger(), "Opened %s at %d baud", port_name_.c_str(), baud_);
     std::lock_guard<std::mutex> lock(board_mutex_);
     board_.OnPortOpened();
-    queue_.clear();
+    queue_.Clear();
     port_open_ = true;
   }
 
@@ -267,7 +270,7 @@ class GnssNode : public rclcpp::Node {
     port_.Close();
     std::lock_guard<std::mutex> lock(board_mutex_);
     port_open_ = false;
-    queue_.clear();
+    queue_.Clear();
   }
 
   void OnRtcm(const mowbite_msgs::msg::Rtcm& msg) {
@@ -280,37 +283,26 @@ class GnssNode : public rclcpp::Node {
                            static_cast<unsigned long>(board_.dropped_bytes()));
       return;
     }
-    if (queue_.size() + msg.data.size() > kMaxQueue) {
+    if (!queue_.AddRtcm(msg.data)) {
       queue_dropped_ += msg.data.size();
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "RTCM queue full, %lu bytes dropped so far",
                            static_cast<unsigned long>(queue_dropped_));
-      return;
     }
-    queue_.insert(queue_.end(), msg.data.begin(), msg.data.end());
   }
 
-  // Board commands first, then the queued RTCM. False on a write error. The host's age of the corrections starts
-  // anew only with RTCM written.
+  // What the port takes now of the board commands and the queued RTCM. False on a write error. The host's age of the
+  // corrections starts anew only with RTCM written.
   bool WritePending(double now) {
-    std::vector<uint8_t> out;
-    bool rtcm = false;
-    {
-      std::lock_guard<std::mutex> lock(board_mutex_);
-      const std::string commands = board_.Poll(now);
-      if (commands.find(tron::kBoardReset) != std::string::npos) {
-        RCLCPP_WARN(get_logger(), "RTK board fell back from network RTK: RTKRESET and ON");
-      }
-      out.assign(commands.begin(), commands.end());
-      rtcm = !queue_.empty();
-      out.insert(out.end(), queue_.begin(), queue_.end());
-      queue_.clear();
+    std::lock_guard<std::mutex> lock(board_mutex_);
+    const std::string commands = board_.Poll(now);
+    if (commands.find(tron::kBoardReset) != std::string::npos) {
+      RCLCPP_WARN(get_logger(), "RTK board fell back from network RTK: RTKRESET and ON");
     }
-    if (out.empty()) return true;
-    if (!port_.Write(out)) return false;
-    if (rtcm) {
-      std::lock_guard<std::mutex> lock(board_mutex_);
-      board_.OnWritten(now);
+    queue_.AddCommands(commands);
+    if (!queue_.Flush(now, [this](const uint8_t* data, size_t size) { return port_.WriteSome(data, size); })) {
+      return false;
     }
+    if (queue_.TakeRtcmSent()) board_.OnWritten(now);
     return true;
   }
 
@@ -490,7 +482,7 @@ class GnssNode : public rclcpp::Node {
   // The datum of the poses, used by the port thread only.
   std::optional<mowbite_gnss::Datum> datum_;
   tron::BoardLink board_;
-  std::vector<uint8_t> queue_;
+  tron::PortQueue queue_{kMaxQueue, kWriteStallS};
   bool port_open_ = false;
   uint64_t queue_dropped_ = 0;
   double last_gga_published_ = -1e9;

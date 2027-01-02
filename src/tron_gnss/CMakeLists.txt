@@ -19,7 +19,8 @@ find_package(mowbite_gnss REQUIRED)
 find_package(mowbite_watch REQUIRED)
 
 # NMEA parser and tracker without ROS, testable on any machine.
-add_library(tron_gnss_core STATIC src/nmea.cpp src/gnss_tracker.cpp src/board_link.cpp)
+add_library(tron_gnss_core STATIC src/nmea.cpp src/gnss_tracker.cpp src/board_link.cpp
+  src/port_queue.cpp)
 target_include_directories(tron_gnss_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
@@ -43,7 +44,7 @@ install(TARGETS tron_gnss_core tron_gnss_component
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(tron_gnss_test test/test_nmea.cpp test/test_gnss_tracker.cpp
-    test/test_board_link.cpp)
+    test/test_board_link.cpp test/test_port_queue.cpp)
   target_link_libraries(tron_gnss_test tron_gnss_core)
 endif()
 

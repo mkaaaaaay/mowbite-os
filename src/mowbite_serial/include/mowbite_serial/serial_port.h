@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -29,6 +30,8 @@ class SerialPort {
   // Waits up to timeout_ms for data. Returns the number of bytes read, 0 on timeout, -1 on error.
   ssize_t Read(uint8_t* buffer, size_t size, int timeout_ms);
   bool Write(const std::vector<uint8_t>& data);
+  // Writes what the port takes at once, without waiting. Returns the number of bytes, 0 when it is full, -1 on error.
+  ssize_t WriteSome(const uint8_t* data, size_t size);
 
  private:
   int fd_ = -1;

@@ -76,4 +76,29 @@ TEST_F(PtyTest, ReadWriteWrites) {
   EXPECT_EQ(Received(200), std::string("\xA5\x00\x5A", 3));
 }
 
+TEST_F(PtyTest, WriteSomeTakesWhatFitsAndNeverWaits) {
+  mowbite_serial::SerialPort port;
+  std::string error;
+  const std::vector<uint8_t> data(1 << 20, 0x41);
+  EXPECT_EQ(port.WriteSome(data.data(), data.size()), -1);
+  ASSERT_TRUE(port.Open(path_, 115200, error)) << error;
+  size_t done = 0;
+  ssize_t n = 0;
+  while ((n = port.WriteSome(data.data() + done, data.size() - done)) > 0) done += static_cast<size_t>(n);
+  // Full, which is no error, and it goes on once the far end has read.
+  EXPECT_EQ(n, 0);
+  EXPECT_GT(done, 0u);
+  EXPECT_LT(done, data.size());
+  EXPECT_EQ(Received(200).size(), done);
+  EXPECT_GT(port.WriteSome(data.data(), 10), 0);
+}
+
+TEST_F(PtyTest, WriteSomeOnAReadOnlyPortIsAnError) {
+  mowbite_serial::SerialPort port;
+  std::string error;
+  ASSERT_TRUE(port.Open(path_, 115200, error, true)) << error;
+  const uint8_t byte = 0x41;
+  EXPECT_EQ(port.WriteSome(&byte, 1), -1);
+}
+
 }  // namespace

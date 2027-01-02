@@ -137,6 +137,13 @@ bool SerialPort::Write(const std::vector<uint8_t>& data) {
   return true;
 }
 
+ssize_t SerialPort::WriteSome(const uint8_t* data, size_t size) {
+  if (fd_ < 0 || read_only_) return -1;
+  const ssize_t n = write(fd_, data, size);
+  if (n < 0) return (errno == EAGAIN || errno == EINTR) ? 0 : -1;
+  return n;
+}
+
 std::vector<int> ProcessesUsing(const std::string& path) {
   std::vector<int> pids;
   const std::string target = RealPath(path);
