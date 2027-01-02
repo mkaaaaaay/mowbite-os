@@ -35,13 +35,16 @@ void FixGate::SpendFloat() {
   float_since_ = -std::numeric_limits<double>::infinity();
 }
 
-FixResult FixGate::StartWarmup(double t, const Eigen::Vector2d& antenna, WarmupReason reason) {
+FixResult FixGate::StartWarmup(double t, const Eigen::Vector2d& antenna, const Eigen::Vector2d& expected,
+                               WarmupReason reason) {
   initialized_ = false;
   warming_up_ = true;
   reason_ = reason;
   warmup_count_ = 0;
   outliers_ = 0;
+  warmup_since_ = t;
   warmup_last_ = antenna;
+  warmup_expected_ = expected;
   last_accepted_ = t;
   return FixResult::kRestarted;
 }
@@ -53,22 +56,31 @@ FixResult FixGate::Classify(double t, const Eigen::Vector2d& antenna, const Eige
     const WarmupReason reason = !ever_initialized_                                       ? WarmupReason::kFirst
                                 : warming_up_ && reason_ == WarmupReason::kOutliers ? WarmupReason::kOutliers
                                                                                      : WarmupReason::kGap;
-    return StartWarmup(t, antenna, reason);
+    return StartWarmup(t, antenna, expected, reason);
   }
   if (warming_up_) {
-    // Fixes of a warmup have to agree with each other, the estimate does not count yet.
-    if ((antenna - warmup_last_).norm() >= config_.outlier_distance) return StartWarmup(t, antenna, reason_);
+    // Fixes of a warmup have to agree with each other; of the estimate only the way counts, its heading may be wrong.
+    const double way = (expected - warmup_expected_).norm();
+    if ((antenna - warmup_last_).norm() > 2.0 * config_.max_accuracy + way) {
+      return StartWarmup(t, antenna, expected, reason_);
+    }
     warmup_last_ = antenna;
+    warmup_expected_ = expected;
     last_accepted_ = t;
-    if (++warmup_count_ <= config_.warmup_fixes) return FixResult::kWarmup;
+    const bool near = reason_ == WarmupReason::kGap && (antenna - expected).norm() <= config_.warmup_near;
+    if (++warmup_count_ <= config_.warmup_fixes || (!near && t - warmup_since_ < config_.warmup_time)) {
+      return FixResult::kWarmup;
+    }
     warming_up_ = false;
     initialized_ = ever_initialized_ = true;
     return FixResult::kInitialized;
   }
-  if (!initialized_) return StartWarmup(t, antenna, ever_initialized_ ? WarmupReason::kGap : WarmupReason::kFirst);
+  if (!initialized_) {
+    return StartWarmup(t, antenna, expected, ever_initialized_ ? WarmupReason::kGap : WarmupReason::kFirst);
+  }
   if ((antenna - expected).norm() >= config_.outlier_distance) {
     if (++outliers_ < config_.outlier_reset) return FixResult::kOutlier;
-    StartWarmup(t, antenna, WarmupReason::kOutliers);
+    StartWarmup(t, antenna, expected, WarmupReason::kOutliers);
     return FixResult::kOutlierReset;
   }
   outliers_ = 0;

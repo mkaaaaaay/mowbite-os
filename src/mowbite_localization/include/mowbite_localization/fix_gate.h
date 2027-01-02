@@ -56,9 +56,14 @@ struct GateConfig {
   // RTK fixed with this accuracy (m) or better counts; RTK float too with float_counts, up to kFloatMaxAccuracy, on a
   // platform whose driver gives float the receiver's own estimate of its error (rtk_float_counts).
   double max_accuracy = 0.1;
-  // The first fix and the first after restart_gap s without one start a warmup; warmup_fixes more that agree end it.
+  // The first fix and the first after restart_gap s without one start a warmup; warmup_fixes more that agree end it,
+  // but not before warmup_time s: a receiver tells a wrong RTK fixed for a second or two, and none may be believed
+  // sooner the further off it is. After a gap alone the count is enough within warmup_near m of the estimate. Fixes
+  // agree within twice max_accuracy and the way of the estimate between them.
   double restart_gap = 5.0;
   int warmup_fixes = 10;
+  double warmup_time = 3.0;
+  double warmup_near = 0.5;
   // A fix this far (m) from where the estimate puts the antenna is an outlier; outlier_reset in a row start a warmup.
   double outlier_distance = 5.0;
   int outlier_reset = 11;
@@ -103,7 +108,7 @@ class FixGate {
   std::optional<double> last_accepted() const { return last_accepted_; }
 
  private:
-  FixResult StartWarmup(double t, const Eigen::Vector2d& antenna, WarmupReason reason);
+  FixResult StartWarmup(double t, const Eigen::Vector2d& antenna, const Eigen::Vector2d& expected, WarmupReason reason);
 
   GateConfig config_;
   bool initialized_ = false;
@@ -112,7 +117,9 @@ class FixGate {
   WarmupReason reason_ = WarmupReason::kFirst;
   int warmup_count_ = 0;
   int outliers_ = 0;
+  double warmup_since_ = 0.0;
   Eigen::Vector2d warmup_last_ = Eigen::Vector2d::Zero();
+  Eigen::Vector2d warmup_expected_ = Eigen::Vector2d::Zero();
   std::optional<double> last_accepted_;
   // Time of the first RTK float accurate enough since the estimate last took an RTK fixed; minus infinity once spent.
   std::optional<double> float_since_;

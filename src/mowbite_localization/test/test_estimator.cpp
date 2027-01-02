@@ -40,7 +40,7 @@ class World {
   void Ready() {
     Geometry();
     Calibrate();
-    Run(2.4, 0.0, 0.0);
+    Run(3.4, 0.0, 0.0);
     EXPECT_TRUE(est.gps_valid());
   }
 
@@ -381,7 +381,7 @@ TEST(L3FixesThatCount, RtkFloatStartsNothing) {
   // Nor after RTK fixed was gone for restart_gap: the warmup is one of RTK fixed.
   w.solution = kSolutionRtkFixed;
   w.accuracy = 0.02;
-  w.Run(2.4, 0.0, 0.0);
+  w.Run(3.4, 0.0, 0.0);
   EXPECT_TRUE(w.est.gps_valid());
   w.gnss = false;
   w.Run(config.gate.restart_gap + 0.2, 0.0, 0.0);
@@ -683,7 +683,9 @@ TEST(L3FixesThatCount, TheTimeOfFloatRunsOnlyWhileNoRtkFixedIsTaken) {
 
 // L4: a warmup of the first fix and ten more, then GNSS sets the estimate.
 TEST(L4Warmup, ThenGnssSetsTheEstimate) {
-  World w({}, Eigen::Vector2d(0.3, 0.0));
+  EstimatorConfig config;
+  config.gate.warmup_time = 0.0;
+  World w(config, Eigen::Vector2d(0.3, 0.0));
   w.x = 10.0;
   w.y = 20.0;
   w.Geometry();
@@ -720,7 +722,9 @@ TEST(L4Warmup, FiveSecondsWithoutAFixStartIt) {
 
 // L5 and L6: outliers are dropped; the eleventh in a row starts a warmup that ends in a jump.
 TEST(L5Outliers, AreDroppedUntilTheEleventhAndThenAJump) {
-  World w;
+  EstimatorConfig config;
+  config.gate.warmup_time = 0.0;
+  World w(config);
   w.x = 10.0;
   w.y = 20.0;
   w.Ready();
@@ -1051,7 +1055,7 @@ TEST(L6Jumps, AfterAGapOnlyIfTheEstimateMoved) {
   w.Run(6.0, 1.0 / 6.0, 0.0);
   w.odom_scale = 1.0;
   w.gnss = true;
-  w.Run(2.4, 0.0, 0.0);
+  w.Run(3.4, 0.0, 0.0);
   const auto jump = w.est.TakeJump();
   ASSERT_TRUE(jump);
   EXPECT_EQ(jump->reason, WarmupReason::kGap);
@@ -1324,8 +1328,8 @@ TEST(L11SetPose, StartsAgainThere) {
   EXPECT_FALSE(w.est.gps_valid());
   EXPECT_EQ(w.est.PositionAccuracy(w.t), kNoAccuracy);
   // GNSS sets the position again after a warmup, as a first one: no jump.
-  w.Run(2.4, 0.0, 0.0);
-  EXPECT_EQ(w.last(), FixResult::kInitialized);
+  w.Run(3.4, 0.0, 0.0);
+  EXPECT_TRUE(w.est.gps_valid());
   EXPECT_LT(w.PositionError(), 1e-6);
   EXPECT_FALSE(w.est.TakeJump());
 }
@@ -1907,7 +1911,7 @@ TEST(E6DisturbedHeading, CarriedWithATiltedGyroTheNextCoursesCorrectIt) {
   w.Run(6.0, 0.0, 0.0);
   w.Place(w.x + 1.2, w.y, w.heading + 10.0 * kDeg);
   w.gnss = true;
-  w.Run(2.4, 0.0, 0.0);
+  w.Run(3.4, 0.0, 0.0);
   ASSERT_TRUE(w.est.TakeJump());
   EXPECT_TRUE(w.est.heading_valid());
   EXPECT_NEAR(w.est.HeadingAccuracy(), 20.0 * kDeg, 0.5 * kDeg);
@@ -2135,6 +2139,77 @@ TEST(Estimator, AGapOfTheGyroDisturbsHeadingAndPosition) {
   w.est.AddImu(w.t, 0.0);
   EXPECT_EQ(w.est.PositionAccuracy(w.t), kNoAccuracy);
   EXPECT_GE(w.est.covariance()(2, 2), 0.9 * std::pow(20.0 * kDeg, 2));
+}
+
+// Someone may turn a mower whose gyro is silent: after more than 3 s its heading is not known until courses set it.
+TEST(Estimator, ALongGapOfTheGyroForgetsTheHeading) {
+  World w;
+  w.Aligned();
+  w.t += 2.9;
+  w.est.AddImu(w.t, 0.0);
+  EXPECT_TRUE(w.est.heading_valid());
+  w.Run(1.0, 0.0, 0.0);
+  w.t += 3.1;
+  w.est.AddImu(w.t, 0.0);
+  EXPECT_FALSE(w.est.heading_valid());
+  EXPECT_EQ(w.est.HeadingAccuracy(), kNoAccuracy);
+  // Turned by 90 degrees meanwhile.
+  w.Place(w.x, w.y, w.heading + 90.0 * kDeg);
+  w.Run(0.4, 0.0, 0.0);
+  EXPECT_FALSE(w.est.heading_valid());
+  w.Run(1.4, 0.3, 0.0);
+  EXPECT_TRUE(w.est.heading_valid());
+  EXPECT_LT(std::abs(w.HeadingError()), 2.0 * kDeg);
+}
+
+// A turn that ends between two samples 0.4 s apart: the error stands in the accuracy of the heading.
+TEST(Estimator, AStepOverMissingSamplesMakesTheHeadingLessSure) {
+  for (const double ends : {0.0, 0.1, 0.2, 0.3, 0.4}) {
+    World w;
+    w.Aligned();
+    w.gnss = false;
+    w.Run(1.0, 0.0, 0.8);
+    const double before = w.est.HeadingAccuracy();
+    EXPECT_LT(before, 3.0 * kDeg);
+    // No sample for 0.4 s, in which the turn goes on for ends s.
+    w.heading = WrapAngle(w.heading + 0.8 * ends);
+    w.t += 0.4;
+    w.est.AddWheels(w.t, 0.0, 0.0);
+    EXPECT_TRUE(w.est.AddImu(w.t, 0.0));
+    EXPECT_LE(std::abs(w.HeadingError()), 1.1 * w.est.HeadingAccuracy()) << ends;
+  }
+  // The samples of a regular 50 Hz change nothing.
+  World w;
+  w.Aligned();
+  w.gnss = false;
+  w.Run(1.0, 0.0, 0.8);
+  const double before = w.est.HeadingAccuracy();
+  w.Run(0.4, 0.0, 0.0);
+  EXPECT_NEAR(w.est.HeadingAccuracy(), before, 0.1 * kDeg);
+}
+
+// Carried and put down elsewhere: where it stands only the next fix tells.
+TEST(Estimator, AfterALiftThePositionIsUnknownUntilTheNextFix) {
+  World w;
+  w.Aligned();
+  w.gnss = false;
+  w.Run(0.4, 0.0, 0.0);
+  ASSERT_LT(w.est.PositionAccuracy(w.t), 0.1);
+  EXPECT_FALSE(w.est.disturbed());
+  w.est.Lifted();
+  EXPECT_TRUE(w.est.disturbed());
+  w.est.TakeDisturbed();
+  EXPECT_FALSE(w.est.disturbed());
+  EXPECT_NEAR(w.est.HeadingAccuracy(), 20.0 * kDeg, 0.5 * kDeg);
+  w.Run(1.0, 0.0, 0.0);
+  EXPECT_EQ(w.est.PositionAccuracy(w.t), kNoAccuracy);
+  w.gnss = true;
+  w.Run(0.2, 0.0, 0.0);
+  EXPECT_LT(w.est.PositionAccuracy(w.t), 0.2);
+  // A gap of the gyro leaves whatever it alone carries on as wrong.
+  w.t += 1.0;
+  w.est.AddImu(w.t, 0.0);
+  EXPECT_TRUE(w.est.disturbed());
 }
 
 // Wheels that stopped reporting: the mower may drive on, so the position gets less accurate as if it did.

@@ -53,12 +53,14 @@ bool Estimator::AddImu(double t, double rate) {
     return false;
   }
   const double dt = t - *last_imu_;
+  const double rate_before = std::exchange(last_rate_, rate);
   last_imu_ = t;
   if (dt > config_.max_imu_gap) {
     // What the mower turned and drove meanwhile is not known.
     if (bias_.calibrated()) {
-      LoosenHeading();
+      dt > config_.heading_gap ? ForgetHeading() : LoosenHeading();
       accuracy_.Forget();
+      disturbed_ = true;
     }
     return false;
   }
@@ -79,7 +81,8 @@ bool Estimator::AddImu(double t, double rate) {
   if (!was_calibrated) return false;
   const bool holding = bias_.holding();
   if (holding) filter_.HandOverGyroOffset(std::max(0.0, 1.0 - dt / config_.gyro.tracking_time));
-  const double turn = bias_.Corrected(rate) * dt;
+  const bool long_step = dt > config_.imu_step;
+  const double turn = bias_.Corrected(long_step ? 0.5 * (rate_before + rate) : rate) * dt;
   const double gyro_time = holding ? 0.0 : dt;
   const PoseFilter::Step step = filter_.Corrected(speed * dt, turn, gyro_time);
   speed_ = step.distance / dt;
@@ -89,6 +92,13 @@ bool Estimator::AddImu(double t, double rate) {
   const double slip =
       fresh ? 0.5 * wheel_distance_ * std::abs(wheel_turn * (1.0 + filter_.way()) - turn_rate_) * dt : 0.0;
   filter_.Predict(speed * dt, turn, gyro_time, slip);
+  if (long_step) {
+    // The turn may have ended or begun anywhere between the samples; the wheels may tell of one that neither saw.
+    const double unseen = 0.5 * std::abs(rate - rate_before);
+    const double beside = fresh ? std::abs(wheel_turn * (1.0 + filter_.way()) - turn_rate_) : 0.0;
+    const double off = std::max(unseen, beside) * dt;
+    filter_.WidenHeading(off * off);
+  }
   accuracy_.OnDistance(motion_.distance);
   // On a slope the base slides as well: only the accuracy takes it, the filter judges returning fixes as on level.
   const double slope = config_.accuracy.SlopeGrowth(TiltAngle(TiltAt(t))) * std::abs(motion_.distance);
@@ -275,6 +285,19 @@ void Estimator::TellJump(const State& before, WarmupReason reason) {
     jump_ = jump;
     LoosenHeading();
   }
+}
+
+void Estimator::ForgetHeading() {
+  if (!heading_valid_) return;
+  filter_.SetHeading(filter_.state()(2), InitialCovariance()(2, 2));
+  heading_valid_ = false;
+  course_.Clear();
+}
+
+void Estimator::Lifted() {
+  LoosenHeading();
+  accuracy_.Forget();
+  disturbed_ = true;
 }
 
 void Estimator::LoosenHeading() {

@@ -120,7 +120,8 @@ class LocalizationNode : public rclcpp::Node {
     params_pub_ = create_publisher<std_msgs::msg::String>("bridge/params", LatchedQos(1));
 
     gyro_sub_ = create_subscription<GyroMsg>(
-        "imu/data", rclcpp::SensorDataQoS(), [this](GyroMsg::ConstSharedPtr msg) { OnImu(*msg); });
+        // More samples than max_imu_gap has: after a stall none of them is missing, each with its stamp.
+        "imu/data", rclcpp::SensorDataQoS().keep_last(100), [this](GyroMsg::ConstSharedPtr msg) { OnImu(*msg); });
     wheel_sub_ = create_subscription<geometry_msgs::msg::TwistStamped>(
         "hw/wheel_odom", 10, [this](geometry_msgs::msg::TwistStamped::ConstSharedPtr msg) {
           std::lock_guard<std::mutex> lock(mutex_);
@@ -149,8 +150,10 @@ class LocalizationNode : public rclcpp::Node {
         "hw/status", 10, [this](mowbite_msgs::msg::HardwareStatus::ConstSharedPtr msg) {
           std::lock_guard<std::mutex> lock(mutex_);
           if (lifted_ && !msg->lift) {
-            estimator_.Call<&Estimator::LoosenHeading>();
-            RCLCPP_INFO(get_logger(), "Lift ended: the heading counts as uncertain until the next course");
+            estimator_.Call<&Estimator::Lifted>();
+            DropDisturbed();
+            RCLCPP_INFO(get_logger(), "Lift ended: the position is unknown until the next fix, the heading uncertain "
+                                      "until the next course");
           }
           lifted_ = msg->lift;
           // Once a second while on the contacts, so that hours of charging do not fill the journal.
@@ -384,6 +387,7 @@ class LocalizationNode : public rclcpp::Node {
     if (!was_calibrated && estimator_.View().calibrated()) {
       RCLCPP_INFO(get_logger(), "Gyro offset: %.5f rad/s", estimator_.View().gyro_offset());
     }
+    DropDisturbed();
     if (!moved) return;
     if (dock_) {
       const bool had = dock_->View().has_estimate();
@@ -392,6 +396,15 @@ class LocalizationNode : public rclcpp::Node {
     }
     Publish(now);
     PublishDock(now);
+  }
+
+  // Called with the mutex held: the pose at the station goes on by gyro and wheels alone.
+  void DropDisturbed() {
+    if (!estimator_.View().disturbed()) return;
+    estimator_.Call<&Estimator::TakeDisturbed>();
+    if (!dock_ || !dock_->View().has_estimate()) return;
+    dock_->Call<&DockEstimator::Disturbed>();
+    dock_dropped_ = true;
   }
 
   // Age of a stamp on the ROS clock (s); 0 without a stamp or for one from the future.

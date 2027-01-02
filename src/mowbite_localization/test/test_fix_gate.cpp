@@ -28,6 +28,19 @@ FixResult Feed(FixGate& gate, double& t, int count, double x, double y) {
   return result;
 }
 
+// The fixes at 5 Hz of a first warmup, 3.2 s of them.
+constexpr int kFirstWarmup = 17;
+
+// Classifies fixes at 10 Hz for seconds, off by off m from where the estimate has the antenna; how many set it.
+int Believed(FixGate& gate, double& t, double seconds, double off) {
+  int count = 0;
+  for (int i = 0; i < std::lround(10 * seconds); ++i) {
+    t += 0.1;
+    if (gate.Classify(t, Eigen::Vector2d(3 + off, 4), Eigen::Vector2d(3, 4)) == FixResult::kInitialized) count++;
+  }
+  return count;
+}
+
 // L3: only RTK fixed with a good accuracy counts.
 TEST(L3FixesThatCount, OnlyRtkFixedWithinTheAccuracy) {
   FixGate gate({});
@@ -122,9 +135,11 @@ TEST(L3FixesThatCount, TheTimeOfFloatDoesNotStartAgainByItself) {
   EXPECT_EQ(gate.Reject(fl, 202.0), FixResult::kNotFixed);
 }
 
-// L4: the first fix starts a warmup, ten more that agree end it.
+// L4: the first fix starts a warmup, ten more that agree end it, but not before 3 s.
 TEST(L4Warmup, TheFirstFixAndTenMoreSetTheEstimate) {
-  FixGate gate({});
+  GateConfig config;
+  config.warmup_time = 0.0;
+  FixGate gate(config);
   double t = 100;
   EXPECT_EQ(Feed(gate, t, 1, 3, 4), FixResult::kRestarted);
   EXPECT_TRUE(gate.warming_up());
@@ -136,19 +151,74 @@ TEST(L4Warmup, TheFirstFixAndTenMoreSetTheEstimate) {
   EXPECT_EQ(Feed(gate, t, 1, 3, 4), FixResult::kFused);
 }
 
+// A receiver tells a wrong RTK fixed for a second or two: none is believed sooner than after 3 s, near or far.
+TEST(L4Warmup, WrongFixesForTwoAndAHalfSecondsAreNotBelieved) {
+  for (const double off : {0.6, 2.0, 6.0, 50.0}) {
+    FixGate gate({});
+    double t = 100;
+    Feed(gate, t, kFirstWarmup, 3, 4);
+    ASSERT_TRUE(gate.initialized());
+    // After a gap.
+    t += 6;
+    EXPECT_EQ(Believed(gate, t, 2.5, off), 0) << off;
+    EXPECT_EQ(Believed(gate, t, 3.3, 0), 1) << off;
+    if (off < GateConfig().outlier_distance) continue;
+    // In the middle of good ones.
+    EXPECT_EQ(Believed(gate, t, 2.5, off), 0) << off;
+    EXPECT_EQ(Believed(gate, t, 3.3, 0), 1) << off;
+    // They stay: the receiver is right.
+    EXPECT_EQ(Believed(gate, t, 4.3, off), 1) << off;
+  }
+}
+
+// After a gap fixes where the estimate has the mower need their number alone, so that it stands no longer than it must.
+TEST(L4Warmup, AfterAGapFixesNearTheEstimateCountSooner) {
+  FixGate gate({});
+  double t = 100;
+  Feed(gate, t, kFirstWarmup, 3, 4);
+  for (const double off : {0.0, 0.45}) {
+    t += 6;
+    EXPECT_EQ(Believed(gate, t, 1.1, off), 0) << off;
+    EXPECT_EQ(Believed(gate, t, 0.1, off), 1) << off;
+  }
+}
+
+// Fixes that jump about name no place; those of a driving mower do.
+TEST(L4Warmup, FixesAgreeWithinTheWayBetweenThem) {
+  FixGate gate({});
+  double t = 100;
+  for (int i = 0; i < 50; ++i) {
+    t += 0.1;
+    gate.Classify(t, Eigen::Vector2d(3 + (i % 2) * 0.5, 4), Eigen::Vector2d(3, 4));
+    EXPECT_FALSE(gate.initialized());
+  }
+  // 0.5 m in each step, the heading of the estimate still wrong.
+  gate.Forget();
+  FixResult result = FixResult::kNotReady;
+  for (int i = 0; i < kFirstWarmup; ++i) {
+    t += 0.2;
+    result = gate.Classify(t, Eigen::Vector2d(3 + i * 0.5, 4), Eigen::Vector2d(3, 4 - i * 0.5));
+  }
+  EXPECT_TRUE(gate.initialized());
+  EXPECT_NE(result, FixResult::kRestarted);
+}
+
 TEST(L4Warmup, AFixFarFromTheLastStartsItAgain) {
   FixGate gate({});
   double t = 100;
   Feed(gate, t, 6, 3, 4);
-  EXPECT_EQ(Feed(gate, t, 1, 9, 4), FixResult::kRestarted);
-  for (int i = 0; i < 10; ++i) EXPECT_EQ(Feed(gate, t, 1, 9, 4), FixResult::kWarmup);
-  EXPECT_EQ(Feed(gate, t, 1, 9, 4), FixResult::kInitialized);
+  // Not with the estimate: it moved along with neither.
+  const Eigen::Vector2d still(3, 4);
+  t += 0.2;
+  EXPECT_EQ(gate.Classify(t, Eigen::Vector2d(9, 4), still), FixResult::kRestarted);
+  for (int i = 0; i < 10; ++i) EXPECT_EQ(gate.Classify(t += 0.2, Eigen::Vector2d(9, 4), still), FixResult::kWarmup);
+  EXPECT_FALSE(gate.initialized());
 }
 
 TEST(L4Warmup, FiveSecondsWithoutAFixStartItAgain) {
   FixGate gate({});
   double t = 100;
-  Feed(gate, t, 12, 3, 4);
+  Feed(gate, t, kFirstWarmup, 3, 4);
   ASSERT_TRUE(gate.initialized());
   t += 4.9;
   EXPECT_EQ(Feed(gate, t, 1, 3, 4), FixResult::kRestarted);
@@ -162,7 +232,7 @@ TEST(L4Warmup, FiveSecondsWithoutAFixStartItAgain) {
 TEST(L4Warmup, AShorterGapKeepsTheFusion) {
   FixGate gate({});
   double t = 100;
-  Feed(gate, t, 12, 3, 4);
+  Feed(gate, t, kFirstWarmup, 3, 4);
   t += 4.5;
   EXPECT_EQ(Feed(gate, t, 1, 3, 4), FixResult::kFused);
 }
@@ -170,12 +240,13 @@ TEST(L4Warmup, AShorterGapKeepsTheFusion) {
 TEST(L4Warmup, ForgetMakesTheNextOneAFirstOne) {
   FixGate gate({});
   double t = 100;
-  Feed(gate, t, 12, 3, 4);
+  Feed(gate, t, kFirstWarmup, 3, 4);
   gate.Forget();
   EXPECT_FALSE(gate.initialized());
   EXPECT_FALSE(gate.last_accepted());
   EXPECT_EQ(Feed(gate, t, 1, 3, 4), FixResult::kRestarted);
-  Feed(gate, t, 11, 3, 4);
+  Feed(gate, t, kFirstWarmup - 1, 3, 4);
+  EXPECT_TRUE(gate.initialized());
   EXPECT_EQ(gate.reason(), WarmupReason::kFirst);
 }
 
@@ -183,7 +254,7 @@ TEST(L4Warmup, ForgetMakesTheNextOneAFirstOne) {
 TEST(L5Outliers, TheEleventhInARowStartsAWarmup) {
   FixGate gate({});
   double t = 100;
-  Feed(gate, t, 12, 10, 20);
+  Feed(gate, t, kFirstWarmup, 10, 20);
   const double accepted = *gate.last_accepted();
   for (int i = 0; i < 10; ++i) {
     t += 0.2;
@@ -195,15 +266,18 @@ TEST(L5Outliers, TheEleventhInARowStartsAWarmup) {
   EXPECT_EQ(gate.Classify(t, Eigen::Vector2d(16, 20), Eigen::Vector2d(10, 20)), FixResult::kOutlierReset);
   EXPECT_FALSE(gate.initialized());
   EXPECT_EQ(gate.reason(), WarmupReason::kOutliers);
-  EXPECT_EQ(Feed(gate, t, 10, 16.01, 20), FixResult::kWarmup);
-  EXPECT_EQ(Feed(gate, t, 1, 16.01, 20), FixResult::kInitialized);
+  // The estimate stays where it was until the warmup ends.
+  const auto there = [&] { return gate.Classify(t += 0.2, Eigen::Vector2d(16.01, 20), Eigen::Vector2d(10, 20)); };
+  for (int i = 0; i < 14; ++i) EXPECT_EQ(there(), FixResult::kWarmup);
+  while (!gate.initialized() && t < 200) there();
+  EXPECT_LT(t, 109);
   EXPECT_EQ(gate.reason(), WarmupReason::kOutliers);
 }
 
 TEST(L5Outliers, AnInlierBreaksTheRun) {
   FixGate gate({});
   double t = 100;
-  Feed(gate, t, 12, 10, 20);
+  Feed(gate, t, kFirstWarmup, 10, 20);
   for (int i = 0; i < 10; ++i) {
     t += 0.2;
     gate.Classify(t, Eigen::Vector2d(16, 20), Eigen::Vector2d(10, 20));
@@ -216,7 +290,7 @@ TEST(L5Outliers, AnInlierBreaksTheRun) {
 TEST(L5Outliers, JustUnderFiveMetresIsNoOutlier) {
   FixGate gate({});
   double t = 100;
-  Feed(gate, t, 12, 10, 20);
+  Feed(gate, t, kFirstWarmup, 10, 20);
   t += 0.2;
   EXPECT_EQ(gate.Classify(t, Eigen::Vector2d(14.99, 20), Eigen::Vector2d(10, 20)), FixResult::kFused);
 }

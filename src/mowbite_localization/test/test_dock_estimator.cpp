@@ -861,6 +861,24 @@ TEST(DockEstimator, TheMarkerStartsAnEstimateOfItsOwn) {
   EXPECT_FALSE(world.est.Good(world.t));
 }
 
+// Lifted, or the gyro silent for a while: neither wheels nor marker carry the estimate on, the next one starts at rest.
+TEST(DockEstimator, DisturbedItStartsAnew) {
+  DockConfig config = TronConfig();
+  config.wheel_noise = 0.0125;
+  DockWorld world(config);
+  world.x = 0.0;
+  world.Run(2.0, 0.0, 0.0);
+  ASSERT_TRUE(world.est.StartAtContacts(world.t));
+  ASSERT_TRUE(world.est.Good(world.t));
+  world.est.Disturbed();
+  EXPECT_FALSE(world.est.has_estimate());
+  EXPECT_FALSE(world.est.Good(world.t));
+  world.Run(3.0, 0.0, 0.0, true);
+  ASSERT_TRUE(world.est.has_estimate());
+  world.est.Disturbed();
+  EXPECT_FALSE(world.est.has_estimate());
+}
+
 // The camera measures and sees nothing it can use yet: the wheels do not stand in for the marker meanwhile.
 TEST(DockEstimator, TheMarkerMeasuresAndTheWheelsEnd) {
   DockConfig config = TronConfig();

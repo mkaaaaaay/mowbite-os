@@ -125,6 +125,8 @@ class DockEstimator {
   // The marker is measured from now on: an estimate of the wheels ends, since it stays good without the marker and a
   // loss of it would not show.
   void MarkerMeasures();
+  // The mower was lifted or nobody knows what it turned meanwhile: no estimate until the next start.
+  void Disturbed() { Drop(); }
 
   bool has_estimate() const { return estimate_; }
   bool by_wheels() const { return by_wheels_; }

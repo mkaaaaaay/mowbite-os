@@ -41,9 +41,13 @@ struct EstimatorConfig {
   CourseConfig course;
   AccuracyConfig accuracy;
   // Gyro samples further apart than max_imu_gap s are not integrated: after such a gap heading and position count as
-  // disturbed. A wheel speed older than wheel_timeout s is 0, and the position gets as much less accurate as the
-  // mower could drive meanwhile at stale_wheel_speed (m/s).
+  // disturbed, after one of more than heading_gap s the heading is not known any more, someone may have turned the
+  // mower. Further apart than imu_step s the mean of both samples is taken, and what the turn may have been besides
+  // makes the heading less sure. A wheel speed older than wheel_timeout s is 0, and the position gets as much less
+  // accurate as the mower could drive meanwhile at stale_wheel_speed (m/s).
   double max_imu_gap = 0.5;
+  double heading_gap = 3.0;
+  double imu_step = 0.05;
   double wheel_timeout = 0.5;
   double stale_wheel_speed = 0.6;
   // Wheels slower than min_speed (m/s, and rad/s for their turn) stand. They count as moving only after
@@ -137,10 +141,15 @@ class Estimator {
   void SetPose(const Pose2& pose);
   // Sets the heading and puts base_link behind the antenna of the last fix, if the estimate took a recent one.
   std::optional<Pose2> SetHeading(double heading, double t);
-  // The mower was lifted or moved by other means than its wheels: a valid heading gets disturbed_heading_sigma.
   // A move of the position from before to where the estimate is now: kept as a jump when farther than max_accuracy.
   void TellJump(const State& before, WarmupReason reason);
+  // The mower was lifted or moved by other means than its wheels: a valid heading gets disturbed_heading_sigma.
   void LoosenHeading();
+  // A lift ended: the mower may stand elsewhere, so the heading is loosened and the position unknown until the next fix
+  // that counts.
+  void Lifted();
+  // The heading is not known until a run of courses or the docking station sets it again.
+  void ForgetHeading();
   // Roll and pitch (rad) of base_link at t; without one for max_imu_gap s the lever counts level.
   void AddTilt(double t, double roll, double pitch);
   // The last roll and pitch, none older than max_imu_gap s at t.
@@ -152,6 +161,10 @@ class Estimator {
   bool TakeAligned();
   // Courses dropped because they point away from the track of the fixes, since the last call.
   int TakeCourseRejections();
+  // A lift or a gap of the gyro longer than max_imu_gap since the last TakeDisturbed: whatever the gyro alone carries
+  // on is off.
+  bool disturbed() const { return disturbed_; }
+  void TakeDisturbed() { disturbed_ = false; }
 
   Pose2 pose() const;
   Covariance covariance() const { return filter_.covariance(); }
@@ -265,7 +278,9 @@ class Estimator {
   bool gps_enabled_ = true;
   bool heading_valid_ = false;
   bool aligned_ = false;
+  bool disturbed_ = false;
   std::optional<double> last_imu_;
+  double last_rate_ = 0.0;
   std::optional<double> wheel_time_;
   std::optional<double> fast_since_;
   double wheel_speed_ = 0.0;

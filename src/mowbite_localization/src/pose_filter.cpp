@@ -146,6 +146,10 @@ void PoseFilter::WidenPosition(double variance) {
   covariance_.topLeftCorner<2, 2>() += Eigen::Matrix2d::Identity() * variance;
 }
 
+void PoseFilter::WidenHeading(double variance) {
+  covariance_(kHeading, kHeading) += variance;
+}
+
 void PoseFilter::SetHeading(double heading, double variance) {
   state_(kHeading) = WrapAngle(heading);
   Uncorrelate(kHeading, 1, variance);
