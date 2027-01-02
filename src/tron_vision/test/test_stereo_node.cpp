@@ -15,6 +15,7 @@
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <set>
+#include <std_msgs/msg/bool.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -179,6 +180,10 @@ class TimedDevice : public test::FakeVideoDevice {
     };
   }
   int Ioctl(int fd, unsigned long request, void* arg) override {
+    if (request == VIDIOC_STREAMON && refuse_on) {
+      errno = EIO;
+      return -1;
+    }
     const int result = FakeVideoDevice::Ioctl(fd, request, arg);
     if (request == VIDIOC_STREAMON && result == 0) ons++;
     if (request == VIDIOC_STREAMOFF && result == 0) {
@@ -192,6 +197,7 @@ class TimedDevice : public test::FakeVideoDevice {
   std::atomic<int> offs{0};
   std::atomic<Clock::rep> off_at{0};
   std::atomic<bool> hang{false};
+  std::atomic<bool> refuse_on{false};
 
  private:
   Clock::time_point due_{};
@@ -552,7 +558,7 @@ TEST_F(StereoNodeTest, RecordingAndGainWishOffByDefaultAndSurviveWrongValues) {
 }
 
 TEST(StereoAvailability, ReasonsOfTheStates) {
-  for (StereoState s : {StereoState::kReady, StereoState::kStreaming}) {
+  for (StereoState s : {StereoState::kReady, StereoState::kStreaming, StereoState::kStandby}) {
     EXPECT_TRUE(StereoAvailability(s).available);
     EXPECT_EQ(StereoAvailability(s).reason, "");
   }
@@ -570,8 +576,8 @@ TEST(StereoAvailability, ReasonsOfTheStates) {
   }
 }
 
-// With obstacles on, hw/obstacles and hw/obstacle_images come out and obstacles/photos_wanted,
-// obstacles/photos_people and hw/obstacle_sensitivity go in, all latched; nothing else.
+// With obstacles on, hw/obstacles, hw/obstacle_images and hw/standby come out and obstacles/photos_wanted,
+// obstacles/photos_people and hw/obstacle_sensitivity go in, all latched, with hw/standby_request; nothing else.
 TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   test::TempDir dir;
   rclcpp::NodeOptions options = Options(dir.Path(), FreePort(), "/nonexistent/librockchip_mpp.so.1");
@@ -584,7 +590,8 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   EXPECT_FALSE(got.find_shapes);
   EXPECT_DOUBLE_EQ(got.shape.min_height, 0.15);
   const std::set<std::string> allowed = {"/bridge/sensor_info", "/bridge/sensor_value", "/hw/cameras", "/rosout",
-                                         "/parameter_events",    "/hw/obstacles",        "/hw/obstacle_images"};
+                                         "/parameter_events",    "/hw/obstacles",        "/hw/obstacle_images",
+                                         "/hw/standby"};
   const auto graph = node->get_node_graph_interface();
   const auto publishers = graph->get_publisher_names_and_types_by_node("tron_stereo", "/");
   EXPECT_TRUE(publishers.count("/hw/obstacles"));
@@ -594,8 +601,12 @@ TEST_F(StereoNodeTest, ObstaclesAddOnlyTheirTopics) {
   const std::set<std::string> latched = {"/obstacles/photos_wanted", "/obstacles/photos_people",
                                          "/hw/obstacle_sensitivity"};
   for (const auto& [topic, types] : subscribers) {
-    EXPECT_TRUE(topic == "/hw/status" || topic == "/parameter_events" || latched.count(topic)) << topic;
+    EXPECT_TRUE(topic == "/hw/status" || topic == "/hw/standby_request" || topic == "/parameter_events" ||
+                latched.count(topic))
+        << topic;
   }
+  EXPECT_TRUE(publishers.count("/hw/standby"));
+  EXPECT_TRUE(subscribers.count("/hw/standby_request"));
   EXPECT_TRUE(graph->get_client_names_and_types_by_node("tron_stereo", "/").empty());
   for (const std::string& topic : latched) {
     EXPECT_TRUE(subscribers.count(topic)) << topic;
@@ -725,6 +736,83 @@ TEST_F(StereoNodeTest, NotSetUpIsSaidAtTheFixedRate) {
     EXPECT_EQ(m.header.frame_id, "base_link");
     EXPECT_TRUE(m.obstacles.empty());
   }
+}
+
+// hw/standby_request turns the camera off and hw/standby says so; without further requests it runs again by itself.
+TEST_F(StereoNodeTest, TheStandbyHoldsOnlyWhileItIsAskedFor) {
+  using mowbite_msgs::msg::Obstacles;
+  Rig rig;
+  rclcpp::NodeOptions options = Options(rig.dir.Path() + "/markers", rig.port, FAKE_MPP_LIB);
+  options.append_parameter_override("obstacles", true);
+  options.append_parameter_override("stream_while_mowing", true);
+  auto node = std::make_shared<StereoNode>(options, rig.seams);
+  Spinner spinner;
+  rclcpp::Node& listener = spinner.Listener();
+  Driver driver(listener);
+  std::mutex mutex;
+  // Each change of hw/standby, and how often true came.
+  std::vector<bool> answers;
+  int rests = 0;
+  auto sub = listener.create_subscription<std_msgs::msg::Bool>(
+      "hw/standby", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().transient_local(),
+      [&](const std_msgs::msg::Bool& m) {
+        std::lock_guard<std::mutex> lock(mutex);
+        rests += m.data ? 1 : 0;
+        if (answers.empty() || answers.back() != m.data) answers.push_back(m.data);
+      });
+  const auto answered = [&](const std::vector<bool>& expected, double seconds) {
+    const auto end = Clock::now() + std::chrono::duration<double>(seconds);
+    while (Clock::now() < end) {
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (answers == expected) return true;
+      }
+      std::this_thread::sleep_for(10ms);
+    }
+    return false;
+  };
+  auto wish = listener.create_publisher<std_msgs::msg::Bool>("hw/standby_request", 1);
+  spinner.Add(node);
+  spinner.Start();
+  ASSERT_TRUE(spinner.WaitForCamera([](const Camera& c) { return c.available; }, 5.0));
+  EXPECT_TRUE(answered({false}, 1.0));
+  ASSERT_EQ(rig.device.ons, 2);
+
+  std_msgs::msg::Bool on;
+  on.data = true;
+  wish->publish(on);
+  const auto asked = Clock::now();
+  EXPECT_TRUE(answered({false, true}, 1.0));
+  EXPECT_EQ(rig.device.offs, 2);
+
+  // No further request: the camera comes back after the hold, and not before.
+  EXPECT_TRUE(answered({false, true, false}, 5.0));
+  const double held = std::chrono::duration<double>(Clock::now() - asked).count();
+  EXPECT_GE(held, StandbyRequest::kHoldS - 0.1);
+  EXPECT_LE(held, StandbyRequest::kHoldS + 1.0);
+  {
+    // Once a second while it lasts.
+    std::lock_guard<std::mutex> lock(mutex);
+    EXPECT_GE(rests, 3);
+    EXPECT_LE(rests, 4);
+  }
+  EXPECT_EQ(rig.device.ons, 3);
+  // The camera stays on offer all the time.
+  EXPECT_FALSE(spinner.WaitForCamera([](const Camera& c) { return !c.available; }, 0.1));
+
+  wish->publish(on);
+  EXPECT_TRUE(answered({false, true, false, true}, 1.0));
+  // A false ends it at once, also for a camera that does not come back, which then never claims to stand by.
+  rig.device.refuse_on = true;
+  on.data = false;
+  wish->publish(on);
+  EXPECT_TRUE(answered({false, true, false, true, false}, 1.0));
+  Camera entry;
+  EXPECT_TRUE(spinner.WaitForCamera([](const Camera& c) { return !c.available; }, 1.0, &entry));
+  EXPECT_EQ(entry.reason, Camera::REASON_NO_SIGNAL);
+  on.data = true;
+  wish->publish(on);
+  EXPECT_FALSE(answered({false, true, false, true, false, true}, 0.5));
 }
 
 TEST(ObstaclesMessage, CarriesTheReport) {

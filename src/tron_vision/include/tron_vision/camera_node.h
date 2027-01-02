@@ -1,6 +1,7 @@
 #ifndef TRON_VISION_CAMERA_NODE_H
 #define TRON_VISION_CAMERA_NODE_H
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <mowbite_msgs/msg/camera.hpp>
 #include <mowbite_msgs/msg/sensor_spec.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <stdexcept>
 #include <string>
@@ -62,6 +64,28 @@ inline double MonotonicSeconds() {
   using namespace std::chrono;
   return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
+
+// hw/standby_request: the logic asks every second for cameras and models off while the mower stands unused. The wish
+// lapses kHoldS after its last message, so that a logic that is gone leaves the cameras on.
+class StandbyRequest {
+ public:
+  static constexpr double kHoldS = 3.0;
+
+  // Absolute, for a node in a namespace of its own.
+  explicit StandbyRequest(rclcpp::Node& node)
+      : sub_(node.create_subscription<std_msgs::msg::Bool>(
+            "/hw/standby_request", rclcpp::QoS(rclcpp::KeepLast(1)).reliable().durability_volatile(),
+            [this](const std_msgs::msg::Bool& msg) { until_ = msg.data ? MonotonicSeconds() + kHoldS : 0.0; })) {}
+
+  bool Wanted() const {
+    return MonotonicSeconds() < until_;
+  }
+
+ private:
+  // From the ROS thread to the loop thread.
+  std::atomic<double> until_{0.0};
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr sub_;
+};
 
 // A sensor of bridge/sensor_info without range or limits.
 inline mowbite_msgs::msg::SensorSpec PlainSensor(const std::string& id, const std::string& name, uint8_t kind,

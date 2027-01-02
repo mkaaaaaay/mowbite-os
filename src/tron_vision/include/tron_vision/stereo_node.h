@@ -69,6 +69,7 @@ class StereoNode : public rclcpp::Node {
   void TryListen();
   void Report(const StereoStatus& status, double now);
   void PublishCamera(const StereoStatus& status);
+  void PublishStandby(bool standby);
   void PublishObstacles(const ObstacleReport& report, double now);
   // The wheels were commanded to move within the last minute.
   bool MovedLately(double now);
@@ -106,6 +107,11 @@ class StereoNode : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr photos_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr photos_people_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sensitivity_sub_;
+  std::unique_ptr<StandbyRequest> standby_request_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr standby_pub_;
+  // The last hw/standby and when it went out.
+  std::optional<bool> standby_sent_;
+  double standby_at_ = 0;
   std::string reported_obstacles_;
   // Frame time and stamp of the last reports on hw/obstacles, for a photo held back up to about 1.4 s.
   static constexpr size_t kSentStamps = 16;

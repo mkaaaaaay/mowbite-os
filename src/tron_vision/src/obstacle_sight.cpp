@@ -38,6 +38,7 @@ const char* SightReasonName(SightReason reason) {
     case SightReason::kTooHot: return "TOO_HOT";
     case SightReason::kSelfTest: return "SELF_TEST";
     case SightReason::kLockedAfterCrash: return "LOCKED_AFTER_CRASH";
+    case SightReason::kStandby: return "STANDBY";
   }
   return "NO_SIGNAL";
 }

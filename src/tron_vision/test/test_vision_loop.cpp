@@ -582,5 +582,87 @@ TEST(VisionLoop, PausesWhenHot) {
   EXPECT_EQ(rig.camera.starts, 2);
 }
 
+TEST(VisionLoop, StandbyStopsTheCameraAndItsEndStartsItAtOnce) {
+  Rig rig(kPersonModel);
+  ASSERT_TRUE(rig.Loop().Load());
+  rig.Run(5.0);
+  ASSERT_EQ(rig.Loop().Status().state, VisionState::kRunning);
+  for (int i = 1; i <= 5; i++) {
+    rig.Loop().SetStandby(true);
+    rig.Run(1.0);
+    EXPECT_EQ(rig.Loop().Status().state, VisionState::kStandby);
+    EXPECT_FALSE(rig.camera.streaming);
+    const auto inferences = rig.Loop().Status().inferences;
+    rig.Run(30.0);
+    EXPECT_EQ(rig.Loop().Status().inferences, inferences);
+    EXPECT_EQ(rig.camera.starts, i);
+    rig.Loop().SetStandby(false);
+    rig.Run(1.5);
+    EXPECT_EQ(rig.Loop().Status().state, VisionState::kRunning);
+    EXPECT_GT(rig.Loop().Status().inferences, inferences);
+    EXPECT_EQ(rig.camera.starts, i + 1);
+  }
+}
+
+TEST(VisionLoop, AViewerWakesTheCameraInStandby) {
+  Rig rig(kPersonModel);
+  ASSERT_TRUE(rig.Loop().Load());
+  rig.Loop().SetStandby(true);
+  for (int kind = 0; kind < 2; kind++) {
+    rig.Run(2.0);
+    EXPECT_EQ(rig.Loop().Status().state, VisionState::kStandby);
+    kind == 0 ? rig.Loop().SetPreviewWanted(true) : rig.Loop().SetPlainWanted(true);
+    rig.Run(1.0);
+    EXPECT_EQ(rig.Loop().Status().state, VisionState::kRunning);
+    rig.Loop().SetPreviewWanted(false);
+    rig.Loop().SetPlainWanted(false);
+  }
+  rig.Run(1.0);
+  EXPECT_EQ(rig.Loop().Status().state, VisionState::kStandby);
+}
+
+TEST(VisionLoop, AnRtspViewerWakesTheCameraInStandby) {
+  Rig rig(kPersonModel);
+  rig.WithVideo();
+  ASSERT_TRUE(rig.Loop().Load());
+  rig.Run(1.0);
+  rig.Loop().SetStandby(true);
+  rig.Run(1.0);
+  ASSERT_EQ(rig.Loop().Status().state, VisionState::kStandby);
+  {
+    test::Client client(rig.server->Port());
+    ASSERT_TRUE(rig.Play(client, "oa_left"));
+    rig.Run(1.0);
+    EXPECT_EQ(rig.Loop().Status().state, VisionState::kRunning);
+  }
+  rig.Run(1.0);
+  EXPECT_EQ(rig.Loop().Status().state, VisionState::kStandby);
+}
+
+TEST(VisionLoop, InStandbyHeatAndItsEndKeepTheCameraOff) {
+  Rig rig(kPersonModel);
+  ASSERT_TRUE(rig.Loop().Load());
+  rig.Loop().SetStandby(true);
+  rig.Run(1.0);
+  EXPECT_EQ(rig.Loop().Status().state, VisionState::kStandby);
+  EXPECT_EQ(rig.camera.starts, 0);
+  rig.tmp.Write("temp", "81000\n");
+  rig.Run(12.0);
+  EXPECT_EQ(rig.Loop().Status().state, VisionState::kPausedHot);
+  rig.tmp.Write("temp", "74000\n");
+  rig.Run(12.0);
+  EXPECT_EQ(rig.Loop().Status().state, VisionState::kStandby);
+  EXPECT_EQ(rig.camera.starts, 0);
+}
+
+TEST(VisionLoop, StandbyKeepsTheReasonOfACameraThatCannotStart) {
+  Rig rig(kPersonModel);
+  rig.config.model_path = "/nowhere.rknn";
+  EXPECT_FALSE(rig.Loop().Load());
+  rig.Loop().SetStandby(true);
+  rig.Run(1.0);
+  EXPECT_EQ(rig.Loop().Status().state, VisionState::kModelMissing);
+}
+
 }  // namespace
 }  // namespace tron_vision

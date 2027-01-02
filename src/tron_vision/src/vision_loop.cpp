@@ -36,6 +36,7 @@ const char* StateName(VisionState state) {
     case VisionState::kStarting: return "starting";
     case VisionState::kRunning: return "running";
     case VisionState::kPausedHot: return "paused_hot";
+    case VisionState::kStandby: return "standby";
     case VisionState::kNoFrames: return "no_frames";
     case VisionState::kCameraError: return "camera_error";
     case VisionState::kFailed: return "failed";
@@ -167,9 +168,8 @@ bool VisionLoop::CheckBudget(double now) {
     return false;
   }
   // Only a camera that streams or may start again pauses; other states keep their reason.
-  const bool may_stream = loaded_ && status_.state != VisionState::kLocked && attempts_ < config_.max_attempts;
   double celsius = 0.0;
-  if (!may_stream || config_.temp_file.empty() || !ReadCelsius(config_.temp_file, celsius)) return true;
+  if (!MayStream() || config_.temp_file.empty() || !ReadCelsius(config_.temp_file, celsius)) return true;
   const bool hot = thermal_.Paused(celsius);
   if (hot && status_.state != VisionState::kPausedHot) {
     StopStream(VisionState::kPausedHot, "SoC " + std::to_string(static_cast<int>(celsius)) + " C");
@@ -180,14 +180,32 @@ bool VisionLoop::CheckBudget(double now) {
   return true;
 }
 
+bool VisionLoop::MayStream() const {
+  return loaded_ && status_.state != VisionState::kLocked && attempts_ < config_.max_attempts;
+}
+
+void VisionLoop::StepStandby(double now) {
+  const bool watched = preview_wanted_ || plain_wanted_ || (video_ && video_->Playing()) ||
+                       (plain_video_ && plain_video_->Playing());
+  const bool wanted = standby_ && !watched;
+  const bool stands_by = status_.state == VisionState::kStandby;
+  if (wanted && !stands_by && MayStream() && status_.state != VisionState::kPausedHot) {
+    StopStream(VisionState::kStandby, "the mower stands unused");
+  } else if (!wanted && stands_by) {
+    Set(VisionState::kOff, "");
+    next_retry_ = now;
+  }
+}
+
 bool VisionLoop::Step() {
   if (status_.state == VisionState::kFailed) return false;
   double now = now_();
   if (!CheckBudget(now) || !CheckInference(now)) return false;
+  StepStandby(now);
   StepVideo();
   if (!streaming_) {
-    if (loaded_ && status_.state != VisionState::kLocked && status_.state != VisionState::kPausedHot &&
-        attempts_ < config_.max_attempts && now >= next_retry_) {
+    if (MayStream() && status_.state != VisionState::kPausedHot && status_.state != VisionState::kStandby &&
+        now >= next_retry_) {
       StartStream(now);
     }
     return true;
@@ -254,8 +272,7 @@ void VisionLoop::OnFrame(const Nv12View& frame, double now) {
 void VisionLoop::StepVideo() {
   if (!video_) return;
   // Offered while the camera may start.
-  const bool may_start = loaded_ && status_.state != VisionState::kLocked &&
-                         status_.state != VisionState::kPausedHot && attempts_ < config_.max_attempts;
+  const bool may_start = MayStream() && status_.state != VisionState::kPausedHot;
   const std::string detail = video_->Step(may_start, streaming_);
   if (!detail.empty()) status_.detail = detail;
   if (plain_video_) {

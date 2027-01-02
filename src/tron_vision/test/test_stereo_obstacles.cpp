@@ -1783,6 +1783,7 @@ TEST(ObstacleCore, WithoutSightAReportPerPeriodWithTheReason) {
   ObstacleReport report;
   const std::vector<std::pair<StereoState, SightReason>> cases = {
       {StereoState::kPausedHot, SightReason::kTooHot},
+      {StereoState::kStandby, SightReason::kStandby},
       {StereoState::kLocked, SightReason::kLockedAfterCrash},
       {StereoState::kSelftest, SightReason::kSelfTest},
       {StereoState::kWaitingIdle, SightReason::kSelfTest},

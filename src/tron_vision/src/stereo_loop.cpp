@@ -56,6 +56,7 @@ const char* StateName(StereoState state) {
     case StereoState::kPausedBlade: return "paused_blade";
     case StereoState::kPausedDriver: return "paused_driver";
     case StereoState::kPausedHot: return "paused_hot";
+    case StereoState::kStandby: return "standby";
     case StereoState::kNoFrames: return "no_frames";
     case StereoState::kStalled: return "stalled";
     case StereoState::kEncoderMissing: return "encoder_missing";
@@ -134,6 +135,13 @@ StereoLoop::Gate StereoLoop::CheckGate(double now, bool for_selftest, std::strin
     why = "SoC too hot";
     return Gate::kHot;
   }
+  // The self-test of the boot does not wait for the end of standby. Only a mower known to stand with the blade off
+  // stands by, whatever was asked for, and a viewer wakes it.
+  if (standby_ && !for_selftest && !server_.Playing() &&
+      CheckMower(mower_, now, config_.mower_status_max_age_s, true) == MowerGate::kOpen) {
+    why = "the mower stands unused";
+    return Gate::kStandby;
+  }
   if (config_.stream_while_mowing && !for_selftest) return Gate::kOpen;
   return CheckMowerGate(now, for_selftest, why);
 }
@@ -153,9 +161,14 @@ StereoLoop::Gate StereoLoop::CheckMowerGate(double now, bool for_selftest, std::
 }
 
 void StereoLoop::Pause(Gate gate, const std::string& why) {
-  server_.SetUnavailable();
+  if (gate == Gate::kStandby && video_prepared_ && !video_off_) {
+    stream_.Offer();
+  } else {
+    server_.SetUnavailable();
+  }
   switch (gate) {
     case Gate::kHot: Set(StereoState::kPausedHot, why); return;
+    case Gate::kStandby: Set(StereoState::kStandby, why); return;
     case Gate::kDriver: Set(StereoState::kPausedDriver, why); return;
     case Gate::kBlade: Set(StereoState::kPausedBlade, why); return;
     case Gate::kMoving:

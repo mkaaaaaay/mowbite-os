@@ -23,6 +23,8 @@ const char kObstaclesSensor[] = "stereo_obstacles";
 // Loading the model takes at most this long.
 constexpr double kLoadLimit = 20.0;
 constexpr double kReportPeriod = 1.0;
+// How often the standby is repeated while it lasts.
+constexpr double kStandbyPeriod = 1.0;
 // Silence of the loop thread or of the ROS thread that ends the process.
 constexpr double kWatchLimit = 2.0;
 constexpr auto kFailedWait = std::chrono::milliseconds(200);
@@ -135,7 +137,9 @@ Availability StereoAvailability(StereoState state) {
   using mowbite_msgs::msg::Camera;
   switch (state) {
     case StereoState::kReady:
-    case StereoState::kStreaming: return {true, ""};
+    case StereoState::kStreaming:
+    // A viewer wakes it.
+    case StereoState::kStandby: return {true, ""};
     case StereoState::kPausedBlade: return {false, Camera::REASON_BLADE_RUNNING};
     case StereoState::kPausedDriver: return {false, Camera::REASON_DRIVER_MISSING};
     case StereoState::kWaitingIdle:
@@ -248,6 +252,10 @@ StereoNode::StereoNode(const rclcpp::NodeOptions& options, const StereoNodeSeams
           RCLCPP_INFO(get_logger(), "Obstacle sensitivity %s (asked for %s)",
                       kSensitivityNames[static_cast<size_t>(level)], msg.data.c_str());
         });
+    // hw/standby answers the request: true only while the camera is off for it.
+    standby_pub_ = create_publisher<std_msgs::msg::Bool>("hw/standby", latched);
+    PublishStandby(false);
+    standby_request_ = std::make_unique<StandbyRequest>(*this);
     // Answered on the ROS thread from the ring, never waiting for the loop or a new frame.
     shot_srv_ = create_service<mowbite_msgs::srv::CameraShot>(
         "hw/camera_shot", [this](const std::shared_ptr<mowbite_msgs::srv::CameraShot::Request> request,
@@ -330,6 +338,7 @@ void StereoNode::Run() {
         mower = mower_;
       }
       loop_->SetMowerStatus(mower);
+      if (standby_request_) loop_->SetStandby(standby_request_->Wanted());
       unlock_requests_.Serve([this](std::string& text) { return loop_->Unlock(text); });
       go_on = loop_->Step();
     } else {
@@ -351,6 +360,7 @@ void StereoNode::Run() {
     }
     // Without the port nobody can watch, whatever the loop does.
     PublishCamera(listening_ ? status : failed_);
+    if (standby_pub_) PublishStandby(status.state == StereoState::kStandby);
     const double now = MonotonicSeconds();
     if (obstacles_) {
       ObstacleReport report;
@@ -475,6 +485,16 @@ void StereoNode::PublishObstacles(const ObstacleReport& report, double now) {
   image.height = photo.height;
   image.jpeg = photo.jpeg;
   images_pub_->publish(image);
+}
+
+void StereoNode::PublishStandby(bool standby) {
+  const double now = MonotonicSeconds();
+  if (standby_sent_ == standby && (!standby || now - standby_at_ < kStandbyPeriod)) return;
+  standby_sent_ = standby;
+  standby_at_ = now;
+  std_msgs::msg::Bool msg;
+  msg.data = standby;
+  standby_pub_->publish(msg);
 }
 
 void StereoNode::PublishCamera(const StereoStatus& status) {

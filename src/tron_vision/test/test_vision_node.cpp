@@ -13,6 +13,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <regex>
 #include <set>
+#include <std_msgs/msg/bool.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -123,7 +124,7 @@ rclcpp::NodeOptions DetectingOptions(const test::TempDir& dir, const std::string
 }
 
 // Display only: the process publishes on the topics of the design and the defaults of every node, nothing else, and
-// listens to nothing of the stack.
+// listens only to the request for standby.
 TEST_F(VisionNodeTest, PublishesOnlyTheTopicsOfTheDesign) {
   auto node = std::make_shared<VisionNode>(rclcpp::NodeOptions());
   Spin spin(node);
@@ -140,8 +141,10 @@ TEST_F(VisionNodeTest, PublishesOnlyTheTopicsOfTheDesign) {
     EXPECT_TRUE(allowed.count(topic) || std::regex_match(topic, jpeg)) << topic;
   }
   // The clock of every node follows use_sim_time over /parameter_events.
-  for (const auto& [topic, types] : graph->get_subscriber_names_and_types_by_node("tron_vision", "/")) {
-    EXPECT_EQ(topic, "/parameter_events");
+  const auto subscribers = graph->get_subscriber_names_and_types_by_node("tron_vision", "/");
+  EXPECT_TRUE(subscribers.count("/hw/standby_request"));
+  for (const auto& [topic, types] : subscribers) {
+    EXPECT_TRUE(topic == "/hw/standby_request" || topic == "/parameter_events") << topic;
   }
   EXPECT_TRUE(graph->get_client_names_and_types_by_node("tron_vision", "/").empty());
 }
@@ -211,10 +214,36 @@ TEST(CameraAvailability, ReasonsOfTheStates) {
   EXPECT_EQ(CameraAvailability(VisionState::kLocked).reason, "LOCKED_AFTER_CRASH");
   EXPECT_EQ(CameraAvailability(VisionState::kModelMismatch).reason, "NOT_SET_UP");
   EXPECT_EQ(CameraAvailability(VisionState::kPausedHot).reason, "TOO_HOT");
+  EXPECT_TRUE(CameraAvailability(VisionState::kStandby).available);
   for (VisionState s : {VisionState::kOff, VisionState::kNoFrames, VisionState::kCameraError, VisionState::kFailed}) {
     EXPECT_FALSE(CameraAvailability(s).available);
     EXPECT_EQ(CameraAvailability(s).reason, "NO_SIGNAL");
   }
+}
+
+TEST_F(VisionNodeTest, StandbyTurnsTheCameraOffAndItsEndOnAgain) {
+  test::TempDir dir;
+  auto node = std::make_shared<VisionNode>(DetectingOptions(dir, "oa_left", 0), std::make_unique<GrayCamera>());
+  Spin spin(node);
+  auto listener = std::make_shared<rclcpp::Node>("listener");
+  auto wish = listener->create_publisher<std_msgs::msg::Bool>("hw/standby_request", 1);
+  std::string state;
+  auto sub = listener->create_subscription<mowbite_msgs::msg::SensorValue>(
+      "/bridge/sensor_value", 100, [&](const mowbite_msgs::msg::SensorValue& m) {
+        if (m.sensor_id == "vision_state") state = m.text;
+      });
+  const auto reaches = [&](const std::string& text) {
+    SpinUntil(listener, [&] { return state == text; });
+    return state;
+  };
+  ASSERT_EQ(reaches("running"), "running");
+  std_msgs::msg::Bool msg;
+  msg.data = true;
+  wish->publish(msg);
+  EXPECT_EQ(reaches("standby: the mower stands unused"), "standby: the mower stands unused");
+  msg.data = false;
+  wish->publish(msg);
+  EXPECT_EQ(reaches("running"), "running");
 }
 
 TEST_F(VisionNodeTest, RefusesAnUnknownFit) {

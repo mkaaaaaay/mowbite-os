@@ -266,6 +266,8 @@ class McuNode : public rclcpp::Node {
     obstacle_watch_sources_ = declare_parameter("obstacle_watch_sources", std::vector<std::string>{});
     // A camera process of the platform offers hw/camera_shot.
     camera_shots_ = declare_parameter("camera_shots", false);
+    // It answers hw/standby_request on hw/standby.
+    standby_ = declare_parameter("standby", false);
     // The highest obstacle_mode they are proven for here (1 show, 2 stop, 3 avoid).
     obstacle_mode_max_ = declare_parameter("obstacle_mode_max", 1);
     // The levels of hw/obstacle_sensitivity the obstacle sensors have measured scores for.
@@ -1033,6 +1035,7 @@ class McuNode : public rclcpp::Node {
     msg.obstacle_sources = obstacle_sources_;
     msg.obstacle_watch_sources = obstacle_watch_sources_;
     msg.camera_shots = camera_shots_;
+    msg.standby = standby_;
     msg.obstacle_mode_max =
         obstacle_sources_.empty() ? 0 : static_cast<uint8_t>(std::clamp<int64_t>(obstacle_mode_max_, 0, 3));
     if (!obstacle_sources_.empty()) msg.obstacle_sensitivities = obstacle_sensitivities_;
@@ -1523,6 +1526,7 @@ class McuNode : public rclcpp::Node {
   std::vector<std::string> obstacle_sources_;
   std::vector<std::string> obstacle_watch_sources_;
   bool camera_shots_ = false;
+  bool standby_ = false;
   int64_t obstacle_mode_max_ = 1;
   std::vector<std::string> obstacle_sensitivities_;
   bool blade_on_logged_ = false;

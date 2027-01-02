@@ -179,10 +179,11 @@ def parts(start):
     mcu_values = {"port": arg("mcu_port"), "hold_file": start.hold_file, "journal_dir": start.journal,
                   "stop_clear_mark": start.data_file(start.data_store.STOP_CLEAR_MARK_FILE),
                   "read_only": hardware == "read", "obstacle_sensitivities": obstacle_sensitivities(start, model)}
-    # hw/camera_shot comes from tron_stereo, which runs only with the hardware and its switch; without it the files
-    # decide, for a stand-in such as fake_obstacles of a simulation.
+    # hw/camera_shot and hw/standby come from tron_stereo, which runs only with the hardware and its switch; without it
+    # the files decide, for a stand-in such as fake_obstacles of a simulation.
     if hardware == "true" and arg("stereo").strip().lower() != "off":
         mcu_values["camera_shots"] = True
+        mcu_values["standby"] = True
 
     # Also with hardware:=read; the driver takes no latch there.
     def mcu(restart):

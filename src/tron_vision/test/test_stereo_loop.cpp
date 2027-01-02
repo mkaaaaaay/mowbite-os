@@ -8,11 +8,13 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fake_encoder.h"
 #include "rtsp_test_client.h"
 #include "test_util.h"
+#include "tron_vision/obstacle_core.h"
 #include "tron_vision/stereo_loop.h"
 #include "tron_vision/text_file.h"
 
@@ -1285,6 +1287,146 @@ TEST(StereoLoopObstacles, HeatStopsTheCameraAndCoolingStartsItAgain) {
   EXPECT_TRUE(rig.loop->Status().capturing);
   EXPECT_EQ(rig.State(), StereoState::kReady);
   EXPECT_EQ(rig.camera.starts, 3);
+}
+
+TEST(StereoLoopObstacles, StandbyStopsTheCameraAndItsEndStartsItAgainWithoutASelftest) {
+  ObstacleRig rig;
+  rig.Running();
+  for (int i = 1; i <= 5; i++) {
+    rig.loop->SetStandby(true);
+    rig.Steps(2);
+    EXPECT_EQ(rig.State(), StereoState::kStandby);
+    EXPECT_FALSE(rig.camera.streaming);
+    EXPECT_FALSE(rig.camera.open);
+    EXPECT_FALSE(rig.loop->Status().capturing);
+    EXPECT_EQ(rig.counted.stops, i);
+    const int frames = rig.counted.frames;
+    rig.clock += 600.0;
+    rig.Steps(3);
+    EXPECT_EQ(rig.counted.frames, frames);
+    rig.loop->SetStandby(false);
+    rig.Steps(2);
+    EXPECT_TRUE(rig.loop->Status().capturing);
+    EXPECT_EQ(rig.State(), StereoState::kReady);
+    EXPECT_GT(rig.counted.frames, frames);
+    // One start for the self-test, one for the first capture.
+    EXPECT_EQ(rig.camera.starts, 2 + i);
+  }
+  EXPECT_EQ(rig.Marker("failed-stereo"), "");
+  EXPECT_EQ(rig.Marker("calling-stereo"), "");
+}
+
+TEST(StereoLoopObstacles, AViewerWakesTheCameraAndItsEndLetsItStandByAgain) {
+  ObstacleRig rig;
+  rig.Running();
+  rig.loop->SetStandby(true);
+  rig.Steps(2);
+  ASSERT_EQ(rig.State(), StereoState::kStandby);
+  // Offered all the time, and asking alone wakes nothing.
+  EXPECT_TRUE(rig.Describes());
+  EXPECT_FALSE(rig.camera.streaming);
+  {
+    Client client(rig.server.Port());
+    // The step that hears PLAY still stands by, the next one starts the camera and the one after it the stream.
+    EXPECT_FALSE(rig.Play(client));
+    rig.Steps(2);
+    ASSERT_EQ(rig.State(), StereoState::kStreaming);
+    EXPECT_TRUE(rig.encoder.is_open);
+    rig.Steps(3);
+    EXPECT_NE(client.Receive().find("$"), std::string::npos);
+  }
+  rig.Steps(3);
+  EXPECT_EQ(rig.State(), StereoState::kStandby);
+  EXPECT_FALSE(rig.camera.streaming);
+  EXPECT_FALSE(rig.encoder.is_open);
+}
+
+TEST(StereoLoopObstacles, OnlyAMowerKnownToStandWithTheBladeOffStandsBy) {
+  ObstacleRig rig;
+  rig.config.stream_while_mowing = true;
+  rig.Running();
+  rig.loop->SetStandby(true);
+  rig.Steps(3, false, true);
+  EXPECT_TRUE(rig.loop->Status().capturing);
+  rig.Steps(3, true, false);
+  EXPECT_TRUE(rig.loop->Status().capturing);
+  rig.Steps(2);
+  ASSERT_EQ(rig.State(), StereoState::kStandby);
+  // Driving off wakes the camera, also while standby is still asked for.
+  rig.Steps(2, false, true);
+  EXPECT_TRUE(rig.loop->Status().capturing);
+  rig.Steps(2);
+  ASSERT_EQ(rig.State(), StereoState::kStandby);
+  // So does a status that went missing.
+  rig.clock += 2.0;
+  rig.loop->Step();
+  EXPECT_TRUE(rig.loop->Status().capturing);
+}
+
+// A camera that does not come back is no longer in standby: hw/standby and the reason on hw/obstacles follow its state.
+TEST(StereoLoopObstacles, AfterStandbyAFaultOfTheCameraTellsItsOwnState) {
+  const std::vector<std::tuple<std::string, StereoState, SightReason>> faults = {
+      {"open", StereoState::kFailed, SightReason::kNoSignal},
+      {"start", StereoState::kNoFrames, SightReason::kNoSignal},
+      {"dequeue", StereoState::kStalled, SightReason::kNoSignal},
+      {"no frames", StereoState::kNoFrames, SightReason::kNoSignal},
+      {"crash lock", StereoState::kLocked, SightReason::kLockedAfterCrash},
+      {"heat", StereoState::kPausedHot, SightReason::kTooHot}};
+  for (const auto& [fault, state, reason] : faults) {
+    ObstacleRig rig;
+    rig.Running();
+    rig.loop->SetStandby(true);
+    rig.Steps(2);
+    ASSERT_EQ(rig.State(), StereoState::kStandby) << fault;
+    if (fault == "open") rig.camera.open_failures = 100;
+    if (fault == "start") rig.camera.fail_start = true;
+    if (fault == "dequeue") rig.camera.fail_next = true;
+    if (fault == "no frames") rig.camera.frames_left = 0;
+    if (fault == "crash lock") rig.dir.Write("markers/locked-stereo", "oops in rkcif\n");
+    if (fault == "heat") rig.dir.Write("temp", "80000\n");
+    rig.clock += 5.1;
+    rig.loop->SetStandby(false);
+    rig.Steps(1);
+    EXPECT_NE(rig.State(), StereoState::kStandby) << fault;
+    // The state that stays, after the tries a failed open has.
+    for (int i = 0; i < 4; i++) {
+      rig.clock += 5.1;
+      rig.Steps(40);
+    }
+    EXPECT_EQ(rig.State(), state) << fault << ": " << rig.loop->Status().detail;
+    EXPECT_EQ(CameraReason(rig.State()), reason) << fault;
+    // Asked again, it does not claim to stand by.
+    if (fault != "heat") {
+      rig.loop->SetStandby(true);
+      rig.Steps(2);
+      EXPECT_EQ(rig.State(), state) << fault;
+    }
+  }
+}
+
+TEST(StereoLoopObstacles, TheSelftestDoesNotWaitForTheEndOfStandby) {
+  ObstacleRig rig;
+  rig.Configured();
+  rig.Make();
+  rig.loop->SetStandby(true);
+  rig.Steps(60);
+  EXPECT_EQ(rig.State(), StereoState::kStandby);
+  EXPECT_EQ(rig.camera.starts, 1);
+  EXPECT_NE(rig.Marker("verified-stereo"), "");
+}
+
+TEST(StereoLoopObstacles, HeatIsToldBeforeStandby) {
+  ObstacleRig rig;
+  rig.Running();
+  rig.loop->SetStandby(true);
+  rig.Steps(2);
+  rig.dir.Write("temp", "80000\n");
+  rig.clock += 5.1;
+  rig.Steps(2);
+  EXPECT_EQ(rig.State(), StereoState::kPausedHot);
+  rig.loop->SetStandby(false);
+  rig.Steps(2);
+  EXPECT_FALSE(rig.camera.streaming);
 }
 
 TEST(StereoLoopObstacles, TheBladeStopsTheCameraUnlessStreamWhileMowing) {

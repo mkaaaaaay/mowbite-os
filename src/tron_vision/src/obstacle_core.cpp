@@ -88,6 +88,7 @@ bool CheckObjectScores(const ObstacleConfig& config, std::string& error) {
 SightReason CameraReason(StereoState state) {
   switch (state) {
     case StereoState::kPausedHot: return SightReason::kTooHot;
+    case StereoState::kStandby: return SightReason::kStandby;
     case StereoState::kLocked: return SightReason::kLockedAfterCrash;
     case StereoState::kWaitingSetup:
     case StereoState::kNotConfigured: return SightReason::kNotSetUp;

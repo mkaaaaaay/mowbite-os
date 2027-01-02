@@ -46,7 +46,9 @@ Availability CameraAvailability(VisionState state) {
   using mowbite_msgs::msg::Camera;
   switch (state) {
     case VisionState::kStarting:
-    case VisionState::kRunning: return {true, ""};
+    case VisionState::kRunning:
+    // A viewer wakes it.
+    case VisionState::kStandby: return {true, ""};
     case VisionState::kLocked: return {false, Camera::REASON_LOCKED_AFTER_CRASH};
     case VisionState::kModelMissing:
     case VisionState::kModelMismatch:
@@ -117,6 +119,8 @@ VisionNode::VisionNode(const rclcpp::NodeOptions& options, std::unique_ptr<Camer
                                        video_->PlainStream());
   unlock_srv_ = OfferUnlock(*this, camera_entry_.id, unlock_requests_, [this] { wake_.notify_all(); });
 
+  // The only subscription of this process.
+  standby_request_ = std::make_unique<StandbyRequest>(*this);
   // The only publishers of this process; test_vision_node checks the list. Absolute names, so that an instance in a
   // namespace of its own publishes on the same topics.
   sensor_info_pub_ = create_publisher<mowbite_msgs::msg::SensorSpec>(
@@ -166,6 +170,7 @@ void VisionNode::Run() {
     loop_->SetPreviewWanted(picture_pub_->get_subscription_count() > 0);
     loop_->SetPlainWanted(plain_pub_->get_subscription_count() > 0);
     unlock_requests_.Serve([this](std::string& text) { return loop_->Unlock(text); });
+    loop_->SetStandby(standby_request_->Wanted());
     const bool go_on = loop_->Step();
     watch.Sign();
     const VisionStatus& status = loop_->Status();

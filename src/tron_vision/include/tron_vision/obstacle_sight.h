@@ -19,6 +19,7 @@ enum class SightReason {
   kTooHot,
   kSelfTest,
   kLockedAfterCrash,
+  kStandby,
 };
 
 const char* SightReasonName(SightReason reason);

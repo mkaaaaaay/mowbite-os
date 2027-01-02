@@ -41,6 +41,7 @@ std::string ObstacleReasonName(SightReason reason) {
     case SightReason::kTooHot: return Obstacles::REASON_TOO_HOT;
     case SightReason::kSelfTest: return Obstacles::REASON_SELF_TEST;
     case SightReason::kLockedAfterCrash: return Obstacles::REASON_LOCKED_AFTER_CRASH;
+    case SightReason::kStandby: return Obstacles::REASON_STANDBY;
   }
   return Obstacles::REASON_NO_SIGNAL;
 }

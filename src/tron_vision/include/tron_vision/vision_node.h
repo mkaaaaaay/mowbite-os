@@ -75,6 +75,7 @@ class VisionNode : public rclcpp::Node {
   rclcpp::Publisher<mowbite_msgs::msg::Camera>::SharedPtr cameras_pub_;
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr picture_pub_;
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr plain_pub_;
+  std::unique_ptr<StandbyRequest> standby_request_;
   LogGate log_gate_{60.0};
   std::string reported_state_;
   double next_report_ = 0.0;

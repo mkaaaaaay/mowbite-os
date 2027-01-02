@@ -69,6 +69,7 @@ enum class VisionState {
   kStarting,
   kRunning,
   kPausedHot,
+  kStandby,
   kNoFrames,
   kCameraError,
   kFailed,
@@ -112,6 +113,10 @@ class VisionLoop {
   // Loads class list and model and checks them; on failure the state says why and nothing streams.
   bool Load();
   bool Step();
+  // While true the camera and the model are off unless someone watches.
+  void SetStandby(bool standby) {
+    standby_ = standby;
+  }
   // Deletes the crash lock of the camera (CrashGuard::Unlock); a locked loop then checks the camera again.
   bool Unlock(std::string& text);
   void Shutdown();
@@ -153,6 +158,9 @@ class VisionLoop {
   void Adopt(const InferenceWorker::Result& result);
   void StopWorker();
   bool CheckBudget(double now);
+  void StepStandby(double now);
+  // A camera that streams or may start; in the other states it stays off for the reason they give.
+  bool MayStream() const;
   void Set(VisionState state, const std::string& detail);
 
   VisionConfig config_;
@@ -179,6 +187,7 @@ class VisionLoop {
   bool plain_wanted_ = false;
   bool loaded_ = false;
   bool streaming_ = false;
+  bool standby_ = false;
   int attempts_ = 0;
   double stream_start_ = 0.0;
   double last_frame_ = 0.0;

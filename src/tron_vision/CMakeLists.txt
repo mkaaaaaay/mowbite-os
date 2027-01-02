@@ -142,14 +142,17 @@ if(BUILD_TESTING)
   target_link_libraries(tron_side_node_test tron_side_node_lib)
   target_compile_definitions(tron_side_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_side_node_test tron_vision_fake_mpp)
-  # The watch of a process has 32 places and frees none: the tests of the model choice and of the camera shot run in a
-  # process of their own.
+  # The watch of a process has 32 places and frees none: the tests of the model choice, of the camera shot and of the
+  # standby run in a process of their own.
   ament_add_gtest_executable(tron_stereo_node_test test/test_stereo_node.cpp)
-  ament_add_gtest_test(tron_stereo_node_test TIMEOUT 120 ENV GTEST_FILTER=-*.TheOwnModel*:*.TheCameraShot*)
+  ament_add_gtest_test(tron_stereo_node_test TIMEOUT 120
+                       ENV GTEST_FILTER=-*.TheOwnModel*:*.TheCameraShot*:*.TheStandby*)
   ament_add_gtest_test(tron_stereo_node_test TEST_NAME tron_stereo_model_node_test TIMEOUT 60
                        ENV GTEST_FILTER=*.TheOwnModel*)
   ament_add_gtest_test(tron_stereo_node_test TEST_NAME tron_stereo_shot_node_test TIMEOUT 60
                        ENV GTEST_FILTER=*.TheCameraShot*)
+  ament_add_gtest_test(tron_stereo_node_test TEST_NAME tron_stereo_standby_node_test TIMEOUT 60
+                       ENV GTEST_FILTER=*.TheStandby*)
   target_link_libraries(tron_stereo_node_test tron_stereo_node_lib)
   target_compile_definitions(tron_stereo_node_test PRIVATE FAKE_MPP_LIB="$<TARGET_FILE:tron_vision_fake_mpp>")
   add_dependencies(tron_stereo_node_test tron_vision_fake_mpp)
