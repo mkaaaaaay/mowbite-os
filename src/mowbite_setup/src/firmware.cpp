@@ -351,13 +351,13 @@ void Program::TickOpening(double now, double wall) {
     return;
   }
   const uint32_t reason = hardware_.emergency_reason;
-  if (reason == 0) {
+  if (reason == 0 && !run.open_pressed) {
     BeginMeasured(now, wall);
     return;
   }
-  if (now - run.began > kOpenWait) {
+  if (run.open_pressed || now - run.began > kOpenWait) {
     const std::string names = mowbite_api::EmergencyNames(static_cast<int>(reason));
-    if ((reason & ~(FirmwareBit() | LatchBit())) != 0) {
+    if (run.open_pressed || (reason & ~(FirmwareBit() | LatchBit())) != 0) {
       Fail("EMERGENCY", "Emergency " + names, {{"emergency", names}}, now, wall);
     } else {
       Fail("NOT_OPENED", "The driver did not let the measurement drive: " + names, json::object(), now, wall);

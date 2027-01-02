@@ -1792,6 +1792,22 @@ TEST(Blade, ASilenceTheDriverEndsEarlyMeasuresNothing) {
   }
 }
 
+// Stopped only by the driver after its silence, the blade tells nothing about the board.
+TEST(Blade, ABladeThatRunsThroughTheSilenceFailsWhateverTheLimit) {
+  json list = json::parse(BladeList());
+  list["steps"].back()["params"]["silent_max"] = 3.5;
+  Mower mower(true, list.dump().c_str());
+  mower.capabilities.blade_allowed = true;
+  mower.capabilities.blade_lease_max_s = 2.0;
+  mower.program.OnCapabilities(mower.capabilities);
+  mower.hold_without_host = 10;
+  mower.Run(0.2);
+  ASSERT_EQ(mower.Start("blade", kBladeConfirm), "");
+  const json end = mower.RunToEnd(20);
+  EXPECT_EQ(end["reason"], "LIMIT") << end.dump();
+  EXPECT_EQ(end["part"], "silent") << end.dump();
+}
+
 // After the press of a part the blade stays off until the answer yes.
 TEST(Blade, AfterAPressTheBladeTurnsAgainOnlyOnTheAnswerToGoOn) {
   BladeMower mower;
@@ -2952,6 +2968,26 @@ TEST(Firmware, AnEmergencyLatchedBetweenStepsIsNotOpened) {
   mower.Run(5.0);
   EXPECT_EQ(mower.releases, releases);
   EXPECT_NE(mower.hardware.emergency_reason & Bit("STOP"), 0u);
+}
+
+// STOP stands in the latch of the step before, which the opening releases; pressed again meanwhile nothing moves.
+TEST(Firmware, AnInputWhileAStepOpensEndsItWithoutARelease) {
+  FwMower mower;
+  ASSERT_EQ(mower.Start("fw_link", kLinkConfirm), "");
+  ASSERT_EQ(mower.RunToEnd(20)["state"], "ok");
+  ASSERT_EQ(mower.PassInput("fw_stop", {&Mower::press_stop, &Mower::press_stop})["state"], "ok");
+  mower.Latch(Bit("FIRMWARE_INCOMPATIBLE"));
+  const int releases = mower.releases;
+  ASSERT_EQ(mower.Start("fw_lift", nullptr), "");
+  mower.Run(0.1);
+  ASSERT_FALSE(mower.hardware.stop);
+  const size_t before = mower.ends.size();
+  mower.Press(&Mower::press_stop, 0.1);
+  const json end = mower.EndSince(before, 5);
+  EXPECT_EQ(end.value("reason", ""), "EMERGENCY") << end.dump();
+  mower.Run(3);
+  EXPECT_EQ(mower.releases, releases);
+  EXPECT_NE(mower.hardware.emergency_reason, 0u);
 }
 
 // The signal tells the driver whether the running step confirmed the blade off the mower.

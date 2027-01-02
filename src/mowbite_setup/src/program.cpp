@@ -423,6 +423,11 @@ void Program::OnHardware(const Hardware& hardware, double now) {
                  hardware.source},
                 now);
   measure_left_ &= hardware.emergency_reason;
+  if (run_ && run_->opening &&
+      ((hardware.stop && !last.stop) || (hardware.lift && !last.lift) || (hardware.bumper && !last.bumper) ||
+       (hardware.bumper_left && !last.bumper_left) || (hardware.bumper_right && !last.bumper_right))) {
+    run_->open_pressed = true;
+  }
   if (before && !Signal(StepOf(*run_).parts[run_->part].role)) run_->released = now;
   hardware_at_ = now;
   NoteTrigger(now);

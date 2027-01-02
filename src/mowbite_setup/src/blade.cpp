@@ -39,7 +39,8 @@ double Program::BladeLease(const Step& step) const {
 double Program::BladeLimit(const Step& step, const std::string& part) const {
   if (part == "on_off") return step.Number("off_max");
   if (part == "lease") return BladeLease(step) + step.Number("lease_extra");
-  if (part == "silent") return step.Number("silent_max");
+  // Later the driver is back and stops the blade itself: no word about the board.
+  if (part == "silent") return std::min(step.Number("silent_max"), capabilities_.silence_max_s);
   return step.Number("stop_max");
 }
 

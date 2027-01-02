@@ -537,6 +537,8 @@ class Program {
     // A step with firmware waits for the driver to let it measure, and when it last released an emergency of it.
     bool opening = false;
     double open_release = -1;
+    // An input switched while it waited: someone wants the mower to stand, nothing is released for them.
+    bool open_pressed = false;
     // The values of the rounds before this one.
     json rounds = json::array();
     // latch: where the part is, the clear asked for, the stamp of hw/inputs that showed the input of the part fall
