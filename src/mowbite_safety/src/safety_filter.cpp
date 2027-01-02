@@ -107,13 +107,10 @@ void SafetyFilter::OnTilt(double tilt_deg, double now) {
   if (!std::isfinite(tilt_deg)) return;
   imu_s_ = now;
   tilt_deg_ = tilt_deg;
-  if (!(tilt_deg > config_.tilt_limit)) {
-    tilt_since_.reset();
-    return;
-  }
-  if (!tilt_since_) tilt_since_ = now;
-  if ((latched_ & kReasonTilt) || now - *tilt_since_ + kTimeEpsilon < config_.tilt_time) return;
-  Latch(kReasonTilt, Format("tilted by %.0f deg for %.1f s, more than %.0f deg", tilt_deg, now - *tilt_since_,
+  tilt_.Add(tilt_deg, config_.tilt_limit, config_.tilt_release, now);
+  if (!(tilt_deg > config_.tilt_limit)) return;
+  if ((latched_ & kReasonTilt) || tilt_.Over() + kTimeEpsilon < config_.tilt_time) return;
+  Latch(kReasonTilt, Format("tilted by %.0f deg for %.1f s, more than %.0f deg", tilt_deg, tilt_.Over(),
                             config_.tilt_limit));
   UpdateEmergency(now);
 }
@@ -445,7 +442,8 @@ Decision SafetyFilter::OnCommand(Source source, double linear, double angular, d
   const double forward = source == Source::kDock    ? std::min(max_linear_, kDockMaxForward)
                          : source == Source::kAlign ? std::min(max_linear_, kAlignMaxLinear)
                                                     : max_linear_;
-  const bool blind = follower || (source == Source::kTeleop && BladeMayTurn(now));
+  const bool by_hand = source == Source::kTeleop || source == Source::kSetup;
+  const bool blind = follower || (by_hand && BladeMayTurn(now));
   const double reverse = blind ? std::min(max_linear_, mowbite_hold::kBlindMaxReverse) : max_linear_;
   Twist2 out{std::clamp(linear, -reverse, forward), std::clamp(angular, -max_angular_, max_angular_)};
   if (source == Source::kSetup) {
@@ -558,9 +556,9 @@ Release SafetyFilter::OnRelease(double now) {
     }
     return refused;
   }
-  if (!(tilt_deg_ < config_.tilt_release)) {
-    return {false, Format("still tilted by %.0f deg, below %.0f deg needed", tilt_deg_, config_.tilt_release),
-            "STILL_TILTED", tilt_deg_, config_.tilt_release};
+  if (const auto steep = tilt_.Steep()) {
+    return {false, Format("still tilted by %.0f deg, below %.0f deg needed", *steep, config_.tilt_release),
+            "STILL_TILTED", *steep, config_.tilt_release};
   }
   if (latched_ != 0) {
     released_ |= latched_;
@@ -570,7 +568,7 @@ Release SafetyFilter::OnRelease(double now) {
   latch_reason_.clear();
   latch_new_ = false;
   latch_sent_s_.reset();
-  tilt_since_.reset();
+  tilt_.Restart();
   owner_ = Source::kStop;
   moving_.reset();
   EndAlign();

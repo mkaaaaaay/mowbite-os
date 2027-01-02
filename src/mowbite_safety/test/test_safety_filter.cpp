@@ -240,6 +240,21 @@ TEST_F(FilterTest, TheRemoteControlReversesSlowlyWhileTheBladeMayTurn) {
   EXPECT_EQ(filter_.Refused(), 0u);
 }
 
+// On the ground a step of the setup sees as little behind as the remote control; raised the wheels turn free.
+TEST_F(FilterTest, TheSetupReversesSlowlyOnTheGroundWhileTheBladeMayTurn) {
+  for (const bool raised : {false, true}) {
+    Cmd(Source::kSetup, 0);
+    for (const bool turns : {true, false}) {
+      filter_.OnSetupMotion(true, raised, 0.25, 0.3, now_);
+      filter_.OnRest(false, !turns, turns, now_);
+      const Decision d = Cmd(Source::kSetup, -0.25);
+      ASSERT_TRUE(Moves(d)) << d.refusal;
+      EXPECT_DOUBLE_EQ(d.out->linear, raised ? -kSetupMaxLinear : turns ? -0.12 : -0.25) << raised << turns;
+      EXPECT_DOUBLE_EQ(Cmd(Source::kSetup, 0.25).out->linear, raised ? kSetupMaxLinear : 0.25);
+    }
+  }
+}
+
 TEST_F(FilterTest, NothingMovesWithoutHardwareStatusCapabilitiesOrImu) {
   SafetyFilter fresh{SafetyConfig{}};
   EXPECT_EQ(fresh.OnCommand(Source::kTeleop, 0.1, 0, 1.0).refusal, "emergency");
@@ -291,6 +306,35 @@ TEST_F(FilterTest, ShortTiltSpikesDoNotLatch) {
     Run(now_ + 0.1);
   }
   EXPECT_EQ(filter_.Latched(), 0u);
+}
+
+// An angle out of raw gravity jumps: single samples neither end a tilt nor make one, and none alone proves it level.
+TEST_F(FilterTest, SingleSamplesDoNotDecideOnTheTilt) {
+  const auto samples = [this](double seconds, double tilt, int nth, double other) {
+    for (int i = 1; i <= std::lround(seconds * 50); i++) {
+      tilt_ = i % nth == 0 ? other : tilt;
+      Run(now_ + 0.02);
+    }
+  };
+  // Every fourth over the limit, as on rough ground.
+  samples(10.0, 15, 4, 45);
+  EXPECT_EQ(filter_.Latched(), 0u);
+  samples(0.5, 5, 1000, 0);
+  samples(1.5, 40, 25, 20);
+  EXPECT_EQ(filter_.Latched(), kReasonTilt);
+  tilt_ = 20;
+  Run(now_ + 0.02);
+  const Release refused = filter_.OnRelease(now_);
+  EXPECT_FALSE(refused.allowed);
+  EXPECT_EQ(refused.code, "STILL_TILTED");
+  EXPECT_DOUBLE_EQ(refused.value, 40);
+  // No sample more: not level because of the time alone.
+  imu_ = false;
+  Run(now_ + 0.2);
+  EXPECT_FALSE(filter_.OnRelease(now_).allowed);
+  imu_ = true;
+  Run(now_ + 0.1);
+  EXPECT_TRUE(filter_.OnRelease(now_).allowed);
 }
 
 TEST_F(FilterTest, TiltStopsTheMovingSourceOnce) {
@@ -1386,6 +1430,7 @@ TEST_F(FilterTest, SetupStopsWhenItsMotionEndsOrGoesSilent) {
 }
 
 TEST_F(FilterTest, SetupOnTheGroundMovesWithinItsOwnLimitsWithoutPoseOrFence) {
+  filter_.OnRest(false, true, false, now_);
   filter_.OnCapabilities(true, 0.5, 1.0);
   filter_.OnSetupMotion(true, false, 5.0, 5.0, now_);
   Decision d = Cmd(Source::kSetup, 0.5, 0.0);

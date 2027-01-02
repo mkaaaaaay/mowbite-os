@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "mowbite_hold/restart.h"
+#include "mowbite_hold/tilt_watch.h"
 #include "xcore_driver/drive_regulator.h"
 #include "xcore_driver/odometry.h"
 #include "xcore_driver/wire.h"
@@ -440,9 +441,8 @@ class XcoreControl {
   std::vector<std::string> errors_;
 
   bool tilt_latched_ = false;
-  double tilt_deg_ = 0;
   std::optional<double> last_imu_s_;
-  std::optional<double> tilted_since_s_;
+  mowbite_hold::TiltWatch tilt_;
 
   // When a drive setpoint other than 0 went out last; since when the wheels are commanded; the last twist of the ticks.
   std::optional<double> last_drive_s_;

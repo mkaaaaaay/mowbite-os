@@ -246,19 +246,19 @@ std::optional<ReleaseRefusal> XcoreControl::ReleaseEmergency(double now, uint32_
       if (last_imu_s_) refusal.value = now - *last_imu_s_;
       return refusal;
     }
-    if (tilt_deg_ >= config_.tilt_release_deg) {
+    if (const auto steep = tilt_.Steep()) {
       char text[120];
-      std::snprintf(text, sizeof(text), "still tilted %.0f deg, a release needs less than %.0f deg", tilt_deg_,
+      std::snprintf(text, sizeof(text), "still tilted %.0f deg, a release needs less than %.0f deg", *steep,
                     config_.tilt_release_deg);
       refusal.code = "STILL_TILTED";
       refusal.message = text;
-      refusal.value = tilt_deg_;
+      refusal.value = *steep;
       refusal.limit = config_.tilt_release_deg;
       return refusal;
     }
   }
   tilt_latched_ = false;
-  tilted_since_s_.reset();
+  tilt_.Restart();
   fault_bits_ = 0;
   bumps_.clear();
   uncommanded_since_s_.reset();
@@ -306,18 +306,14 @@ void XcoreControl::OnImu(double ax, double ay, double az, double now) {
   const double g = std::sqrt(ax * ax + ay * ay + az * az);
   if (g < kImuMinG || g > kImuMaxG) return;
   // The angle between the body's z axis and gravity; past 90 deg the mower lies on its back.
-  tilt_deg_ = std::atan2(std::hypot(ax, ay), az) * kDegreesPerRadian;
+  const double tilt_deg = std::atan2(std::hypot(ax, ay), az) * kDegreesPerRadian;
   last_imu_s_ = now;
-  if (tilt_deg_ <= config_.tilt_limit_deg) {
-    tilted_since_s_.reset();
-    return;
-  }
-  if (!tilted_since_s_) tilted_since_s_ = now;
-  if (tilt_latched_ || now - *tilted_since_s_ < config_.tilt_time_s - kTimeEpsilon) return;
+  tilt_.Add(tilt_deg, config_.tilt_limit_deg, config_.tilt_release_deg, now);
+  if (tilt_deg <= config_.tilt_limit_deg || tilt_latched_ || tilt_.Over() < config_.tilt_time_s - kTimeEpsilon) return;
   tilt_latched_ = true;
   char text[120];
-  std::snprintf(text, sizeof(text), "tilted %.0f deg for %.1f s (limit %.0f deg): latched TILT", tilt_deg_,
-                now - *tilted_since_s_, config_.tilt_limit_deg);
+  std::snprintf(text, sizeof(text), "tilted %.0f deg for %.1f s (limit %.0f deg): latched TILT", tilt_deg,
+                tilt_.Over(), config_.tilt_limit_deg);
   errors_.push_back(text);
   next_emergency_s_.reset();
 }
@@ -573,7 +569,7 @@ void XcoreControl::OnServiceRestart(uint16_t service_id, double now) {
       break;
     case kImuService:
       last_imu_s_.reset();
-      tilted_since_s_.reset();
+      tilt_.Restart();
       break;
     default:
       break;

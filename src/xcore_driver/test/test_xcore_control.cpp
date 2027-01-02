@@ -828,8 +828,8 @@ TEST(XcoreControl, TiltLatchesAfterHalfASecond) {
   ASSERT_EQ(f.control.SetBlade({true, 0, 0, 2.0}, 0), BladeResult::kOk);
   // 0.3 s over the limit and back: nothing.
   for (double t = 0; t < 0.3; t += 0.01) Tilt(f.control, 45, t);
-  Tilt(f.control, 30, 0.3);
-  EXPECT_FALSE(f.control.Status(0.3).blocked);
+  for (double t = 0.3; t < 0.4; t += 0.01) Tilt(f.control, 30, t);
+  EXPECT_FALSE(f.control.Status(0.39).blocked);
   for (double t = 0.4; t < 0.89; t += 0.01) {
     f.Board(0, t);
     Tilt(f.control, 45, t);
@@ -848,6 +848,13 @@ TEST(XcoreControl, TiltLatchesAfterHalfASecond) {
   ASSERT_EQ(errors.size(), 1u);
   EXPECT_NE(errors[0].find("tilted 45 deg"), std::string::npos);
   EXPECT_TRUE(f.control.TakeErrors().empty());
+}
+
+// The angle comes out of raw gravity: single samples below the limit do not hide a mower on its side.
+TEST(XcoreControl, SingleLevelSamplesDoNotEndATilt) {
+  Fixture f;
+  for (int i = 1; i <= 100; i++) Tilt(f.control, i % 25 == 0 ? 10 : 50, 0.01 * i);
+  EXPECT_TRUE(f.control.Status(1.0).emergency_reason & kReasonTilt);
 }
 
 TEST(XcoreControl, TiltReleaseOnlyLevelAndFresh) {
@@ -875,6 +882,11 @@ TEST(XcoreControl, TiltReleaseOnlyLevelAndFresh) {
   Tilt(f.control, 30, 1.6);
   EXPECT_TRUE(f.control.ReleaseEmergency(1.6));
   EXPECT_TRUE(f.control.Status(1.6).emergency_reason & kReasonFence);
+  // One level sample after a steep one proves nothing.
+  Tilt(f.control, 5, 1.65);
+  refused = f.control.ReleaseEmergency(1.65);
+  ASSERT_TRUE(refused);
+  EXPECT_NEAR(refused->value, 30, 1e-6);
   Tilt(f.control, 5, 1.7);
   EXPECT_FALSE(f.control.ReleaseEmergency(1.7));
   f.Board(0, 1.8);
@@ -1817,9 +1829,9 @@ TEST(XcoreControl, TiltAtItsLimits) {
   // A release takes a sample exactly 0.5 s old, and 1.07 - 0.57 just over it by rounding.
   for (const auto& [level, release] : std::vector<std::pair<double, double>>{{0.51, 1.01}, {0.57, 1.07}}) {
     Fixture f;
-    Tilt(f.control, 50, 0);
-    Tilt(f.control, 50, 0.5);
-    ASSERT_TRUE(f.control.Status(0.5).emergency_reason & kReasonTilt);
+    Tilt(f.control, 50, -0.1);
+    Tilt(f.control, 50, 0.4);
+    ASSERT_TRUE(f.control.Status(0.4).emergency_reason & kReasonTilt);
     Tilt(f.control, 0, level);
     EXPECT_FALSE(f.control.ReleaseEmergency(release)) << level;
   }
@@ -1837,8 +1849,8 @@ TEST(XcoreControl, TiltAtItsLimits) {
     auto refused = f.control.ReleaseEmergency(1.61);
     ASSERT_TRUE(refused);
     EXPECT_EQ(refused->code, "STILL_TILTED");
-    f.control.OnImu(0, 0, kG, 1.62);
-    EXPECT_FALSE(f.control.ReleaseEmergency(1.62));
+    for (int i = 162; i <= 171; i++) f.control.OnImu(0, 0, kG, i * 0.01);
+    EXPECT_FALSE(f.control.ReleaseEmergency(1.71));
   }
 }
 

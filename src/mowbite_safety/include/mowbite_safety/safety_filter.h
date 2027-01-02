@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "mowbite_hold/restart.h"
+#include "mowbite_hold/tilt_watch.h"
 #include "mowbite_safety/region.h"
 
 namespace mowbite_safety {
@@ -311,7 +312,7 @@ class SafetyFilter {
   double max_angular_ = 0;
   std::optional<double> imu_s_;
   double tilt_deg_ = 0;
-  std::optional<double> tilt_since_;
+  mowbite_hold::TiltWatch tilt_;
   std::optional<Pose> pose_;
   bool rtk_float_ = false;
   std::optional<Pose> dock_pose_;
