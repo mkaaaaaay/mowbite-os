@@ -8,7 +8,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import launch.logging
 from launch.actions import (DeclareLaunchArgument, OpaqueCoroutine, OpaqueFunction, RegisterEventHandler,
@@ -37,7 +39,7 @@ EXIT_NOTE = "container_exit.json"
 WATCH_NOTE = "watch_exit.json"
 # In data_dir: the setup program asked for a restart of the OS and ended the container for it (mowbite_setup).
 RESTART_NOTE = "setup_restart.json"
-# In data_dir: how the driver of the platform ended outside the shutdown, written before it starts again.
+# In data_dir: how the driver of the platform ended outside the shutdown, written while it starts again.
 DRIVER_EXIT_NOTE = "driver_exit.json"
 # In data_dir: the platform the setup program chose ({"platform", "t"}), read when MOWBITE_PLATFORM names none.
 PLATFORM_NOTE = "platform.json"
@@ -146,14 +148,18 @@ def prepare_data_dir(data_dir, logger, besides=()):
 
 # After SETTLED_AFTER the data of this version stays, also when the host goes back to the one before (data_store.py).
 def settling(data_dir, logger):
-    def settle(context):
-        try:
-            data_store.settle(data_dir)
-        except (OSError, data_store.Halt) as error:
-            logger.warning(f"The data is not settled yet: {error}")
-            return settling(data_dir, logger)
-        return []
-    later = TimerAction(period=data_store.SETTLED_AFTER, actions=[OpaqueFunction(function=settle)])
+    def settle():
+        while True:
+            try:
+                return data_store.settle(data_dir)
+            except (OSError, data_store.Halt) as error:
+                logger.warning(f"The data is not settled yet: {error}")
+            time.sleep(data_store.SETTLED_AFTER)
+
+    # Beside the event loop, which starts an ended driver again: it never waits for the disk.
+    def begin(context):
+        threading.Thread(target=settle, name="settle", daemon=True).start()
+    later = TimerAction(period=data_store.SETTLED_AFTER, actions=[OpaqueFunction(function=begin)])
     return [later] if data_dir else []
 
 
@@ -441,11 +447,20 @@ def take_watch_note(path, logger):
 # count again. Each end goes into `note` (None: none) under the name `label`, with what the watch of the process left
 # in `watch_note` (None: none) as stalled, the last one with down true. Every start gets oom_score_adj. A process that
 # ended while leave() holds wanted the whole launch to end: no restart and no note, the launch shuts down.
+# With note_beside the restart does not wait until the note is on the disk: the node then starts before its own note.
 def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note=None, clock=time.monotonic,
-               leave=None, delay=RESTART_DELAY):
+               leave=None, delay=RESTART_DELAY, note_beside=False):
     # A start by hand begins without restarts.
     remove(note, logger)
     remove(watch_note, logger)
+    # One thread, so that the last note is the one that stays.
+    writer = ThreadPoolExecutor(max_workers=1) if note_beside else None
+
+    def write(content):
+        try:
+            data_store.write_json(os.path.dirname(note), os.path.basename(note), content)
+        except OSError as error:
+            logger.error(f"Cannot write {note}: {error}")
 
     def start(number, crashes):
         action = make(number)
@@ -474,16 +489,15 @@ def restarting(make, note, label, logger, restarts, oom_score_adj="", watch_note
         else:
             logger.warning(f"{label} ended with exit code {event.returncode}{why}: started again in "
                            f"{delay:g} s (restart {crashes + 1} of {restarts})")
-        try:
-            if note:
-                # mono is the end on `clock`: a reader compares it with its own CLOCK_MONOTONIC, t may jump.
-                data_store.write_json(os.path.dirname(note), os.path.basename(note),
-                                      {"name": label, "exit_code": event.returncode,
-                                       "restart": crashes if down else crashes + 1,
-                                       "max_restarts": restarts, "t": time.time(), "mono": now, "stalled": stalled,
-                                       "down": down, "stable_s": STABLE_AFTER})
-        except OSError as error:
-            logger.error(f"Cannot write {note}: {error}")
+        if note:
+            # mono is the end on `clock`: a reader compares it with its own CLOCK_MONOTONIC, t may jump.
+            content = {"name": label, "exit_code": event.returncode, "restart": crashes if down else crashes + 1,
+                       "max_restarts": restarts, "t": time.time(), "mono": now, "stalled": stalled, "down": down,
+                       "stable_s": STABLE_AFTER}
+            if writer:
+                writer.submit(write, content)
+            else:
+                write(content)
         if down:
             return None
         return [TimerAction(period=delay, actions=start(number + 1, crashes + 1))]
@@ -690,7 +704,7 @@ def launch_setup(context, platform, module, fixed):
         # driver that ends starts again at most DRIVER_RESTARTS times.
         note = os.path.join(data_dir, DRIVER_EXIT_NOTE) if data_dir else None
         driver = restarting(parts.driver, note, module.DRIVER, logger, module.DRIVER_RESTARTS,
-                            delay=DRIVER_RESTART_DELAY)
+                            delay=DRIVER_RESTART_DELAY, note_beside=True)
     return [*driver, *parts.processes, *settling(data_dir, logger),
             *container_and_planner([*parts.before, *nodes, *parts.after], data_dir, files, logger,
                                    arg("oom_score_adj"))]

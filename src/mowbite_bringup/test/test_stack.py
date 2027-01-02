@@ -138,6 +138,55 @@ def test_the_driver_starts_again_without_the_pause_of_the_container(start, tmp_p
     assert starts[-1] - starts[0] < stack.RESTART_DELAY
 
 
+# A slow disk (a crash goes along with a journal, photos or a core) does not hold up the driver: its note follows.
+def test_the_driver_does_not_wait_for_its_note(tmp_path, monkeypatch):
+    note = tmp_path / stack.DRIVER_EXIT_NOTE
+    write_json = stack.data_store.write_json
+
+    def slow(*args):
+        time.sleep(1.0)
+        write_json(*args)
+    monkeypatch.setattr(stack.data_store, "write_json", slow)
+    starts = []
+
+    def make(number):
+        starts.append(time.monotonic())
+        return ExecuteProcess(cmd=[sys.executable, "-c", "pass"])
+    service = LaunchService()
+    service.include_launch_description(LaunchDescription(stack.restarting(
+        make, str(note), "driver", LOGGER, 2, delay=stack.DRIVER_RESTART_DELAY, note_beside=True)))
+    assert service.run() == 0
+    assert len(starts) == 3 and starts[-1] - starts[0] < 1.0
+    # The last end is the one that stays.
+    until = time.monotonic() + 10
+    while time.monotonic() < until and not (note.exists() and json.loads(note.read_text())["down"]):
+        time.sleep(0.05)
+    assert json.loads(note.read_text())["restart"] == 2 and json.loads(note.read_text())["down"]
+
+
+# The same while the data settles, which writes to the same disk.
+def test_an_ended_process_starts_again_while_the_data_settles(tmp_path, monkeypatch):
+    monkeypatch.setattr(stack.data_store, "SETTLED_AFTER", 0.2)
+    settles = []
+
+    def settle(data_dir):
+        settles.append(time.monotonic())
+        time.sleep(2.0)
+    monkeypatch.setattr(stack.data_store, "settle", settle)
+    starts = []
+
+    def make(number):
+        starts.append(time.monotonic())
+        return ExecuteProcess(cmd=["sleep", "0.6"])
+    service = LaunchService()
+    service.include_launch_description(LaunchDescription([
+        *stack.settling(str(tmp_path), LOGGER),
+        *stack.restarting(make, None, "driver", LOGGER, 1, delay=stack.DRIVER_RESTART_DELAY)]))
+    assert service.run() == 0
+    assert len(settles) == 1 and len(starts) == 2
+    assert starts[1] - settles[0] < 1.5
+
+
 # The container ends itself for a restart of the OS the setup program asked for: the launch ends with it, without a
 # restart of the container and without the note of a crash.
 def test_a_process_that_ends_for_a_restart_of_the_os_ends_the_launch(tmp_path, monkeypatch):
