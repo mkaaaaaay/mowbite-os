@@ -47,11 +47,13 @@ class NoBroker:
 
 
 # The broker of the OS for system.hold and the health check as mowbite-host does them; None when it does not answer.
+# With the login nobody without an account reaches the OS: then over the internal listener, as the bridge.
 def connect(where):
     if BROKER_WAIT <= 0:
         return None, None
-    from mowbite_host import broker
-    client, rpc, check = broker.attach(where, "mowbite-update", [])
+    from mowbite_host import auth, broker, command
+    client, rpc, check = broker.attach(where, "mowbite-update", [],
+                                       connection=auth.BrokerFiles(where, command.run).bridge_account())
     client.start()
     deadline = time.monotonic() + BROKER_WAIT
     while not client.connected and time.monotonic() < deadline:

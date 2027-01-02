@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "..", "boot"))
 sys.path.insert(0, HERE)
-from mowbite_host import Refused, auth, box, files, login, paths, remote, srp  # noqa: E402
+from mowbite_host import Refused, auth, box, cli, files, login, paths, remote, srp  # noqa: E402
 from mowbite_host.broker import Message  # noqa: E402
 import support  # noqa: E402
 from test_login import KDF, PASSWORD, key_line, new_secret  # noqa: E402
@@ -919,6 +919,19 @@ class RealBroker(BrokerBase):
             done.set()
             for t in visitors:
                 t.join(5)
+
+    def test_mowbite_update_reaches_the_os_behind_the_login(self):
+        self.arm([{"id": "abcdefghij", "kind": "device", "name": "P", "created": 0,
+                   "key_hash": auth.key_line("devicekey")}])
+        _, got, _ = self.bridge()
+        with mock.patch.object(auth, "INTERNAL_PORT", self.internal), \
+                mock.patch.object(type(self.paths), "env", lambda _: {"MOWBITE_MQTT_PORT": str(self.outer)}):
+            rpc, check = cli.connect(self.paths)
+        self.addCleanup(lambda: rpc.broker.stop())
+        self.assertIsNotNone(check)
+        rpc.tell("system.hold", {"seconds": 60})
+        time.sleep(0.5)
+        self.assertEqual([json.loads(p)["method"] for t, p in got if t == "rpc/request"], ["system.hold"])
 
     def test_internal_needs_its_key(self):
         _, _, state = self.connect(self.internal)

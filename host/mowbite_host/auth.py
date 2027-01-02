@@ -241,6 +241,15 @@ class BrokerFiles:
                     ("remote.acl", remote), ("tls.acl", tls))]
         return any(changed)
 
+    def bridge_account(self):
+        """(port, user, password) of the bridge for a tool of root while the host is stopped; None where the broker has
+        no internal listener."""
+        key = (files.read_text(self.paths.bridge_key) or "").strip()
+        listener = f"listener {self.ports[0]} 127.0.0.1\n"
+        if not key or listener not in (files.read_text(self.paths.mosquitto_conf) or ""):
+            return None
+        return self.ports[0], "bridge", key
+
     def write_conf(self):
         """True when the broker has to start again to take the configuration: it changed now, or before the host ended
         while it waited for the mower to rest."""
