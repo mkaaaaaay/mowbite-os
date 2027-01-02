@@ -197,6 +197,8 @@ std::optional<DockingLeg> DockingPart::TakeDockingLeg(CoreAccess core) {
     SetDockingLeg(core, std::move(out));
     if (!docking_leg_due_) return std::nullopt;
   }
+  // Backwards only once the blade of the mowing before stands; one that does not stop latches in the driver.
+  if (docking_leg_due_->reverse && core.hw().blade_may_turn) return std::nullopt;
   const ObstaclePart& obstacles = core.obstacle_part();
   // Getting free backwards only while the watch sees (FindWayOut): else the try fails for the turn.
   if (docking_leg_due_->kind == DockingLeg::Kind::kEscape && docking_leg_due_->reverse && !obstacles.WatchSees()) {

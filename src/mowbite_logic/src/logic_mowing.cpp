@@ -586,7 +586,7 @@ bool MowingPart::BackwardsBladeStands(CoreAccess core, double now_s) {
   }
   if (!plan_back_blade_) plan_back_blade_ = now_s;
   if (now_s - *plan_back_blade_ > kTurnBackWait) {
-    Pause(core, kPauseFault, Reason("BLADE_SPINUP_FAILED", "The blade did not stop for the path backwards"));
+    Pause(core, kPauseFault, Reason("BLADE_SPINUP_FAILED", "The blade did not stop for the way backwards"));
   }
   return false;
 }
@@ -1288,7 +1288,7 @@ JobStep MowingPart::BackStep(CoreAccess core, double now_s) {
     if (now_s - *back.watch_since < core.config().obstacle.watch_wait || !back.to) return step;
     if (!std::exchange(back.told, true)) core.TellBackwardsBlind("Mowing");
   }
-  if (!back.to) return step;
+  if (!back.to || !BackwardsBladeStands(core, now_s)) return step;
   const int count = static_cast<int>(std::ceil(left / kBackSpacing));
   for (int i = 0; i <= count; ++i) {
     const double d = left * i / count;
@@ -1360,6 +1360,7 @@ JobStep MowingPart::WayOutStep(CoreAccess core, double now_s) {
     Pause(core, kPauseFault, why);
     return step;
   }
+  if (out.back && !BackwardsBladeStands(core, now_s)) return step;
   for (const DockPose& pose : rest) step.path.poses.push_back(JobPose{pose.x, pose.y, pose.heading});
   step.kind = JobStep::Kind::kEscape;
   leg_ = Leg::kEscape;

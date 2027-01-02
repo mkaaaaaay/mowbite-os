@@ -4781,6 +4781,25 @@ TEST(LogicStrip, WithoutWatchSensorsThePathBackwardsGoesAtOnceWithTheBladeOff) {
   EXPECT_TRUE(core.BladeWanted());
 }
 
+// Backing out of a stuck path and getting free backwards wait for the blade to stand as a path backwards does.
+TEST(LogicMowing, EveryWayBackwardsWaitsForTheBladeToStand) {
+  HardwareSnapshot turns = Blade(0);
+  turns.blade_may_turn = true;
+  for (const bool stuck : {false, true}) {
+    TestCore core = stuck ? StuckAt() : RefusedTurn(-0.2, Watched);
+    core.OnHardwareStatus(turns);
+    EXPECT_FALSE(core.BladeWanted());
+    if (stuck) AskWays(core, 1.0);
+    for (double t = 1; t < 5; t += 0.5) {
+      if (!stuck) core.OnObstacleStatus(Rear(true), t);
+      EXPECT_EQ(core.NextJobStep(t).kind, JobStep::Kind::kNone) << stuck << " " << t;
+    }
+    EXPECT_EQ(core.RobotState().state, "MOWING");
+    core.OnHardwareStatus(Blade(0));
+    EXPECT_EQ(core.NextJobStep(5.0).kind, stuck ? JobStep::Kind::kBack : JobStep::Kind::kEscape);
+  }
+}
+
 // Off is not still: it runs down first, with watch sensors as without.
 TEST(LogicStrip, ThePathBackwardsWaitsForTheBladeToStand) {
   const auto runs = [](bool turns) {

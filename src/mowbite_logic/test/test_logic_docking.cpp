@@ -2260,6 +2260,18 @@ TEST(DockingEscape, BackwardsOnlyWhileTheWatchSees) {
   EXPECT_NEAR(leg.poses.back().x, 2.2, 1e-9);
 }
 
+TEST(DockingEscape, BackwardsOnlyOnceTheBladeStands) {
+  TestCore core = HomeRefused(-0.2, 2);
+  HardwareSnapshot turns = Healthy();
+  turns.blade_may_turn = true;
+  core.OnHardwareStatus(turns);
+  core.OnObstacleStatus(Watch(true), 1.0);
+  core.OnTick(1.0);
+  EXPECT_FALSE(core.TakeDockingLeg());
+  core.OnHardwareStatus(Healthy());
+  EXPECT_TRUE(Take(core, DockingLeg::Kind::kEscape).reverse);
+}
+
 TEST(DockingEscape, BackwardsWithoutSightCountsTheTryInstead) {
   TestCore core = HomeRefused(-0.2, 2);
   core.OnObstacleStatus(Watch(false, "TOO_DARK"), 1.0);
