@@ -1,7 +1,9 @@
 #ifndef MOWBITE_STATS_INCIDENT_STORE_H
 #define MOWBITE_STATS_INCIDENT_STORE_H
 
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -54,8 +56,8 @@ class IncidentStore {
   // The incidents on the disk; one an earlier process left open is closed as it is (cut).
   std::vector<StoredIncident> Load();
   // Links the segments of each run of this boot that overlap the window of the incident, and of a run that ended
-  // without its end (a CRASH trigger) its last two; a run that takes less than a quarter of max_mb goes in from its
-  // start, so that it can be replayed. Writes the manifest with state.
+  // without its end (a CRASH trigger) its last two; runs that take less than a quarter of max_mb together go in from
+  // their start, so that they can be replayed. Writes the manifest with state.
   bool Link(const Incident& incident, const IncidentContext& context, const std::vector<mowbite_journal::RunInfo>& runs,
             const std::string& state, std::string* error);
   // Every linked segment is closed or its run is over.
@@ -78,6 +80,9 @@ class IncidentStore {
   bool Piece(const std::string& id, uint64_t offset, size_t size, ArchiveKind kind, IncidentPiece* piece,
              std::string* error) const;
 
+  // Makes a Seal or Prepare that runs fail soon, and every later one.
+  void Stop() { stop_ = true; }
+
   const std::string& dir() const { return dir_; }
   // What the copy without location replaces.
   static const mowbite_journal::AnonymizeOptions& Anonymous();
@@ -86,7 +91,10 @@ class IncidentStore {
   std::string Folder(const std::string& id) const;
   bool WriteManifest(const Incident& incident, const IncidentContext& context, const std::string& state,
                      const json& runs, std::string* error) const;
+  // The copy the archive of this kind is made from.
+  bool MakeCopy(const std::filesystem::path& folder, const json& manifest, ArchiveKind kind, std::string* error);
 
+  std::atomic<bool> stop_{false};
   std::string journal_dir_;
   std::string dir_;
   IncidentLimits limits_;

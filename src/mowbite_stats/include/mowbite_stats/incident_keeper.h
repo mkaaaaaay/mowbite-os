@@ -132,7 +132,8 @@ struct StoredIncident {
 uint64_t UniqueBytes(const std::vector<StoredFile>& files);
 
 // Expired incidents (max_days, max_days_safety), then while there are more than max_count or their files take more
-// than max_mb (each inode counted once, copies not) the oldest that are no safety, then the oldest safety ones.
+// than max_mb (each inode counted once, copies not, open ones for half of it at most) the oldest that are no safety,
+// then the oldest safety ones but the newest.
 std::vector<std::string> IncidentsToRemove(const std::vector<StoredIncident>& stored, double now_s,
                                            const IncidentLimits& limits);
 

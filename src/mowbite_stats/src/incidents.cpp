@@ -211,7 +211,10 @@ Incidents::Incidents(IncidentsConfig config, std::function<int64_t(const std::st
   }
 }
 
-Incidents::~Incidents() = default;
+Incidents::~Incidents() {
+  // The worker is joined: an archive that runs must not keep the node from its end.
+  store_.Stop();
+}
 
 bool Incidents::Enabled() const {
   std::error_code ec;

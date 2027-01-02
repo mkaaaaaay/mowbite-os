@@ -223,8 +223,22 @@ TEST(IncidentsToRemove, OverTheBudgetTheOldestNoSafetyFirst) {
   };
   // "old" frees only inode 3 (1 stays with old-safety), "new" frees 4: 3 MB.
   EXPECT_EQ(IncidentsToRemove(stored, 40, limits), (std::vector<std::string>{"old", "new"}));
+  // The newest one of safety stays whatever it takes.
   limits.max_mb = 1;
-  EXPECT_EQ(IncidentsToRemove(stored, 40, limits), (std::vector<std::string>{"old", "new", "old-safety"}));
+  EXPECT_EQ(IncidentsToRemove(stored, 40, limits), (std::vector<std::string>{"old", "new"}));
+}
+
+TEST(IncidentsToRemove, ALargeOpenOneDoesNotPushTheOthersOut) {
+  IncidentLimits limits;
+  limits.max_mb = 512;
+  const std::vector<StoredIncident> stored = {
+      Stored("first", 10, true, {{1, 20000000}}),
+      Stored("second", 20, true, {{2, 20000000}}),
+      Stored("open", 30, true, {{3, 600000000}}, true),
+  };
+  EXPECT_TRUE(IncidentsToRemove(stored, 40, limits).empty());
+  limits.max_mb = 50;
+  EXPECT_EQ(IncidentsToRemove(stored, 40, limits), (std::vector<std::string>{"first"}));
 }
 
 // Copies of archives do not push other incidents out; over the budget they go first, but not the last archive's.

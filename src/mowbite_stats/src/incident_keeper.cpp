@@ -187,19 +187,26 @@ std::vector<std::string> IncidentsToRemove(const std::vector<StoredIncident>& st
       kept.push_back(&incident);
     }
   }
-  // Each inode counts once, as long as an incident still holds it.
+  // Each inode counts once, as long as an incident still holds it. What open ones hold counts for half of the budget
+  // at most: a large one that still collects must not push all others out.
   std::map<uint64_t, std::pair<uint64_t, int>> inodes;
   double bytes = 0;
-  for (const StoredIncident* incident : kept) {
-    for (const StoredFile& file : incident->files) {
-      if (file.copy) continue;
-      auto& [size, holders] = inodes[file.inode];
-      if (holders++ == 0) {
-        size = file.bytes;
-        bytes += static_cast<double>(file.bytes);
+  double open_bytes = 0;
+  for (const bool open : {true, false}) {
+    for (const StoredIncident* incident : kept) {
+      if (incident->open != open) continue;
+      for (const StoredFile& file : incident->files) {
+        if (file.copy) continue;
+        auto& [size, holders] = inodes[file.inode];
+        if (holders++ == 0) {
+          size = file.bytes;
+          (open ? open_bytes : bytes) += static_cast<double>(file.bytes);
+        }
       }
     }
   }
+  const double budget = limits.max_mb * 1e6;
+  bytes += std::min(open_bytes, budget / 2);
   std::vector<const StoredIncident*> candidates;
   for (const StoredIncident* incident : kept) {
     if (!incident->open) candidates.push_back(incident);
@@ -208,9 +215,11 @@ std::vector<std::string> IncidentsToRemove(const std::vector<StoredIncident>& st
     if (a->safety != b->safety) return !a->safety;
     return a->created_s < b->created_s;
   });
+  // The newest one of safety stays: it is what the user asks about.
+  if (!candidates.empty() && candidates.back()->safety) candidates.pop_back();
   size_t count = kept.size();
   for (const StoredIncident* incident : candidates) {
-    if (count <= limits.max_count && bytes <= limits.max_mb * 1e6) break;
+    if (count <= limits.max_count && bytes <= budget) break;
     removed.push_back(incident->id);
     --count;
     for (const StoredFile& file : incident->files) {

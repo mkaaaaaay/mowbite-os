@@ -3,6 +3,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -399,6 +400,97 @@ TEST_F(IncidentsTest, TheArchiveHoldsTheWindowAndFullTheWholeRuns) {
     }
   }
   EXPECT_TRUE(warnings_.empty()) << warnings_.front();
+}
+
+// Runs the tool of the archives from a script of the test.
+class ToolScript {
+ public:
+  ToolScript(const fs::path& dir, const std::string& script) : path_(std::getenv("PATH")) {
+    fs::create_directories(dir);
+    const fs::path tool = dir / "mowbite_replay";
+    std::ofstream(tool) << "#!/bin/sh\n" << script;
+    fs::permissions(tool, fs::perms::owner_all);
+    setenv("PATH", (dir.string() + ":" + path_).c_str(), 1);
+  }
+  ~ToolScript() {
+    setenv("PATH", path_.c_str(), 1);
+  }
+
+ private:
+  std::string path_;
+};
+
+TEST_F(IncidentsTest, ACopyThatFailsLeavesNothing) {
+  const std::string id = Sealed();
+  ASSERT_FALSE(id.empty());
+  const fs::path folder = dir_ / "incidents" / id;
+  const ToolScript tool(dir_ / "bin", "for out; do :; done\nmkdir -p \"$out\"\necho x > \"$out/part\"\nexit 1\n");
+  Call("incidents.download", {{"id", id}});
+  incidents_->Drain();
+  std::optional<RpcError> error;
+  Call("incidents.download", {{"id", id}}, &error);
+  EXPECT_TRUE(error);
+  for (const auto& entry : fs::directory_iterator(folder)) {
+    EXPECT_NE(entry.path().extension(), ".work") << entry.path();
+  }
+}
+
+TEST_F(IncidentsTest, AnArchiveThatRunsDoesNotHoldTheEnd) {
+  const std::string id = Sealed();
+  ASSERT_FALSE(id.empty());
+  const ToolScript tool(dir_ / "bin", "touch \"$(dirname \"$0\")/runs\"\nexec sleep 20\n");
+  Call("incidents.download", {{"id", id}});
+  for (int i = 0; i < 100 && !fs::exists(dir_ / "bin" / "runs"); ++i) Wait(0.05);
+  ASSERT_TRUE(fs::exists(dir_ / "bin" / "runs"));
+  const auto start = std::chrono::steady_clock::now();
+  incidents_.reset();
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(5));
+}
+
+// Runs in from their start share a quarter of max_mb, the small ones first.
+TEST_F(IncidentsTest, TheRunsFromTheirStartShareABudget) {
+  IncidentLimits limits;
+  limits.max_mb = 4;
+  IncidentStore store(dir_.string(), limits);
+  Incident incident;
+  incident.id = "20270101T000000Z";
+  incident.from_ns = 50 * kS;
+  incident.to_ns = 60 * kS;
+  IncidentContext context;
+  context.boot_id = "boot";
+  std::vector<mowbite_journal::RunInfo> runs;
+  const auto add = [&](const std::string& name, uint64_t bytes) {
+    mowbite_journal::RunInfo run;
+    run.name = name;
+    run.boot_id = "boot";
+    run.active = true;
+    fs::create_directories(dir_ / name);
+    for (int i = 0; i < 2; ++i) {
+      mowbite_journal::SegmentInfo segment;
+      segment.path = (dir_ / name / ("00000" + std::to_string(i) + ".mbj")).string();
+      std::ofstream(segment.path) << "x";
+      segment.start_ns = i * 40 * kS;
+      segment.bytes = bytes / 2;
+      run.segments.push_back(segment);
+    }
+    runs.push_back(run);
+  };
+  add("large", 700000);
+  add("middle", 600000);
+  add("small", 300000);
+  std::string error;
+  ASSERT_TRUE(store.Link(incident, context, runs, "collecting", &error)) << error;
+  const fs::path folder = dir_ / "incidents" / incident.id;
+  EXPECT_TRUE(fs::exists(folder / "small" / "000000.mbj"));
+  EXPECT_TRUE(fs::exists(folder / "middle" / "000000.mbj"));
+  EXPECT_FALSE(fs::exists(folder / "large" / "000000.mbj"));
+  EXPECT_TRUE(fs::exists(folder / "large" / "000001.mbj"));
+  // Once in from its start, a run stays so while it grows, and takes its part of the budget.
+  runs[2].segments[1].bytes = 900000;
+  ASSERT_TRUE(store.Link(incident, context, runs, "collecting", &error)) << error;
+  for (const json& run : (*store.Manifest(incident.id))["runs"]) {
+    EXPECT_EQ(run["from_start"], run["name"] != "large") << run["name"];
+  }
 }
 
 TEST_F(IncidentsTest, ARunWithoutItsEndIsACrashOnce) {
