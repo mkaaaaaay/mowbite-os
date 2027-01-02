@@ -141,6 +141,7 @@ class NtripNode : public rclcpp::Node {
     ClientTiming t;
     t.first_retry_s = declare_parameter("first_retry", t.first_retry_s);
     t.max_retry_s = declare_parameter("max_retry", t.max_retry_s);
+    t.max_network_retry_s = declare_parameter("max_network_retry", t.max_network_retry_s);
     t.rejected_retry_s = declare_parameter("rejected_retry", t.rejected_retry_s);
     t.relogin_window_s = declare_parameter("relogin_window", t.relogin_window_s);
     t.max_relogin_retry_s = declare_parameter("max_relogin_retry", t.max_relogin_retry_s);
@@ -182,7 +183,7 @@ class NtripNode : public rclcpp::Node {
           if (n > 0) {
             OnBytes(buffer.data(), static_cast<size_t>(n), now);
           } else if (n == 0) {
-            Close("closed by the caster");
+            Close("closed by the caster", true);
           } else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
             Close(std::string("read: ") + std::strerror(errno));
           }
@@ -411,11 +412,11 @@ class NtripNode : public rclcpp::Node {
     LogFailure();
   }
 
-  void Close(const std::string& error) {
+  void Close(const std::string& error, bool by_caster = false) {
     CloseSocket();
     std::lock_guard<std::mutex> lock(mutex_);
     const bool was_connected = client_.state() == ClientState::kConnected;
-    client_.OnClosed(MonotonicSeconds(), error);
+    client_.OnClosed(MonotonicSeconds(), error, by_caster);
     if (was_connected) RCLCPP_WARN(get_logger(), "NTRIP connection ended: %s", client_.last_error().c_str());
     LogFailure();
   }

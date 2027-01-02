@@ -78,13 +78,15 @@ mowbite_ntrip:
     # the network read (G13, accepted for the home network like the password of host.ssh).
     access_over_rpc: true
     connect_timeout: 10.0
-    # After a failure the next attempt after first_retry s, doubled up to max_retry; after a refused login rejected_retry
+    # After a failure the next attempt after first_retry s, doubled up to max_retry, while only the network fails up to
+    # max_network_retry; after a refused login rejected_retry
     # (or at once when the file changes); a refusal within relogin_window s after the last corrections of the same
     # access counts as a failure, retried at most max_relogin_retry s apart (the caster may still hold the dropped
     # session). No byte for data_timeout s ends a connection. GGA every gga_interval s; the first attempt waits up to
     # gga_wait s for one (a VRS mountpoint sends nothing before it).
     first_retry: 5.0
     max_retry: 300.0
+    max_network_retry: 30.0
     rejected_retry: 300.0
     relogin_window: 300.0
     max_relogin_retry: 30.0

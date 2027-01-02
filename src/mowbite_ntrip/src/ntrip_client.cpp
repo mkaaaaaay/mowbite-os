@@ -50,6 +50,7 @@ const char* StateName(ClientState state) {
 }
 
 void NtripClient::Reroute(double now) {
+  retry_delay_ = timing_.first_retry_s;
   if (socket_open_) {
     close_reason_ = "the way to the caster changed";
     restart_now_ = true;
@@ -179,9 +180,11 @@ std::optional<std::string> NtripClient::CloseReason(double now) const {
   return std::nullopt;
 }
 
-void NtripClient::OnClosed(double now, const std::string& error) {
+void NtripClient::OnClosed(double now, const std::string& error, bool by_caster) {
   if (!socket_open_) return;
   socket_open_ = false;
+  const bool had_frames = streaming_since_ && access_frame_ && *access_frame_ >= *streaming_since_;
+  const bool network = !by_caster && !close_reason_ && (state_ == ClientState::kConnecting || had_frames);
   if (!close_reason_ && !error.empty()) last_error_ = error;
   if (close_reason_ && last_error_.empty()) last_error_ = *close_reason_;
   close_reason_.reset();
@@ -208,7 +211,9 @@ void NtripClient::OnClosed(double now, const std::string& error) {
     next_attempt_ = now + timing_.first_retry_s;
     return;
   }
-  const double limit = relogin_refused_ ? timing_.max_relogin_retry_s : timing_.max_retry_s;
+  const double limit = relogin_refused_ ? timing_.max_relogin_retry_s
+                       : network        ? timing_.max_network_retry_s
+                                        : timing_.max_retry_s;
   if (retry_delay_ <= 0) retry_delay_ = timing_.first_retry_s;
   next_attempt_ = now + std::min(retry_delay_, limit);
   retry_delay_ = std::min(retry_delay_ * 2.0, limit);

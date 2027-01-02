@@ -104,27 +104,54 @@ TEST_F(Fixture, RetryDoublesUpToTheLimitAndFramesResetIt) {
   for (double wait : expected) {
     ASSERT_TRUE(client.ShouldConnect(now));
     client.BeginAttempt(now);
-    client.OnClosed(now, "connect: Connection refused");
+    client.OnClosed(now, "closed by the caster", true);
     EXPECT_EQ(client.state(), ClientState::kWaiting);
     EXPECT_NEAR(client.retry_in(now), wait, 1e-9);
     EXPECT_FALSE(client.ShouldConnect(now + wait - 0.01));
     now += wait;
   }
-  EXPECT_EQ(client.last_error(), "connect: Connection refused");
+  EXPECT_EQ(client.last_error(), "closed by the caster");
   // Frames after a stable minute reset it.
   Stream(now);
   Bytes(MakeFrame(1005, 19), now + 60);
-  client.OnClosed(now + 61, "closed by the caster");
+  client.OnClosed(now + 61, "closed by the caster", true);
   EXPECT_NEAR(client.retry_in(now + 61), 5.0, 1e-9);
+}
+
+// A garden at the edge of the WLAN: the mower stands without corrections while it waits.
+TEST_F(Fixture, WhileOnlyTheNetworkFailsTheWaitStaysShort) {
+  client.SetConfig(Config(), 0);
+  double now = 0;
+  for (double wait : {5.0, 10.0, 20.0, 30.0, 30.0}) {
+    client.BeginAttempt(now);
+    client.OnClosed(now, "connect: No route to host");
+    EXPECT_NEAR(client.retry_in(now), wait, 1e-9);
+    now += wait;
+  }
+  for (int i = 0; i < 3; ++i) {
+    Stream(now);
+    Bytes(MakeFrame(1005, 19), now + 35);
+    client.OnClosed(now + 50.1, *client.CloseReason(now + 50.1));
+    EXPECT_NEAR(client.retry_in(now + 50.1), 30.0, 1e-9);
+    now += 80.1;
+  }
+  // A caster that answers and sends nothing of use is no failure of the network.
+  for (double wait : {30.0, 60.0}) {
+    client.BeginAttempt(now);
+    Bytes("ICY 200 OK\r\n", now);
+    client.OnClosed(now + 15.1, *client.CloseReason(now + 15.1));
+    EXPECT_NEAR(client.retry_in(now + 15.1), wait, 1e-9);
+    now += 15.1 + wait;
+  }
 }
 
 TEST_F(Fixture, ACasterThatEndsEachStreamSoonKeepsTheDelayGrowing) {
   client.SetConfig(Config(), 0);
   double now = 0;
-  for (double wait : {5.0, 10.0, 20.0, 40.0}) {
+  for (double wait : {5.0, 10.0, 20.0, 40.0, 80.0}) {
     Stream(now);
     Bytes(MakeFrame(1005, 19), now + 2);
-    client.OnClosed(now + 3, "closed by the caster");
+    client.OnClosed(now + 3, "closed by the caster", true);
     EXPECT_NEAR(client.retry_in(now + 3), wait, 1e-9);
     now += 3 + wait;
   }
@@ -230,6 +257,10 @@ TEST_F(Fixture, AnotherWayReconnectsAtOnce) {
   EXPECT_FALSE(client.ShouldConnect(7));
   client.Reroute(7);
   EXPECT_TRUE(client.ShouldConnect(7));
+  // The modem still dials: its waits start anew.
+  client.BeginAttempt(7);
+  client.OnClosed(7, "connect: Network is unreachable");
+  EXPECT_NEAR(client.retry_in(7), 5.0, 1e-9);
   // A refused login of an access without a frame keeps its long wait (a 401 soon after frames is a relogin).
   client.SetConfig(Config("N"), 7);
   client.BeginAttempt(7);

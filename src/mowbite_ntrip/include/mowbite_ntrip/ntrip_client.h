@@ -18,6 +18,8 @@ struct ClientTiming {
   // Wait before the next attempt after a failure, doubled each time up to max_retry; frames for stable_s reset it.
   double first_retry_s = 5.0;
   double max_retry_s = 300.0;
+  // The same while only the network fails: no connection, no answer, or a stream with frames that stopped.
+  double max_network_retry_s = 30.0;
   double stable_s = 60.0;
   // Wait after the caster refused the login: retrying at once gets an account locked.
   double rejected_retry_s = 300.0;
@@ -71,7 +73,7 @@ class NtripClient {
   // or of failed attempts, and a running connection is closed to start again with it.
   void SetConfig(const std::optional<NtripConfig>& config, double now);
   // The way to the caster changed (host/route): a running connection closes and starts again at once over the new
-  // way, a wait after failures ends; the wait after a refused login stays.
+  // way, a wait after failures ends and the next ones start short; the wait after a refused login stays.
   void Reroute(double now);
   const std::optional<NtripConfig>& config() const {
     return config_;
@@ -86,8 +88,9 @@ class NtripClient {
   void OnBytes(const uint8_t* data, size_t size, double now, std::vector<std::vector<uint8_t>>& frames);
   // Why the open connection should be closed now, if it should.
   std::optional<std::string> CloseReason(double now) const;
-  // The connection is closed or could not be opened. error is a short text without access data, may be empty.
-  void OnClosed(double now, const std::string& error);
+  // The connection is closed, by_caster: it ended it, or could not be opened. error is a short text without access
+  // data, may be empty.
+  void OnClosed(double now, const std::string& error, bool by_caster = false);
 
   // The receiver's latest GGA sentence with a position, without line end.
   void SetGga(const std::string& sentence);
