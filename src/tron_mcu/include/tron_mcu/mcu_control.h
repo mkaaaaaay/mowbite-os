@@ -53,7 +53,7 @@ struct McuControlConfig {
   double blade_lease_max_s = 2.0;
   uint16_t blade_off_height_mm = 90;
   // The MCU does not confirm an off frame. A blade it still reports at blade_still_rpm or more this long after it went
-  // off latches the emergency, and the off frames go out again. 0 turns the check off.
+  // off, or no longer reports at all, latches the emergency, and the off frames go out again. 0 turns the check off.
   double blade_stop_time_s = 5.0;
   int blade_still_rpm = 100;
   // The cutter board reports a fault (-1) for an on frame 0.3 to 0.5 s after an off, while the blade still runs down
@@ -64,7 +64,7 @@ struct McuControlConfig {
   // The MCU does not confirm a stop either. A wheel it reports at wheel_still_mps or more for kWheelTurningS in a row,
   // wheel_stop_time_s or later after the stop frames began, latches MOWER_NOT_STOPPED and the stop frames go out
   // again; the first report of standing wheels from then on ends the check, while the emergency is latched it goes on.
-  // 0 turns it off.
+  // So do wheels it no longer reports. 0 turns it off.
   double wheel_stop_time_s = 1.5;
   double wheel_still_mps = 0.025;
   // The MCU holds a wheel with current about 3 s after the last SpeedData, against whatever load it has then, as the
@@ -259,9 +259,12 @@ struct McuControlStatus {
   bool moving = false;
   bool blade_on = false;
   BladeOffReason blade_off_reason = BladeOffReason::kNone;
-  // What kReasonMowerNotStopped stands for: the blade still turns after its run-down time, a wheel after the stop.
+  // What kReasonMowerNotStopped stands for: the blade still turns after its run-down time, a wheel after the stop, or
+  // counts as if because its reports are missing (silent).
   bool blade_turning = false;
   bool wheels_turning = false;
+  bool blade_silent = false;
+  bool wheels_silent = false;
   // Proof that the mower stands, for a stop that need not latch (hw/status wheels_at_rest, blade_at_rest); false
   // without it. Wheels: no motion pending, no speed frame (motion or stop) and no wheel report at wheel_still_mps or
   // more within wheel_stop_time_s, the last wheel report at most 0.5 s old. Blade: off and not asked for since
@@ -454,6 +457,12 @@ class McuControl {
   bool OnStation() const;
   void DropBlade(BladeOffReason reason);
   bool TelemetryStale(double now) const;
+  // No report for max_age while SensorInfo came.
+  bool ReportMissing(const std::optional<double>& report, double max_age) const;
+  bool BladeReportMissing() const;
+  bool WheelReportMissing() const;
+  // Blade or wheels that were stopped and do not report: latched, and the off or stop frames go out again.
+  void CheckMissingReports(double now);
   bool WheelsAtRest(double now) const;
   bool BladeAtRest(double now) const;
   bool DriveHeld(double now) const;
@@ -507,6 +516,8 @@ class McuControl {
 
   std::optional<SensorInfo> sensor_;
   double last_sensor_s_ = 0;
+  // Since when SensorInfo comes without a gap of telemetry_timeout.
+  std::optional<double> sensor_since_s_;
 
   bool latched_ = false;
   // Every cause that latched since the last release.

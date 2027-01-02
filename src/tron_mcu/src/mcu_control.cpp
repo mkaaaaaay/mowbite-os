@@ -20,6 +20,10 @@ constexpr double kRestWheelReportS = 0.5;
 constexpr double kRestBladeReportS = 1.0;
 // The motors frame comes about once a second; an older drive report holds nothing.
 constexpr double kDriveReportS = 3.0;
+// Reports are missing while the board sends SensorInfo on and none came for this long (s). Measured on two Trons over
+// 6 h: wheel reports at most 0.06 s apart, motor reports at most 0.34 s.
+constexpr double kWheelReportMissingS = 0.5;
+constexpr double kBladeReportMissingS = 3.0;
 
 bool IsSpeed(const SubPacket& packet) {
   return packet.type == static_cast<uint8_t>(PacketType::kHostToMcu) &&
@@ -217,6 +221,7 @@ void McuControl::OnCmdVel(float linear, float angular, double now) {
 }
 
 void McuControl::OnSensorInfo(const SensorInfo& info, double now) {
+  if (!sensor_since_s_ || now - last_sensor_s_ > config_.telemetry_timeout_s) sensor_since_s_ = now;
   sensor_ = info;
   last_sensor_s_ = now;
 }
@@ -398,7 +403,7 @@ BladeResult McuControl::SetBlade(const BladeRequest& request, double now, uint32
     DropBlade(BladeOffReason::kDock);
     return BladeResult::kDocked;
   }
-  if (blade_fault_) {
+  if (blade_fault_ || BladeReportMissing()) {
     DropBlade(BladeOffReason::kMotorFault);
     return BladeResult::kMotorFault;
   }
@@ -423,6 +428,7 @@ void McuControl::DropBlade(BladeOffReason reason) {
 
 void McuControl::ForgetMcuState(double now) {
   started_ = false;
+  sensor_since_s_.reset();
   wheel_report_s_.reset();
   blade_report_s_.reset();
   next_heartbeat_s_.reset();
@@ -694,6 +700,44 @@ bool McuControl::TelemetryStale(double now) const {
   return !sensor_ || now - last_sensor_s_ > config_.telemetry_timeout_s;
 }
 
+// By the SensorInfo of the board and not by the clock: a driver that got no time misses nothing.
+bool McuControl::ReportMissing(const std::optional<double>& report, double max_age) const {
+  return sensor_since_s_ && last_sensor_s_ - std::max(*sensor_since_s_, report.value_or(*sensor_since_s_)) > max_age;
+}
+
+bool McuControl::BladeReportMissing() const {
+  return ReportMissing(blade_report_s_, kBladeReportMissingS);
+}
+
+bool McuControl::WheelReportMissing() const {
+  return ReportMissing(wheel_report_s_, kWheelReportMissingS);
+}
+
+void McuControl::CheckMissingReports(double now) {
+  // Nothing tells whether the blade runs or has a fault.
+  if (BladeReportMissing()) DropBlade(BladeOffReason::kMotorFault);
+  // Once the time to stop is over, no report is no proof: as if it still turned, until a report shows it at rest.
+  const double blade_due = blade_off_since_s_.value_or(now) + config_.blade_stop_time_s;
+  if (!blade_on_ && blade_off_since_s_ && config_.blade_stop_time_s > 0 && now >= blade_due && BladeReportMissing() &&
+      (!blade_report_s_ || *blade_report_s_ < blade_due)) {
+    blade_turning_ = true;
+    LatchEmergency(kReasonMowerNotStopped);
+    StartRepeat(blade_off_repeat_, BladeOff(), now);
+    blade_off_since_s_ = now;
+  }
+  if (wheel_stop_s_ && config_.wheel_stop_time_s > 0 && now - *wheel_stop_s_ >= config_.wheel_stop_time_s &&
+      WheelReportMissing()) {
+    wheels_turning_ = true;
+    LatchEmergency(kReasonMowerNotStopped);
+    // On the station zero setpoints would push the mower off the contacts.
+    if (OnStation()) {
+      wheel_stop_s_ = now;
+    } else {
+      StartStop(now);
+    }
+  }
+}
+
 bool McuControl::ImuStale(double now) const {
   return config_.imu_timeout_s > 0 && (!last_imu_sample_s_ || now - *last_imu_sample_s_ > config_.imu_timeout_s);
 }
@@ -841,6 +885,8 @@ std::vector<SubPacket> McuControl::Tick(double now, const WallClock& wall) {
     double next = next_heartbeat_s_ ? *next_heartbeat_s_ + config_.heartbeat_period_s : now;
     next_heartbeat_s_ = next > now + kDeadlineSlackS ? next : now + config_.heartbeat_period_s;
   }
+
+  CheckMissingReports(now);
 
   const bool latched_before = latched_;
   const bool lift = Lift(now);
@@ -1088,6 +1134,8 @@ McuControlStatus McuControl::Status(double now) const {
   status.blade_off_reason = blade_off_reason_;
   status.blade_turning = blade_turning_;
   status.wheels_turning = wheels_turning_;
+  status.blade_silent = BladeReportMissing();
+  status.wheels_silent = WheelReportMissing();
   status.wheels_at_rest = WheelsAtRest(now);
   status.blade_at_rest = BladeAtRest(now);
   status.drive_held = DriveHeld(now);

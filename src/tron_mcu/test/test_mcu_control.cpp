@@ -134,11 +134,11 @@ class ControlTest : public ::testing::Test {
   // An active setup/motion with every step.
   bool feed_setup_ = false;
   // The speeds the MCU reports, with every step.
-  bool feed_wheels_ = false;
+  bool feed_wheels_ = true;
   float wheel_linear_ = 0;
   float wheel_angular_ = 0;
   // The blade rpm the MCU reports, with every step.
-  bool feed_blade_rpm_ = false;
+  bool feed_blade_rpm_ = true;
   int blade_rpm_ = 0;
   // The drive boards the MCU reports, with every step.
   bool feed_drive_ = false;
@@ -1217,6 +1217,7 @@ TEST_F(BladeStopTest, ABladeStillTurningStaysLatchedAfterAReconnect) {
   Run(1.0);
   control_.SetBlade(kBladeOff, now_);
   Run(4.5);
+  feed_blade_rpm_ = false;
   control_.OnBladeRpm(1500, now_);
   Run(5.0);
   // The port reopens: the off frames go out again, the blade keeps turning.
@@ -1236,6 +1237,7 @@ TEST_F(BladeStopTest, AfterAReconnectOnlyAReportBelowTheStillRpmClears) {
   Run(1.0);
   control_.SetBlade(kBladeOff, now_);
   Run(4.5);
+  feed_blade_rpm_ = false;
   control_.OnBladeRpm(1500, now_);
   Run(5.0);
   control_.OnConnected(now_);
@@ -2924,6 +2926,224 @@ TEST(McuJournal, ConfigFromBeforeTheWheelCheckReplays) {
   EXPECT_EQ(j.get<tron::McuControlConfig>().wheel_stop_time_s, 0.0);
 }
 
+// The board sends SensorInfo on, its motor or wheel reports are missing.
+class MissingReportsTest : public ControlTest {
+ protected:
+  static McuControlConfig Config() {
+    McuControlConfig config;
+    config.allow_blade = true;
+    config.blade_stop_time_s = 5.0;
+    config.wheel_stop_time_s = 1.5;
+    return config;
+  }
+  explicit MissingReportsTest(const McuControlConfig& config = Config()) : ControlTest(config) {
+  }
+  bool NotStopped() const {
+    return (control_.Status(now_).emergency_reason & kReasonMowerNotStopped) != 0;
+  }
+  // The blade runs from `from` to `to`, its request renewed in time.
+  void Mow(double from, double to) {
+    Run(from);
+    while (now_ < to - 1e-9) {
+      control_.SetBlade(BladeOn(), now_);
+      Run(std::min(to, now_ + 0.5));
+    }
+  }
+  void DriveThenStop() {
+    control_.OnCmdVel(0.2f, 0.0f, now_);
+    Run(now_ + 0.1);
+    control_.OnCmdVel(0.0f, 0.0f, now_);
+    Run(now_ + 0.01);
+  }
+};
+
+TEST_F(MissingReportsTest, ABladeSwitchedOffThatDoesNotReportLatchesAndIsSentOffAgain) {
+  Mow(6.0, 7.0);
+  ASSERT_TRUE(control_.Status(now_).blade_on);
+  control_.SetBlade(kBladeOff, now_);
+  feed_blade_rpm_ = false;
+  Run(12.0);
+  EXPECT_FALSE(NotStopped());
+  Run(12.02);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  EXPECT_TRUE(NotStopped());
+  EXPECT_TRUE(control_.Status(now_).blade_turning);
+  EXPECT_TRUE(control_.Status(now_).blade_silent);
+  Run(13.0);
+  EXPECT_EQ(Times(IsBladeOff, 11.9).size(), 3u);
+  // No release without a report; the off frames go out again once more after the time to stop.
+  control_.ReleaseEmergency(now_, 0);
+  Run(16.9);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  EXPECT_EQ(Times(IsBladeOff, 11.9).size(), 3u);
+  Run(18.0);
+  EXPECT_EQ(Times(IsBladeOff, 11.9).size(), 6u);
+  feed_blade_rpm_ = true;
+  Run(18.1);
+  ASSERT_TRUE(control_.ReleaseEmergency(now_, 0));
+  Run(18.3);
+  EXPECT_FALSE(control_.Status(now_).latched);
+  EXPECT_FALSE(control_.Status(now_).blade_silent);
+}
+
+TEST_F(MissingReportsTest, ReportsLostLateInTheRunDownLatchOnceTheyAreMissing) {
+  Mow(6.0, 7.0);
+  control_.SetBlade(kBladeOff, now_);
+  Run(11.0);
+  feed_blade_rpm_ = false;
+  Run(13.9);
+  EXPECT_FALSE(NotStopped());
+  Run(14.1);
+  EXPECT_TRUE(NotStopped());
+}
+
+TEST_F(MissingReportsTest, ABladeThatNeverReportedLatchesAfterTheStart) {
+  feed_blade_rpm_ = false;
+  Run(5.0);
+  EXPECT_FALSE(NotStopped());
+  Run(5.1);
+  EXPECT_TRUE(NotStopped());
+}
+
+TEST_F(MissingReportsTest, ABladeShownAtRestNeedsNoFurtherReportsButIsNotSwitchedOn) {
+  Run(6.0);
+  feed_blade_rpm_ = false;
+  Run(8.9);
+  EXPECT_EQ(control_.SetBlade(BladeOn(0.05), now_), BladeResult::kOk);
+  Run(20.0);
+  // The short run above ended with its lease, nothing showed the blade at rest since.
+  EXPECT_TRUE(NotStopped());
+}
+
+TEST_F(MissingReportsTest, AStandingBladeLatchesNothingAndIsRefused) {
+  Run(6.0);
+  feed_blade_rpm_ = false;
+  Run(20.0);
+  EXPECT_FALSE(control_.Status(now_).latched);
+  EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kMotorFault);
+  Run(20.5);
+  EXPECT_TRUE(Times(IsBladeOn).empty());
+  feed_blade_rpm_ = true;
+  Run(20.6);
+  EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+}
+
+TEST_F(MissingReportsTest, ARunningBladeThatStopsReportingGoesOff) {
+  Mow(6.0, 7.0);
+  feed_blade_rpm_ = false;
+  Mow(7.0, 9.9);
+  EXPECT_TRUE(control_.Status(now_).blade_on);
+  Mow(9.9, 10.1);
+  EXPECT_FALSE(control_.Status(now_).blade_on);
+  EXPECT_EQ(control_.Status(now_).blade_off_reason, BladeOffReason::kMotorFault);
+  EXPECT_EQ(Times(IsBladeOff, 9.9, 10.1).size(), 1u);
+  Mow(10.1, 15.2);
+  EXPECT_TRUE(NotStopped());
+}
+
+TEST_F(MissingReportsTest, WheelsThatDoNotReportAfterAStopLatchAndGetTheStopAgain) {
+  Run(3.0);
+  feed_wheels_ = false;
+  DriveThenStop();
+  const double stop = now_ - 0.01;
+  Run(stop + 1.49);
+  EXPECT_FALSE(NotStopped());
+  Run(stop + 1.53);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  EXPECT_TRUE(NotStopped());
+  EXPECT_TRUE(control_.Status(now_).wheels_turning);
+  EXPECT_TRUE(control_.Status(now_).wheels_silent);
+  Run(stop + 2.0);
+  EXPECT_EQ(Times(IsZeroSpeed, stop + 1.4).size(), 3u);
+  control_.ReleaseEmergency(now_, 0);
+  Run(stop + 2.9);
+  EXPECT_TRUE(control_.Status(now_).latched);
+  Run(stop + 3.5);
+  EXPECT_EQ(Times(IsZeroSpeed, stop + 1.4).size(), 6u);
+  feed_wheels_ = true;
+  Run(stop + 3.6);
+  ASSERT_TRUE(control_.ReleaseEmergency(now_, 0));
+  Run(stop + 3.8);
+  EXPECT_FALSE(control_.Status(now_).latched);
+}
+
+TEST_F(MissingReportsTest, WheelReportsLostWhileTheyTurnLatchAsWell) {
+  Run(3.0);
+  wheel_linear_ = 0.2f;
+  DriveThenStop();
+  Run(now_ + 1.3);
+  feed_wheels_ = false;
+  Run(now_ + 0.45);
+  EXPECT_FALSE(NotStopped());
+  Run(now_ + 0.1);
+  EXPECT_TRUE(NotStopped());
+}
+
+TEST_F(MissingReportsTest, OnTheStationNoStopFramesForMissingWheelReports) {
+  for (int i = 0; i < 3; i++) Dock(true);
+  feed_wheels_ = false;
+  keep_start_stops_ = true;
+  Run(1.4);
+  const size_t before = Times(IsZeroSpeed).size();
+  Run(6.0);
+  EXPECT_TRUE(NotStopped());
+  EXPECT_EQ(Times(IsZeroSpeed).size(), before);
+}
+
+// The whole board was silent: what it had to send anew is not missing yet.
+TEST_F(MissingReportsTest, AfterASilentBoardTheTimeStartsAnew) {
+  Mow(6.0, 7.0);
+  control_.SetBlade(kBladeOff, now_);
+  DriveThenStop();
+  feed_blade_rpm_ = feed_wheels_ = false;
+  Run(20.0, false);
+  Run(20.4);
+  feed_wheels_ = true;
+  Run(22.9);
+  feed_blade_rpm_ = true;
+  Run(23.5);
+  EXPECT_FALSE(NotStopped());
+}
+
+// A driver without time reads nothing either: its first step afterwards misses no report.
+TEST_F(MissingReportsTest, AStalledDriverMissesNothing) {
+  Mow(6.0, 7.0);
+  control_.SetBlade(kBladeOff, now_);
+  DriveThenStop();
+  feed_blade_rpm_ = feed_wheels_ = false;
+  step_ += 490;
+  Run(now_ + 4.92, false);
+  feed_blade_rpm_ = feed_wheels_ = true;
+  Run(now_ + 1.0);
+  EXPECT_FALSE(NotStopped());
+}
+
+TEST_F(MissingReportsTest, AReconnectStartsTheTimeAnew) {
+  Run(10.0);
+  feed_blade_rpm_ = false;
+  control_.OnConnected(now_);
+  Run(10.1);
+  EXPECT_EQ(control_.SetBlade(BladeOn(), now_), BladeResult::kOk);
+}
+
+class NoMissingCheckTest : public MissingReportsTest {
+ protected:
+  static McuControlConfig NoCheckConfig() {
+    McuControlConfig config = Config();
+    config.blade_stop_time_s = 0;
+    config.wheel_stop_time_s = 0;
+    return config;
+  }
+  NoMissingCheckTest() : MissingReportsTest(NoCheckConfig()) {
+  }
+};
+
+TEST_F(NoMissingCheckTest, ZeroTurnsBothOff) {
+  feed_blade_rpm_ = feed_wheels_ = false;
+  Run(20.0);
+  EXPECT_FALSE(control_.Status(now_).latched);
+}
+
 // F8: the frames when the process ends.
 TEST_F(ControlTest, TheFarewellStopsAlsoAStandingMowerAndSwitchesTheBladeOff) {
   Run(1.0);
@@ -3074,7 +3294,7 @@ TEST_F(RestTest, AtRestOnlyAfterTheStopFramesAndTheRunDownOfTheStart) {
 
 TEST_F(RestTest, NoRestWithoutFreshWheelReports) {
   feed_wheels_ = false;
-  Run(4.0);
+  Run(1.8);
   EXPECT_FALSE(WheelsAtRest());
   feed_wheels_ = true;
   Run(4.1);
@@ -3158,7 +3378,7 @@ TEST_F(RestTest, TheBladeRestsOnlyOffRunDownAndSlow) {
 
 TEST_F(RestTest, NoBladeRestWithoutAFreshReport) {
   feed_blade_rpm_ = false;
-  Run(4.0);
+  Run(2.9);
   EXPECT_FALSE(BladeAtRest());
   feed_blade_rpm_ = true;
   Run(4.1);

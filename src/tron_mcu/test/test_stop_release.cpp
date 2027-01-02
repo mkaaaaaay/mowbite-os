@@ -33,8 +33,9 @@ McuControlConfig GestureConfig(bool imu = false) {
   return config;
 }
 
-// Runs the driver core in 10 ms steps with a sensor sample each, and records the STOP gestures it reports. With
-// board_keeps_ the sample shows stop and lift as the Tron's MCU does: kept after the input went, until a clear frame.
+// Runs the driver core in 10 ms steps with a sensor sample each, wheels at rest and the blade at blade_rpm_, and
+// records the STOP gestures it reports. With board_keeps_ the sample shows stop and lift as the Tron's MCU does: kept
+// after the input went, until a clear frame.
 class GestureTest : public ::testing::Test {
  protected:
   struct Event {
@@ -59,6 +60,8 @@ class GestureTest : public ::testing::Test {
       if (feed_sensor_) {
         control_.OnFrame();
         control_.OnSensorInfo(sample, now_);
+        control_.OnWheelSpeed(0.0f, 0.0f, now_);
+        control_.OnBladeRpm(blade_rpm_, now_);
       }
       if (feed_imu_) control_.OnImu(ImuCounts{}, now_);
       const std::vector<SubPacket> packets = control_.Tick(now_, kWall);
@@ -100,6 +103,7 @@ class GestureTest : public ::testing::Test {
 
   McuControl control_;
   SensorInfo sensor_;
+  int blade_rpm_ = 0;
   bool feed_sensor_ = true;
   bool feed_imu_ = false;
   bool board_keeps_ = false;
@@ -530,12 +534,12 @@ TEST_F(StopClearTest, NoClearFrameBeforeTheMarkIsWritten) {
 TEST_F(StopClearTest, NoClearFrameWhileTheBladeTurns) {
   Run(5.5);
   // A blade still turning after it went off latches and holds the clear frames back.
-  control_.OnBladeRpm(3000, now_);
+  blade_rpm_ = 3000;
   Press(0.3, 3.0);
   EXPECT_TRUE(control_.Status(now_).latched);
   EXPECT_TRUE(clears_.empty());
   EXPECT_FALSE(control_.Status(now_).stop_clear_mark_wanted);
-  control_.OnBladeRpm(0, now_);
+  blade_rpm_ = 0;
   Run(now_ + 0.05);
   EXPECT_EQ(clears_.size(), 1u);
 }
@@ -643,6 +647,8 @@ TEST_F(LatchCountTest, AnImuGapCountsOnce) {
   control.OnImu(ImuCounts{}, 0.01);
   for (int i = 1; i <= 200; i++) {
     control.OnSensorInfo(SensorInfo{}, i * 0.01);
+    control.OnWheelSpeed(0.0f, 0.0f, i * 0.01);
+    control.OnBladeRpm(0, i * 0.01);
     control.Tick(i * 0.01, kWall);
   }
   EXPECT_TRUE(control.Status(2.0).latched);

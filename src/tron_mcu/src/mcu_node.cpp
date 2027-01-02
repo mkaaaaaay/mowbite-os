@@ -1115,11 +1115,12 @@ class McuNode : public rclcpp::Node {
       }
       if (added & tron::kReasonMowerNotStopped) {
         if (state.blade_turning) {
-          RCLCPP_ERROR(get_logger(), "Blade still at %d rpm after it was switched off: blocked, off sent again",
-                       motors_.cutter.rpm);
+          RCLCPP_ERROR(get_logger(), "Blade still at %d rpm after it was switched off%s: blocked, off sent again",
+                       motors_.cutter.rpm, state.blade_silent ? " by its last report, none comes any more" : "");
         }
         if (state.wheels_turning) {
-          RCLCPP_ERROR(get_logger(), "Wheels still turning after the stop: blocked, stop sent again");
+          RCLCPP_ERROR(get_logger(), "Wheels %s after the stop: blocked, stop sent again",
+                       state.wheels_silent ? "not reported" : "still turning");
         }
         if (!state.blade_turning && !state.wheels_turning) {
           RCLCPP_ERROR(get_logger(), "Blade or wheels still turned after they were stopped: blocked");
