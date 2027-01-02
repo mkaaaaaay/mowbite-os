@@ -60,7 +60,7 @@ AlarmReport Report(const std::string& picture = "jpeg") {
 }
 
 ReportOutbox::Item Item(std::vector<std::string> to, const std::string& picture = "jpeg") {
-  return {Report(picture), std::move(to), 0, 0, 0, nullptr, std::nullopt};
+  return {Report(picture), std::move(to), 0, 0, 0, nullptr, std::nullopt, {}};
 }
 
 json Opened(const HttpRequest& request, const std::string& key) {
@@ -232,17 +232,52 @@ TEST(AlarmReport, AServerThatTakesNoPictureHoldsThePositionNotBack) {
   EXPECT_TRUE(Opened(http.sent.back(), p.key_a)["picture"].is_null());
 }
 
-TEST(AlarmReport, OneThatDoesNotAnswerIsTriedOnceMoreThenThePositionGoesAlone) {
+// The picture does not get through: the position goes at once, and once more with the picture when that works then.
+TEST(AlarmReport, ThePositionDoesNotWaitForAPictureThatHangs) {
+  for (const bool later : {true, false}) {
+    Phones p;
+    FakeHttp http;
+    http.status[p.Drop()] = 0;
+    auto item = Item({kA});
+    EXPECT_EQ(DeliverReport(http, p.config, &item, &p.pin, 10).sent, 1u);
+    EXPECT_EQ(http.sent.size(), 2u);
+    EXPECT_TRUE(Opened(http.sent.back(), p.key_a)["picture"].is_null());
+    EXPECT_EQ(Opened(http.sent.back(), p.key_a)["position"], kHere);
+    EXPECT_EQ(item.to, std::vector<std::string>{kA});
+    item.tries = 1;
+    if (later) http.status.clear();
+    EXPECT_EQ(DeliverReport(http, p.config, &item, &p.pin, 40).sent, later ? 1u : 0u);
+    EXPECT_TRUE(item.to.empty());
+    EXPECT_EQ(http.To(kA), later ? 2u : 1u);
+    if (later) {
+      EXPECT_FALSE(Opened(http.sent.back(), p.key_a)["picture"].is_null());
+    }
+  }
+}
+
+TEST(AlarmReport, WithoutAPositionThePictureIsTriedOnceMoreThenTheAlarmGoesAlone) {
   Phones p;
   FakeHttp http;
   http.status[p.Drop()] = 0;
   auto item = Item({kA});
+  item.report.position = nullptr;
   EXPECT_EQ(DeliverReport(http, p.config, &item, &p.pin, 10).sent, 0u);
   EXPECT_EQ(http.sent.size(), 1u);
   EXPECT_EQ(item.to, std::vector<std::string>{kA});
   item.tries = 1;
   EXPECT_EQ(DeliverReport(http, p.config, &item, &p.pin, 40).sent, 1u);
   EXPECT_TRUE(Opened(http.sent.back(), p.key_a)["picture"].is_null());
+}
+
+TEST(AlarmReport, TheChatComesBeforeTheUploadForThePhones) {
+  Phones p;
+  p.config.telegram = {"123:abc", "bot", "42", "A", "https://t.example"};
+  FakeHttp http;
+  auto item = Item({kA, kTelegramTarget});
+  DeliverReport(http, p.config, &item, &p.pin, 10);
+  ASSERT_GE(http.sent.size(), 3u);
+  EXPECT_EQ(http.sent[0].url.rfind("https://t.example", 0), 0u) << http.sent[0].url;
+  EXPECT_NE(http.sent[0].url.find("sendLocation"), std::string::npos);
 }
 
 TEST(AlarmReport, OnlyThePhoneThatDidNotGetItIsTriedAgainWithTheSameUpload) {

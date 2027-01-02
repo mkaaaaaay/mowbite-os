@@ -288,13 +288,18 @@ class NetNode : public rclcpp::Node {
     }
     RCLCPP_ERROR(get_logger(), "%s cannot be read (%s): kept as %s.bad, the defaults hold", name,
                  read == mowbite_hold::FileRead::kText ? "not valid JSON" : error.c_str(), name);
+    KeepBad(name);
+    return json();
+  }
+
+  // A copy for the user: the next change writes the file anew, without what was not read.
+  void KeepBad(const char* name) {
     std::error_code ec;
     const std::string bad = PathOf(name) + ".bad";
     std::filesystem::copy_file(PathOf(name), bad, std::filesystem::copy_options::overwrite_existing, ec);
     if (!ec) {
       std::filesystem::permissions(bad, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ec);
     }
-    return json();
   }
 
   void Write(const char* name, const json& value) {
@@ -305,7 +310,11 @@ class NetNode : public rclcpp::Node {
     std::string error;
     config_ = ConfigFromJson(Read(kConfigFile), &error);
     config_.telegram.server = telegram_server_;
-    if (!error.empty()) RCLCPP_ERROR(get_logger(), "%s: %s; the defaults hold", kConfigFile, error.c_str());
+    if (!error.empty()) {
+      RCLCPP_ERROR(get_logger(), "%s: %s; the defaults hold there, kept as %s.bad", kConfigFile, error.c_str(),
+                   kConfigFile);
+      KeepBad(kConfigFile);
+    }
     const json state = Read(kStateFile);
     if (state.is_object()) {
       const auto snooze = state.find("snooze");

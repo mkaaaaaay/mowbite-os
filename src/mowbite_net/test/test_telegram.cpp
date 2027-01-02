@@ -144,8 +144,8 @@ TEST(TelegramReport, ThePictureComesWithTheFirstSoundAndThePinMoves) {
   TelegramPin pin;
   EXPECT_EQ(SendTelegramReport(http, Linked(), Report(10, "jpeg\r\n--x", kHere), "Alarm report: Robi", &pin), 200);
   ASSERT_EQ(http.sent.size(), 2u);
-  EXPECT_EQ(http.sent[0].first, "sendPhoto");
-  const HttpRequest& photo = http.sent[0].second;
+  EXPECT_EQ(http.sent[1].first, "sendPhoto");
+  const HttpRequest& photo = http.sent[1].second;
   EXPECT_TRUE(photo.outside);
   EXPECT_GT(photo.timeout, kHttpTimeout);
   const std::string type = "Content-Type: multipart/form-data; boundary=";
@@ -155,16 +155,16 @@ TEST(TelegramReport, ThePictureComesWithTheFirstSoundAndThePinMoves) {
   EXPECT_EQ(photo.body, part + "\"chat_id\"\r\n\r\n42\r\n" + part + "\"caption\"\r\n\r\nAlarm report: Robi\r\n" +
                             part + "\"photo\"; filename=\"alarm.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n" +
                             "jpeg\r\n--x\r\n" + line + "--\r\n");
-  EXPECT_EQ(http.sent[1].first, "sendLocation");
-  EXPECT_EQ(http.Params(1), (json{{"chat_id", "42"}, {"latitude", 52.1}, {"longitude", 7.6},
+  EXPECT_EQ(http.sent[0].first, "sendLocation");
+  EXPECT_EQ(http.Params(0), (json{{"chat_id", "42"}, {"latitude", 52.1}, {"longitude", 7.6},
                                   {"horizontal_accuracy", 1500.0}, {"live_period", 86400},
                                   {"disable_notification", true}}));
 
   EXPECT_EQ(SendTelegramReport(http, Linked(), Report(20, "jpeg", kHere), "x", &pin), 200);
   ASSERT_EQ(http.sent.size(), 4u);
-  EXPECT_NE(http.sent[2].second.body.find("disable_notification"), std::string::npos);
-  EXPECT_EQ(http.sent[3].first, "editMessageLiveLocation");
-  EXPECT_EQ(http.Params(3)["message_id"], 77);
+  EXPECT_NE(http.sent[3].second.body.find("disable_notification"), std::string::npos);
+  EXPECT_EQ(http.sent[2].first, "editMessageLiveLocation");
+  EXPECT_EQ(http.Params(2)["message_id"], 77);
   // One that waited brings its picture, and the pin stays where it is.
   SendTelegramReport(http, Linked(), Report(15, "jpeg", kHere), "x", &pin);
   EXPECT_EQ(http.sent.size(), 5u);
@@ -180,15 +180,15 @@ TEST(TelegramReport, ThePictureComesWithTheFirstSoundAndThePinMoves) {
 
 TEST(TelegramReport, AnotherAlarmAndAnotherChatGetTheirOwnPin) {
   FakeTelegram http;
-  TelegramPin pin{"42", 1800000000, 77, 5, true};
+  TelegramPin pin{"42", 1800000000, 77, 5, true, {}};
   AlarmReport next = Report(10, nullptr, kHere);
   next.alarm = 1800009000;
   EXPECT_EQ(SendTelegramReport(http, Linked(), next, "x", &pin), 200);
   EXPECT_EQ(http.sent.back().first, "sendLocation");
-  pin = {"41", 1800000000, 77, 5, true};
+  pin = {"41", 1800000000, 77, 5, true, {}};
   SendTelegramReport(http, Linked(), Report(10, nullptr, kHere), "x", &pin);
   EXPECT_EQ(http.sent.back().first, "sendLocation");
-  pin = {"41", 1800000000, 77, 5, true};
+  pin = {"41", 1800000000, 77, 5, true, {}};
   EndTelegramPin(http, Linked(), &pin);
   EXPECT_EQ(http.sent.size(), 2u);
   EXPECT_EQ(pin.message, 0);
@@ -196,7 +196,7 @@ TEST(TelegramReport, AnotherAlarmAndAnotherChatGetTheirOwnPin) {
 
 TEST(TelegramReport, APinThatStandsStillIsFineAndALostOneIsSetAgain) {
   FakeTelegram http;
-  TelegramPin pin{"42", 1800000000, 77, 5, true};
+  TelegramPin pin{"42", 1800000000, 77, 5, true, {}};
   http.answers["editMessageLiveLocation"] = {
       {400, {{"ok", false}, {"description", "Bad Request: message is not modified: specified new message content"}}},
       {400, {{"ok", false}, {"description", "Bad Request: message can't be edited"}}},
@@ -219,8 +219,19 @@ TEST(TelegramReport, APictureItRefusesLeavesThePositionOneThatFailsWaits) {
   EXPECT_EQ(http.Count("sendLocation"), 1u);
   EXPECT_FALSE(pin.photo);
   EXPECT_EQ(SendTelegramReport(http, Linked(), Report(20, "jpeg", kHere), "x", &pin), 502);
-  EXPECT_EQ(http.sent.size(), 3u);
+  EXPECT_EQ(http.sent.size(), 4u) << "the position went first";
   EXPECT_EQ(SendTelegramReport(http, Linked(), Report(30, "jpeg", nullptr), "x", &pin), 400);
+}
+
+TEST(TelegramReport, OfAReportThatIsTriedAgainOnlyWhatIsMissingGoes) {
+  FakeTelegram http;
+  TelegramPin pin;
+  http.answers["sendLocation"] = {{0, nullptr}, {200, Ok({{"message_id", 77}})}};
+  EXPECT_TRUE(HttpTransient(SendTelegramReport(http, Linked(), Report(10, "jpeg", kHere), "x", &pin)));
+  EXPECT_EQ(http.Count("sendPhoto"), 1u);
+  EXPECT_EQ(SendTelegramReport(http, Linked(), Report(10, "jpeg", kHere), "x", &pin), 200);
+  EXPECT_EQ(http.Count("sendPhoto"), 1u);
+  EXPECT_EQ(pin.t, 10);
 }
 
 TEST(TelegramPush, GoesToTheChatBesideThePhones) {

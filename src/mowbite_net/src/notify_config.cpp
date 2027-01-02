@@ -242,19 +242,19 @@ NotifyConfig ConfigFromJson(const json& file, std::string* error) {
   params.erase("telegram");
   const json sms = params.contains("sms") ? params["sms"] : json::array();
   params.erase("sms");
+  const auto known = [](const json& list) {
+    json out = json::array();
+    for (const json& key : list.is_array() ? list : json::array()) {
+      for (const auto& event : mowbite_api::NotifyEvents()) {
+        if (key == event.key) out.push_back(key);
+      }
+    }
+    return out;
+  };
   if (const std::optional<Rejection> bad = ApplySet(params, &config)) {
     // Field by field: what this version refuses (a value out of range, an event of a newer version) keeps its
     // default, topic, token and the targets stay.
     *error = bad->field + ": " + bad->message;
-    const auto known = [](const json& list) {
-      json out = json::array();
-      for (const json& key : list.is_array() ? list : json::array()) {
-        for (const auto& event : mowbite_api::NotifyEvents()) {
-          if (key == event.key) out.push_back(key);
-        }
-      }
-      return out;
-    };
     for (const auto& item : params.items()) {
       if (item.key() == "offered") continue;
       json one = {{item.key(), item.value()}};
@@ -271,7 +271,18 @@ NotifyConfig ConfigFromJson(const json& file, std::string* error) {
     if (AddPush({{"address", address}, {"key", keys[address]}}, &config)) *error = "the key of a push address";
   }
   for (const json& target : sms.is_array() ? sms : json::array()) {
-    if (auto bad = AddSms(target, &config)) *error = "an SMS number: " + bad->field + ": " + bad->message;
+    // Like above: the number stays without what this version refuses.
+    json kept = json::object();
+    for (const char* field : {"number", "name", "events", "quiet", "owner"}) {
+      if (target.is_object() && target.contains(field)) kept[field] = target[field];
+    }
+    kept["events"] = known(kept.value("events", json()));
+    if (kept != target) *error = "an SMS number: not all of it is known";
+    while (auto bad = AddSms(kept, &config)) {
+      *error = "an SMS number: " + bad->field + ": " + bad->message;
+      const std::string field = bad->field.substr(0, bad->field.find('.'));
+      if (field == "number" || kept.erase(field) == 0) break;
+    }
   }
   static const std::regex topic(mowbite_api::kNotifyTopicPattern);
   if (drop.is_string() && std::regex_match(drop.get<std::string>(), topic)) config.drop = drop.get<std::string>();

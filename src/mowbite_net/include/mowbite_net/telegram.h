@@ -29,9 +29,11 @@ struct TelegramPin {
   int64_t message = 0;  // 0: none
   int64_t t = 0;        // of the position it shows, unix s
   bool photo = false;   // the alarm had one already
+  std::optional<int64_t> photo_of;  // t of the report whose picture went last
 };
-// A report to the chat: the picture with a sound for the first of an alarm, and the position on the pin. The status of
-// what decides whether it went: that of the picture, without one that of the position.
+// A report to the chat: the position on the pin, and the picture with a sound for the first of an alarm. The status of
+// what decides whether it went: a failure that may pass of either, else that of the picture, without one that of the
+// position.
 long SendTelegramReport(Http& http, const TelegramChat& telegram, const AlarmReport& report, const std::string& title,
                         TelegramPin* pin);
 // The pin moves no more once the alarm ended.

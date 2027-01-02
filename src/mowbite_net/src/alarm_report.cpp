@@ -65,7 +65,7 @@ std::optional<AlarmReport> ReportPlan::Take(double mono, int64_t t) {
 
 void ReportOutbox::Add(AlarmReport report, std::vector<std::string> to, double mono) {
   if (to.empty()) return;
-  items_.push_back({std::move(report), std::move(to), mono, mono, 0, nullptr, std::nullopt});
+  items_.push_back({std::move(report), std::move(to), mono, mono, 0, nullptr, std::nullopt, {}});
   Trim();
 }
 
@@ -144,16 +144,12 @@ ReportDelivery DeliverReport(Http& http, const NotifyConfig& config, ReportOutbo
                                   return std::find(known.begin(), known.end(), address) == known.end();
                                 }),
                  item->to.end());
-  const bool phones = std::any_of(item->to.begin(), item->to.end(),
-                                  [](const std::string& target) { return target != kTelegramTarget; });
-  // Without the picture the rest goes at the second try: where the mower is counts more.
-  const bool held = phones && !Upload(http, config, item, mono) && item->tries == 0;
+  // The chat first: it takes the picture by itself, and the upload for the phones may last a minute.
+  std::stable_partition(item->to.begin(), item->to.end(),
+                        [](const std::string& target) { return target == kTelegramTarget; });
+  std::optional<bool> uploaded;
   std::vector<std::string> left;
   for (const std::string& address : item->to) {
-    if (address != kTelegramTarget && held) {
-      left.push_back(address);
-      continue;
-    }
     if (stop && stop()) {
       delivery.stopped = true;
       return delivery;
@@ -165,10 +161,21 @@ ReportDelivery DeliverReport(Http& http, const NotifyConfig& config, ReportOutbo
       if (HttpTransient(status)) left.push_back(address);
       continue;
     }
+    if (!uploaded) uploaded = Upload(http, config, item, mono);
+    // Where the mower is counts more: without the picture the position goes now, and both at the next try.
+    const bool both_later = !*uploaded && item->tries == 0;
+    if (both_later && item->report.position.is_null()) {
+      left.push_back(address);
+      continue;
+    }
+    if (item->uploaded.is_null() && item->told.count(address) > 0) continue;
     const std::string key = *FromBase64(config.keys.at(address));
     const HttpResult result = http.Send(ReportRequest(item->report, item->uploaded, config, address, key));
-    if (HttpOk(result.status)) ++delivery.sent;
-    if (HttpTransient(result.status)) left.push_back(address);
+    if (HttpOk(result.status)) {
+      ++delivery.sent;
+      if (both_later) item->told.insert(address);
+    }
+    if (HttpTransient(result.status) || (both_later && HttpOk(result.status))) left.push_back(address);
     if (result.status == 404 || result.status == 410) delivery.gone.push_back(address);
   }
   item->to = std::move(left);

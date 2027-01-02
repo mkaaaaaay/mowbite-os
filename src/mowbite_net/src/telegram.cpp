@@ -82,20 +82,24 @@ json TelegramResult(const HttpResult& result) {
 
 long SendTelegramReport(Http& http, const TelegramChat& telegram, const AlarmReport& report, const std::string& title,
                         TelegramPin* pin) {
-  if (pin->chat != telegram.chat || pin->alarm != report.alarm) *pin = {telegram.chat, report.alarm, 0, 0, false};
-  long photo = 0;
-  if (report.picture) {
-    photo = http.Send(TelegramPhoto(telegram, *report.picture, title, pin->photo)).status;
-    if (HttpOk(photo)) pin->photo = true;
-    // Sent again as a whole later; one it refuses leaves the position.
-    if (HttpTransient(photo)) return photo;
-  }
-  // Telegram shows how old the pin is: without a newer position of the mower it stays as it is.
+  if (pin->chat != telegram.chat || pin->alarm != report.alarm) *pin = {telegram.chat, report.alarm, 0, 0, false, {}};
+  // The position first: a picture may take a minute on a weak network, or never get through. Telegram shows how old
+  // the pin is: without a newer position of the mower it stays as it is.
+  std::optional<long> position;
   const int64_t t = Whole(report.position, "t");
-  if (report.position.is_null() || (pin->message != 0 && t <= pin->t)) return report.picture ? photo : 200;
-  const long position = Pin(http, telegram, report, pin);
-  if (HttpOk(position)) pin->t = t;
-  return HttpOk(photo) ? photo : position;
+  if (!report.position.is_null() && (pin->message == 0 || t > pin->t)) {
+    position = Pin(http, telegram, report, pin);
+    if (HttpOk(*position)) pin->t = t;
+  }
+  if (!report.picture || pin->photo_of == report.t) return position.value_or(200);
+  const long photo = http.Send(TelegramPhoto(telegram, *report.picture, title, pin->photo)).status;
+  if (HttpOk(photo)) {
+    pin->photo = true;
+    pin->photo_of = report.t;
+  }
+  // What is missing goes at the next try, the other is not sent again; a picture it refuses leaves the position.
+  if (HttpTransient(photo) || !position) return photo;
+  return HttpOk(photo) && !HttpTransient(*position) ? photo : *position;
 }
 
 void EndTelegramPin(Http& http, const TelegramChat& telegram, TelegramPin* pin) {

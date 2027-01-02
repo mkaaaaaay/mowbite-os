@@ -252,6 +252,28 @@ TEST(NotifyConfig, AKeyOfAnotherLengthIsRefused) {
   EXPECT_EQ(read.drop, "");
 }
 
+// Written by a later version, which knows more events and fields: the number stays with what is known here.
+TEST(NotifyConfig, ANumberStaysWithoutWhatIsNotKnown) {
+  json file = ConfigToJson(DefaultConfig());
+  const std::string event = mowbite_api::NotifyEvents().front().key;
+  file["sms"] = {{{"number", "+491510000001"}, {"name", "A"}, {"events", {event, "gibt_es_nicht"}}, {"later", 1}},
+                 {{"number", "+491510000002"}, {"events", {event}}, {"quiet", {{"from", "22:00"}, {"to", "sunrise"}}}},
+                 {{"number", "x"}, {"events", {event}}},
+                 "no object"};
+  std::string error;
+  const NotifyConfig read = ConfigFromJson(file, &error);
+  EXPECT_FALSE(error.empty());
+  ASSERT_EQ(read.sms.size(), 2u);
+  EXPECT_EQ(read.sms[0].number, "+491510000001");
+  EXPECT_EQ(read.sms[0].name, "A");
+  EXPECT_EQ(read.sms[0].events, std::vector<std::string>{event});
+  EXPECT_EQ(read.sms[1].number, "+491510000002");
+  EXPECT_FALSE(read.sms[1].quiet);
+  error.clear();
+  ConfigFromJson(ConfigToJson(read), &error);
+  EXPECT_EQ(error, "");
+}
+
 TEST(NotifyConfig, TheBotOfTelegramAndItsChat) {
   const std::string token = "123456789:AAabcdefghijklmnopqrstuvwxyz_-01234";
   NotifyConfig config = DefaultConfig();

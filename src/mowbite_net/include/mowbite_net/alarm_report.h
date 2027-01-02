@@ -7,6 +7,7 @@
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,8 @@ class ReportOutbox {
     // The sealed picture on the server: {url, key, bytes}, or null where the server did not take it.
     json uploaded;
     std::optional<double> uploaded_at;
+    // Phones that have the position already, without the picture.
+    std::set<std::string> told;
   };
 
   void Add(AlarmReport report, std::vector<std::string> to, double mono);
