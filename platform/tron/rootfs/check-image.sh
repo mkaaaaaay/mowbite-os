@@ -245,6 +245,11 @@ result "mowbite-web without root, capability, group or path to write" $?
 grep -q '^u mowbite-web ' "$TREE/usr/lib/sysusers.d/mowbite-web.conf" \
     && ! grep -qE '^[mg] +mowbite-web' "$TREE"/usr/lib/sysusers.d/*.conf
 result "user mowbite-web in no group" $?
+for user in mowbite:989 mowbite-web:990; do
+    grep -q "^${user%:*}:[^:]*:${user#*:}:${user#*:}:" "$TREE/etc/passwd" &&
+        grep -q "^${user%:*}:[^:]*:${user#*:}:" "$TREE/etc/group"
+    result "user and group ${user%:*} have the number ${user#*:}, as what they own on /userdata" $?
+done
 # The folders of the components as mowbite-host knows them.
 places=$(python3 -I -c 'import sys; sys.path[:0] = sys.argv[1:]; from mowbite_host.paths import PLACES
 print(*(opt for opt, _ in PLACES.values()))' "$TREE/usr/lib/mowbite-host" "$TREE/usr/lib/mowbite-boot")
