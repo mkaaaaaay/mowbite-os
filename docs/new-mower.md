@@ -1038,7 +1038,8 @@ sends `true` on `hw/standby_request`, once a second and at once on every change;
   the request ended, also when a camera does not come back; that one then has no sight (`NO_SIGNAL`), and the mower goes
   on slowly.
 - What a process switches has to come back without it as well: prefer governors that follow the load over fixed clocks.
-- Moving wheels, a blade that may turn, or an `hw/status` older than 1 s end the rest at once, whatever is asked.
+- Moving wheels, a blade that may turn, or an `hw/status` older than 1 s end the rest at once, whatever is asked. Only a
+  camera that shows pictures and stops nothing may wait for the end of the request.
 - An obstacle sensor that rests keeps sending `hw/obstacles` with `sight: false` and `STANDBY`; that causes no message
   to the user. A camera that rests stays `available` on `hw/cameras`: opening its picture wakes it.
 - Never rest what stops the mower: driver, emergency stop, bumpers, lift sensors, IMU, watchdogs, and the rates on the
