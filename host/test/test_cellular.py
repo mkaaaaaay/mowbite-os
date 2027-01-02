@@ -229,6 +229,8 @@ class Base(unittest.TestCase):
         if argv[0] == "nmcli":
             if argv[1:3] == ["-g", "IP4.ADDRESS,IP4.GATEWAY"]:
                 return 0, f"{self.address}/24\n10.74.0.1\n" if self.address else "\n\n", ""
+            if argv[1:3] == ["-g", "IP4.DNS"]:
+                return 0, "10.74.0.53 | 10.74.0.54\n", ""
             if "device" in argv:
                 return 0, f"wlan0:connected\nusb0:{self.usb0}\n", ""
             return self.nmcli_code, "", "" if self.nmcli_code == 0 else "no carrier"
@@ -1593,6 +1595,75 @@ class Usage(Base):
         self.assertTrue(self.cell.get()["route"])
         with self.assertRaises(cellular.Invalid):
             self.cell.set(limit_mb=0)
+
+
+class StayAlive(Base):
+    """The EC200A starts anew by itself while nothing comes in."""
+
+    counters = Usage.counters
+
+    def setUp(self):
+        super().setUp()
+        self.asked, self.rx = [], 0
+        self.cell.ask = self.answer
+        self.counters(0, 0)
+
+    def answer(self, net, server):
+        self.assertEqual((net, server), ("usb0", "10.74.0.53"))
+        self.asked.append(self.clock.now)
+        self.came(120)
+
+    def came(self, size):
+        self.rx += size
+        self.counters(self.rx, 0)
+
+    def plug(self, product):
+        for name, ids in (("usb5", ("1d6b", "0002")), ("5-1", ("2c7c", product))):
+            base = os.path.join(self.tmp, "sys/bus/usb/devices", name)
+            os.makedirs(base, exist_ok=True)
+            for key, value in zip(("idVendor", "idProduct"), ids):
+                with open(os.path.join(base, key), "w") as f:
+                    f.write(value + "\n")
+
+    def test_asks_at_once_and_while_nothing_else_comes_in(self):
+        self.plug("6005")
+        self.cell.set(mode="always")
+        self.pump(3)
+        self.assertEqual(len(self.asked), 1)
+        self.pump(95)
+        self.assertEqual(len(self.asked), 4)
+        self.assertLessEqual(max(b - a for a, b in zip(self.asked, self.asked[1:])), cellular.ALIVE_EVERY + 2)
+        # Corrections come in: no question, until a while after they end.
+        for _ in range(100):
+            self.came(300)
+            self.pump(1)
+        self.assertLessEqual(len(self.asked), 5)
+        asked = len(self.asked)
+        self.pump(2 * cellular.ALIVE_EVERY + 2)
+        self.assertGreater(len(self.asked), asked)
+
+    def test_only_with_data_and_this_modem(self):
+        self.plug("0125")
+        self.cell.set(mode="always")
+        self.pump(95)
+        self.assertTrue(self.cell.get()["route"])
+        self.assertEqual(self.asked, [])
+        self.plug("6005")
+        self.cell.set(limit_mb=1)
+        self.came(2_000_000)
+        self.pump(12)
+        self.asked.clear()
+        self.pump(95)
+        self.assertEqual(self.asked, [])
+
+    def test_the_question(self):
+        with mock.patch.object(cellular.socket, "socket") as made:
+            wire = made.return_value.__enter__.return_value
+            wire.recv.side_effect = OSError("timed out")
+            cellular.ask_network("usb0", "10.74.0.53")
+        wire.setsockopt.assert_called_once_with(cellular.socket.SOL_SOCKET, cellular.socket.SO_BINDTODEVICE, b"usb0")
+        wire.connect.assert_called_once_with(("10.74.0.53", 53))
+        self.assertEqual(wire.send.call_args[0][0][2:], bytes.fromhex("01000001000000000000 0000060001"))
 
 
 class Api98(Base):

@@ -13,11 +13,14 @@ One thread does all the work (run); the calls of the service only queue a job or
 on when the service stops; its next start takes it over (adopt).
 """
 import contextlib
+import glob
 import ipaddress
 import json
 import os
 import queue
 import re
+import secrets
+import socket
 import threading
 import time
 import uuid
@@ -54,6 +57,11 @@ DATA_RETRY = 60.0
 # Without an address from the network the wait doubles up to this; a new start of the modem or APN resets it.
 NO_ADDRESS_RETRY_MAX = 3600.0
 EXPOSED_RETRY = 3600.0
+# The EC200A (by its USB id) starts anew by itself 4 to 5 minutes after its start while it is hardly used. An answer
+# from the network every 30 s keeps it up, one every 2 minutes does not (measured on a Tron).
+RESTLESS = ("2c7c", "6005")
+ALIVE_EVERY = 30.0
+ALIVE_WAIT = 2.0
 MAX_JOBS = 8
 LPAC_TIMEOUT = {"add": 900, "enable": 180, "disable": 180, "delete": 180, "rename": 60, "list": 120,
                 "notification": 120}
@@ -140,6 +148,18 @@ def connection_profile(net, metric=METRIC):
     return "\n".join(["[connection]", f"id={CONNECTION}", f"uuid={CONNECTION_UUID}", "type=ethernet",
                       f"interface-name={net}", "autoconnect=false", "", "[ethernet]", "",
                       "[ipv4]", "method=auto", f"route-metric={metric}", "", "[ipv6]", "method=disabled", ""])
+
+
+def ask_network(net, server):
+    """A small question to the name server of the network over net (who keeps the root of the names), for its answer to
+    come in; what it says does not matter."""
+    question = secrets.token_bytes(2) + bytes((1, 0, 0, 1, 0, 0, 0, 0, 0, 0)) + bytes((0, 0, 6, 0, 1))
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, net.encode())
+        s.settimeout(ALIVE_WAIT)
+        s.connect((server, 53))
+        s.send(question)
+        s.recv(512)
 
 
 # Whether the default route with the lowest metric goes over net (/proc/net/route: Iface, Destination, Gateway, Flags,
@@ -252,6 +272,10 @@ class Cellular:
         self._unregistered_since = None
         self._usage = self._load_usage()
         self._usage_saved = 0.0
+        # What had come in when the network was asked last, None to ask at once.
+        self._alive_rx = None
+        self._next_alive = 0.0
+        self.ask = ask_network
 
     # ---- what the service reads (host.cellular_get, host.esim_list) -----------------------------------------
 
@@ -574,6 +598,9 @@ class Cellular:
         if self._powered and self._data and now >= self._next_usage:
             self._next_usage = now + 10.0
             self._count_usage()
+        if self._powered and self._data and now >= self._next_alive:
+            self._next_alive = now + ALIVE_EVERY
+            self._stay_alive()
         self._check_default()
         self._check_limit()
         self._choose_way()
@@ -1022,6 +1049,7 @@ class Cellular:
             return
         with self._lock:
             self._data, self._message = True, None
+        self._alive_rx, self._next_alive = None, 0.0
         self._base_usage()
         self._check_route()
         self.log.line("data up")
@@ -1111,6 +1139,26 @@ class Cellular:
                 self._usage_saved = self._clock()
                 os.makedirs(self.dir, 0o700, exist_ok=True)
                 files.write_json(self._usage_path(), u)
+
+    def _restless(self):
+        for path in glob.glob(os.path.join(self.paths.prefix, "sys/bus/usb/devices/*/idProduct")):
+            vendor = files.read_text(os.path.join(os.path.dirname(path), "idVendor"), 16) or ""
+            if (vendor.strip(), (files.read_text(path, 16) or "").strip()) == RESTLESS:
+                return True
+        return False
+
+    # Asks the network only when nothing else came in since the last look.
+    def _stay_alive(self):
+        seen = self._counters()
+        if seen is None or not self._restless():
+            return
+        if self._alive_rx in (None, seen[0]):
+            code, out, _ = self._nmcli("-g", "IP4.DNS", "device", "show", self.hw.net, timeout=15)
+            server = next((one for one in re.split(r"[\s|]+", out) if ADDRESS.fullmatch(one)), None)
+            if code == 0 and server:
+                self.ask(self.hw.net, server)
+                seen = self._counters() or seen
+        self._alive_rx = seen[0]
 
     # CELLULAR_LIMIT once a month per level reached; a level the data fall below again (a higher limit) is armed again.
     def _check_limit(self):
