@@ -90,6 +90,9 @@ OK = 0x00
 INFO_VERSION = bytes((0, 6, 0, 0, 6, 0))
 BLOCK_SIZE = 168
 
+# With corrections from the network on, the RTK board hands every byte to its receiver and reads commands only once none
+# came for 6 s. MowBite OS was sending them until right before.
+RTK_QUIET_S = 8.0
 # How long the board that runs has for its version, before and after.
 VERSION_WAIT_S = 5.0
 START_WAIT_S = 60.0
@@ -105,7 +108,7 @@ QUIET_S = 0.2
 # Blocks sent again in a round, and the same one in a row.
 MAX_AGAIN, MAX_SAME = 20, 5
 # No new round after this: with the wait for the start the whole flash stays below the 300 s its unit has to end.
-ROUNDS, LAST_ROUND_S = 3, 100.0
+ROUNDS, LAST_ROUND_S = 3, 90.0
 LOCK_WAIT_S = 2.0
 PROGRESS_S = 1.0
 
@@ -400,6 +403,14 @@ class Link:
                 yield payload[2:]
 
 
+def opened(open_port, path):
+    """The port at path, its boards ready for commands."""
+    port = open_port(path)
+    if path == p(BOARDS["rtk"].port):
+        port.sleep(RTK_QUIET_S)
+    return port
+
+
 # --- the version a board tells -------------------------------------------------------------------------------------
 
 def version_in(board, module, data):
@@ -619,7 +630,7 @@ def silent(open_port, link=None, board=None):
             # Until the port says otherwise.
             missing = boards[0]
             if not users(p(path)):
-                with contextlib.suppress(OSError), contextlib.closing(open_port(p(path))) as port:
+                with contextlib.suppress(OSError), contextlib.closing(opened(open_port, p(path))) as port:
                     missing = first(Link(port), boards)
         if missing:
             return missing
@@ -635,7 +646,7 @@ def flash_board(st, board, version, open_port):
         raise Refused("HALF_WRITTEN", f"{before['board']} is half written and comes first")
     path = p(BOARDS[board].port)
     free(path)
-    port = open_port(path)
+    port = opened(open_port, path)
     try:
         link = Link(port)
         progress = Progress(port.clock)

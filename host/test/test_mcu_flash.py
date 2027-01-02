@@ -115,6 +115,8 @@ class Wire:
         self.time, self.real = 1000.0, real
         self.out, self.next_tell, self.next_noise, self.noise = [], self.clock(), self.clock(), 0
         self.writes, self.cut_at = 0, None
+        # Corrections from the network are on: when the last byte for the receiver came, None when they are off.
+        self.network, self.next_version = None, self.clock() + 2.0
         # What happens to the answer of this number: "lose", "break" (a wrong byte), "late" (s).
         self.answers, self.faults = 0, {}
         self.requests = []
@@ -138,6 +140,9 @@ class Wire:
             if now >= self.next_tell:
                 self.out.append((now, b"$GNGGA,1*00\r\n"))
                 self.next_tell = now + 1.0
+            if self.network is not None and first.runs and now >= self.next_version:
+                self.out.append((now, self.version_line(first)))
+                self.next_version = now + 5.0
         elif first.runs:
             if now >= self.next_noise:
                 # Another module, with bytes like the answers of the bootloaders.
@@ -147,6 +152,14 @@ class Wire:
                 parts = [[int(x) for x in (u.version if u.runs else "0.0.0").split(".")] for u in self.units]
                 self.out.append((now, mf.encode(8, 12, bytes(sum(parts, []) + [0, 0, 0]))))
                 self.next_tell = now + 1.0
+
+    @staticmethod
+    def version_line(unit):
+        text = "GNVER," + "".join(f"{int(x):02d}" for x in unit.version.split("."))
+        check = 0
+        for b in text.encode():
+            check ^= b
+        return f"${text}*{check:02X}\r\n".encode()
 
     def read(self, seconds):
         until = self.clock() + seconds
@@ -164,14 +177,13 @@ class Wire:
             raise PowerCut
         self.writes += 1
         now = self.clock()
+        if self.network is not None and now - self.network <= 6.0:
+            self.network = now
+            return
+        self.network = None
         if data == b"$GNVER\r\n":
-            unit = self.units[0]
-            if unit.runs:
-                text = "GNVER," + "".join(f"{int(x):02d}" for x in unit.version.split("."))
-                check = 0
-                for b in text.encode():
-                    check ^= b
-                self.out.append((now + 0.01, f"${text}*{check:02X}\r\n".encode()))
+            if self.units[0].runs:
+                self.out.append((now + 0.01, self.version_line(self.units[0])))
             return
         assert data[0] == 0xA5 and data[-1] == 0x5A
         assert not set(data[1:-1]) & {0xA5, 0x5A}
@@ -497,13 +509,21 @@ class Tests(unittest.TestCase):
         a_round = (mf.CONNECT_TRIES * mf.CONNECT_EVERY_S + 2 * mf.SETTLE_S + mf.INFO_TRIES * mf.ANSWER_S
                    + size / mf.BLOCK_SIZE * 0.15 + mf.MAX_AGAIN * (mf.BLOCK_ANSWER_S + mf.QUIET_S)
                    + mf.CHECK_TRIES * mf.ANSWER_S)
-        listens = len(mf.BOARDS) * mf.VERSION_WAIT_S
+        listens = mf.RTK_QUIET_S + len(mf.BOARDS) * mf.VERSION_WAIT_S
         longest = mf.LOCK_WAIT_S + listens + mf.LAST_ROUND_S + a_round + mf.START_WAIT_S
         self.assertLess(longest, 290.0)
         wire = self.ttyS9()
         wire.units[0].bad = 9
         with mock.patch.object(mf, "LAST_ROUND_S", 1.0):
             self.refused("VERIFY_FAILED", wire, "cutter")
+        self.assertEqual(wire.units[0].connects, 1)
+
+    # MowBite OS was stopped right before, with corrections on their way: until 6 s without a byte the board hands all
+    # to its receiver.
+    def test_the_rtk_board_takes_commands_after_corrections(self):
+        wire = self.ttyS4()
+        wire.network = wire.clock()
+        self.assertEqual(self.flash(wire, "rtk")["to"], "0.9.50")
         self.assertEqual(wire.units[0].connects, 1)
 
     # --- the power goes ---
@@ -661,7 +681,9 @@ class Tests(unittest.TestCase):
                 self.put("userdata/mowbite-mcu/state.json", b"{")
                 self.assertEqual(self.settle(ttyS4, ttyS9), {"intact": False, "silent": silent})
                 self.assertEqual((mf.status()["intact"], mf.status()["unsure"]), (False, True))
-        self.assertEqual(self.settle(self.ttyS4(), self.ttyS9()), {"intact": True, "silent": None})
+        ttyS4 = self.ttyS4()
+        ttyS4.network, ttyS4.next_version = ttyS4.clock(), ttyS4.clock() + 20.0
+        self.assertEqual(self.settle(ttyS4, self.ttyS9()), {"intact": True, "silent": None})
 
     def test_settle_refused(self):
         def refused(code, *wires):
