@@ -630,7 +630,8 @@ class Start:
         return layers.parameters(self.files, node)
 
     def process_values(self, node, files=None):
-        """What a process of its own gets on top of the files (layers.process_values), for a node in namespace /."""
+        """What a process of its own gets on top of the files (layers.process_values); node is its full name without the
+        leading slash."""
         return layers.process_values(self.files if files is None else files, node)
 
     def own_process(self, make, name, **limits):

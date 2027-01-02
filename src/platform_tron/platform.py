@@ -237,7 +237,8 @@ def parts(start):
     # Only here: with hardware:=read another host owns the mower, a press must not start the logic.
     buttons = start.own_process(
         lambda prefix: Node(package="tron_buttons", executable="tron_buttons_node", name="tron_buttons", namespace="/",
-                            parameters=[*files], output="screen", prefix=prefix, exec_name="tron_buttons"),
+                            parameters=[*files, start.process_values("tron_buttons")], output="screen", prefix=prefix,
+                            exec_name="tron_buttons"),
         "buttons")
     return start.Parts(driver=mcu, before=[gnss, imu], after=[light, sound], processes=[*buttons, *cameras])
 
@@ -253,10 +254,11 @@ def camera(start, switch, process, executable, name, video=None, namespace="/"):
         start.logger.warning(f"{process}:={switch} is neither on nor off: {name} starts")
     # A second instance of a node takes the name of its namespace into its output lines.
     label = name if namespace == "/" else f"{name}_{namespace.strip('/')}"
+    values = start.process_values(f"{namespace.strip('/')}/{name}".lstrip("/"))
     # The node names this process in hw/cameras, so the OS ties its exit note to its cameras.
     return start.own_process(
         lambda prefix: Node(package="tron_vision", executable=executable, name=name, namespace=namespace,
-                            parameters=[*start.files, {"process": process, **(video or {})}], output="screen",
+                            parameters=[*start.files, {**values, "process": process, **(video or {})}], output="screen",
                             prefix=prefix, exec_name=label),
         process, **CAMERA_LIMITS)
 

@@ -191,6 +191,20 @@ def test_the_file_of_the_mower_comes_last(launched, tmp_path):
     assert driver_files()[-1]["allow_blade"] is False
 
 
+# As for the driver: what the file kept by hand says under /** reaches the processes of their own, the switches of the
+# launch stay above it.
+def test_the_cameras_and_buttons_take_the_file_of_the_mower(launched, tmp_path):
+    (tmp_path / "tron.setup.yaml").write_text(
+        "".join(f"{name}:\n  ros__parameters:\n    probe: 1\n"
+                for name in ("tron_buttons", "tron_vision", "/right/tron_vision", "tron_stereo", "tron_rear")))
+    (tmp_path / "tron.yaml").write_text("/**:\n  ros__parameters:\n    probe: 2\n    process: other\n")
+    made = {k["exec_name"]: k["parameters"][-1]
+            for k in launched(**{**CAMERAS, "right_node": "vision"}).nodes if k.get("exec_name")}
+    names = ("tron_buttons", "tron_vision", "tron_vision_right", "tron_stereo", "tron_rear")
+    assert {name: made[name]["probe"] for name in names} == dict.fromkeys(names, 2)
+    assert made["tron_vision_right"]["process"] == "right"
+
+
 # hw/capabilities offers normal and each level tron_stereo has an object score for, also one of the file of the mower.
 def test_the_sensitivities_follow_the_object_scores_of_the_stereo_camera(launched, tmp_path):
     def levels():
