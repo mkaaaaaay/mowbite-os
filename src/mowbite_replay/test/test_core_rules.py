@@ -69,6 +69,13 @@ class CoreRules(unittest.TestCase):
                         found.append(f"{path}:{number}: {name}: {line.strip()}")
         self.assertEqual(found, [], "\n".join(found))
 
+    def test_the_statistics_guard_every_callback(self):
+        """One that throws would end the container and mowbite_safety in it."""
+        text = "\n".join(code_lines("mowbite_stats/src/stats_node.cpp"))
+        callbacks = re.split(r"\bcreate_(?:subscription|wall_timer)\b", text)[1:]
+        self.assertEqual([c.split(";")[0] for c in callbacks if not re.search(r"\bGuard(ed)?\b", c.split(";")[0])], [])
+        self.assertGreater(len(callbacks), 8)
+
     def test_the_parts_of_the_logic_do_not_include_its_core(self):
         """A part of the logic core (include/mowbite_logic/<name>_part.h and src/logic_<name>.cpp) reaches the core only
         through CoreAccess and CoreFacts, never through logic_core.h."""

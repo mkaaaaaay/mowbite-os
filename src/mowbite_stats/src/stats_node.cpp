@@ -124,71 +124,70 @@ class StatsNode : public rclcpp::Node {
     error_pub_ = create_publisher<mowbite_msgs::msg::RpcError>("bridge/rpc/error", 100);
     request_sub_ = create_subscription<mowbite_msgs::msg::RpcRequest>(
         "bridge/rpc/request", 100,
-        [this](const mowbite_msgs::msg::RpcRequest& msg) { OnRequest(msg); });
+        Guarded<mowbite_msgs::msg::RpcRequest>([this](const auto& msg) { OnRequest(msg); }));
     hw_sub_ = create_subscription<mowbite_msgs::msg::HardwareStatus>(
-        "hw/status", 10, [this](const mowbite_msgs::msg::HardwareStatus& msg) {
+        "hw/status", 10, Guarded<mowbite_msgs::msg::HardwareStatus>([this](const auto& msg) {
           // The motor's report where there is one, else what the driver commanded.
           blade_ = msg.blade_motor.ok ? msg.blade_motor.rpm != 0 : msg.blade_on;
           Publish(incidents_->OnEmergency(msg.emergency_reason, mowbite_journal::MonotonicNs(), WallSeconds()));
-        });
+        }));
     state_sub_ = create_subscription<mowbite_msgs::msg::RobotState>(
-        "bridge/robot_state", 10, [this](const mowbite_msgs::msg::RobotState& msg) { OnState(msg); });
+        "bridge/robot_state", 10,
+        Guarded<mowbite_msgs::msg::RobotState>([this](const auto& msg) { OnState(msg); }));
     LoadHistory();
     // As the bridge takes them for sensor_infos/json and sensors/<id>/data.
     sensor_info_sub_ = create_subscription<mowbite_msgs::msg::SensorSpec>(
-        "bridge/sensor_info", LatchedQos(100), [this](const mowbite_msgs::msg::SensorSpec& msg) {
+        "bridge/sensor_info", LatchedQos(100), Guarded<mowbite_msgs::msg::SensorSpec>([this](const auto& msg) {
           const bool number = msg.kind == mowbite_msgs::msg::SensorSpec::KIND_NUMBER;
           if (!history_.Describe(msg.id, msg.name, msg.unit, number) && number) {
             RCLCPP_WARN(get_logger(), "Sensor %s has no history: too long a text or more than %zu sensors",
                         msg.id.c_str(), kMaxSensors);
           }
-        });
+        }));
     sensor_value_sub_ = create_subscription<mowbite_msgs::msg::SensorValue>(
         "bridge/sensor_value", rclcpp::QoS(100),
-        [this](const mowbite_msgs::msg::SensorValue& msg) { history_.Add(msg.sensor_id, msg.value, WallSeconds()); });
+        Guarded<mowbite_msgs::msg::SensorValue>(
+            [this](const auto& msg) { history_.Add(msg.sensor_id, msg.value, WallSeconds()); }));
     mowbite_msgs::msg::RpcMethods methods;
     methods.node_id = "mowbite_stats";
     methods.methods = StatsMethods();
     methods_pub_->publish(methods);
     PublishParts();
     if (data_dir_.empty()) RCLCPP_WARN(get_logger(), "No data_dir: the statistics are not kept");
-    timer_ = create_wall_timer(std::chrono::duration<double>(kSaveEvery), [this] { Save(false); });
-    history_timer_ =
-        create_wall_timer(std::chrono::duration<double>(kHistorySaveEvery), [this] { SaveHistory(); });
+    timer_ = create_wall_timer(std::chrono::duration<double>(kSaveEvery), [this] { Guard([this] { Save(false); }); });
+    history_timer_ = create_wall_timer(std::chrono::duration<double>(kHistorySaveEvery),
+                                       [this] { Guard([this] { SaveHistory(); }); });
     publish_pub_ = create_publisher<mowbite_msgs::msg::MqttPublish>("bridge/publish", 100);
     publish_sub_ = create_subscription<mowbite_msgs::msg::MqttPublish>(
-        "bridge/publish", 100, [this](const mowbite_msgs::msg::MqttPublish& msg) {
+        "bridge/publish", 100, Guarded<mowbite_msgs::msg::MqttPublish>([this](const auto& msg) {
           if (msg.topic != "events/json") return;
           const json event = json::parse(msg.payload, nullptr, false);
-          // The statistics never take the container and its safety node down with them.
-          try {
-            Publish(incidents_->OnEvent(event, mowbite_journal::MonotonicNs(), WallSeconds()));
-            stops_.OnEvent(event, MonotonicSeconds(), WallSeconds());
-          } catch (const std::exception& e) {
-            RCLCPP_WARN(get_logger(), "An event left out of the statistics: %s", e.what());
-          }
-        });
+          Publish(incidents_->OnEvent(event, mowbite_journal::MonotonicNs(), WallSeconds()));
+          stops_.OnEvent(event, MonotonicSeconds(), WallSeconds());
+        }));
     log_sub_ = create_subscription<rcl_interfaces::msg::Log>(
-        "/rosout", rclcpp::QoS(100), [this](const rcl_interfaces::msg::Log& msg) {
+        "/rosout", rclcpp::QoS(100), Guarded<rcl_interfaces::msg::Log>([this](const auto& msg) {
           if (msg.level < rcl_interfaces::msg::Log::WARN) return;
           const double t = static_cast<double>(msg.stamp.sec) + static_cast<double>(msg.stamp.nanosec) / 1e9;
           incidents_->OnLog(mowbite_journal::MonotonicNs(),
                             json{{"t", t}, {"level", msg.level}, {"name", msg.name},
                                  {"msg", msg.msg.substr(0, kLogLineBytes)}});
-        });
+        }));
     params_sub_ = create_subscription<std_msgs::msg::String>(
         "bridge/params", rclcpp::QoS(rclcpp::KeepLast(50)).reliable().transient_local(),
-        [this](const std_msgs::msg::String& msg) {
+        Guarded<std_msgs::msg::String>([this](const auto& msg) {
           const json value = json::parse(msg.data, nullptr, false);
           if (!value.is_object() || TextOf(value, "node") != mowbite_api::kSettingsNode) return;
           const auto params = value.find("params");
           if (params == value.end() || !params->is_object()) return;
           const auto enabled = params->find("journal_enabled");
           if (enabled != params->end() && enabled->is_number()) incidents_->SetJournalEnabled(enabled->get<double>() != 0);
-        });
+        }));
     incidents_timer_ = create_wall_timer(std::chrono::seconds(1), [this] {
-      Publish(incidents_->Tick(mowbite_journal::MonotonicNs(), WallSeconds()));
-      if (stops_.Tick(MonotonicSeconds())) SaveStops();
+      Guard([this] { Publish(incidents_->Tick(mowbite_journal::MonotonicNs(), WallSeconds())); });
+      Guard([this] {
+        if (stops_.Tick(MonotonicSeconds())) SaveStops();
+      });
     });
     watch_ = mowbite_watch::Attach(*this);
   }
@@ -206,6 +205,22 @@ class StatsNode : public rclcpp::Node {
   }
 
  private:
+  // Every callback runs in one: a damaged file or a message that throws is left out of the statistics, they never take
+  // the container and its safety node down with them.
+  template <typename Work>
+  void Guard(Work&& work) {
+    try {
+      work();
+    } catch (const std::exception& e) {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 60000, "Left out of the statistics: %s", e.what());
+    }
+  }
+
+  template <typename Message, typename Callback>
+  std::function<void(const Message&)> Guarded(Callback callback) {
+    return [this, callback](const Message& msg) { Guard([&] { callback(msg); }); };
+  }
+
   json Read(const char* name) {
     if (data_dir_.empty()) return json();
     std::string text, error;
