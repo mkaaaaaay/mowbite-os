@@ -114,13 +114,15 @@ class Files(Base):
     def test_conf_bounds_messages_and_outer_connections(self):
         conf = self.auth.files.conf()
         common, inner, mqtt, ws, remote, tls = conf.split("\nlistener ")
-        self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", common)
+        bounds = (f"message_size_limit {auth.MESSAGE_LIMIT}\nmax_packet_size {auth.PACKET_LIMIT}\n"
+                  f"memory_limit {auth.MEMORY_LIMIT}\n")
+        self.assertIn(bounds, common)
         self.assertNotIn("max_connections", inner)
         for outer in (mqtt, ws, remote, tls):
             self.assertIn(f"max_connections {auth.OUTER_CONNECTIONS}\n", outer)
         with open(os.path.join(HERE, "..", "..", "docker", "mower", "mosquitto.conf")) as f:
             carrier = f.read()
-        self.assertIn(f"message_size_limit {auth.MESSAGE_LIMIT}\n", carrier.split("\nlistener ")[0])
+        self.assertIn(bounds, carrier.split("\nlistener ")[0])
         self.assertEqual(carrier.count(f"max_connections {auth.OUTER_CONNECTIONS}\n"), 2)
 
     # Only the listener for away has the rights for away, and it has no other.

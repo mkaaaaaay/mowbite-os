@@ -37,8 +37,11 @@ TLS_SESSION = "mowbite/tls/auth/session/"
 WAYS = ((login.TLS, TLS_REQUEST, TLS_SESSION), (login.AWAY, REMOTE_REQUEST, REMOTE_SESSION),
         (login.HOME, REQUEST, SESSION))
 # What the broker takes at most, so that nobody in the network fills its memory: bytes of a message (the bridge reads
-# requests up to 4 MB and answers with up to 1 MB) and connections of each outer listener. A larger message is dropped.
+# requests up to 4 MB and answers with up to 1 MB), of its packet (topic and head on top; who announces a larger one is
+# disconnected before the broker reads it), of all it holds at once, and connections of each outer listener.
 MESSAGE_LIMIT = 16000000
+PACKET_LIMIT = MESSAGE_LIMIT + 100000
+MEMORY_LIMIT = 256000000
 OUTER_CONNECTIONS = 100
 # The bridge runs what the host sends here as a confirmed call; only the internal accounts may write it.
 CONFIRMED = "mowbite/host/confirmed"
@@ -150,7 +153,8 @@ class BrokerFiles:
                 "# allows. Nothing is kept over a restart.\n"
                 "per_listener_settings true\npersistence false\nlog_dest stdout\n"
                 "log_type error\nlog_type warning\nlog_type notice\n"
-                f"message_size_limit {MESSAGE_LIMIT}\n\n"
+                f"message_size_limit {MESSAGE_LIMIT}\nmax_packet_size {PACKET_LIMIT}\n"
+                f"memory_limit {MEMORY_LIMIT}\n\n"
                 f"listener {internal} 127.0.0.1\nallow_anonymous false\n"
                 f"password_file {f}/internal.passwd\nacl_file {f}/internal.acl\n\n"
                 f"listener {mqtt}\nmax_connections {OUTER_CONNECTIONS}\nallow_anonymous true\n"
