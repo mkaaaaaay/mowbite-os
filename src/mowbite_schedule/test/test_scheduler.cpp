@@ -1170,6 +1170,31 @@ TEST_F(SchedulerTest, TheEndOfAWaitRefusedIsAskedForAgain) {
   }
 }
 
+// A run that goes on and whose wait is over already while the mower leaves the station: the schedule switched off ends
+// it like one that starts, once it mows it goes on.
+TEST_F(SchedulerTest, ARunThatGoesOnEndsWithItsPlanUntilItMows) {
+  const std::string run = "2026-06-15T10:00";
+  for (const bool mows : {false, true}) {
+    Make(File({{"plans", {{{"days", {1}}, {"time", "10:00"}}}}}));
+    Facts facts = Good(At(kMonday, "12:00"));
+    facts.state = "MOWING";
+    Tick(facts);
+    Status(run, Phase::kUndocking);
+    if (mows) Status(run, Phase::kMowing);
+    scheduler_->TakeOutput();
+    ASSERT_FALSE(scheduler_->SetSchedule({{"enabled", 0}}, At(kMonday, "12:00")));
+    const auto drop = scheduler_->TakeOutput().drop;
+    ASSERT_EQ(drop.has_value(), !mows);
+    if (mows) continue;
+    EXPECT_EQ(drop->run_id, run);
+    EXPECT_TRUE(drop->area_ids.empty());
+    // Refused on the way out, asked for again once it mows.
+    scheduler_->OnDropAnswer(run, false);
+    Status(run, Phase::kMowing);
+    EXPECT_TRUE(scheduler_->TakeOutput().drop);
+  }
+}
+
 // An area paused before does not take the place of that end once the mower mows.
 TEST_F(SchedulerTest, TheEndOfAWaitRefusedGoesBeforeAPausedArea) {
   const std::string run = "2026-06-15T10:00";

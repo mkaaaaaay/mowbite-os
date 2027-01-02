@@ -587,6 +587,7 @@ void Scheduler::OnRunStatus(const RunStatus& status) {
   run_->last_word = facts_.mono;
   const bool next_phase = status.phase != run_->phase;
   run_->phase = status.phase;
+  if (status.phase == Phase::kMowing) run_->leaves = false;
   if (next_phase && run_->drop_open && status.phase != Phase::kEnded) DropPaused();
   const PlanKey key = run_->key;
   if (status.phase == Phase::kMowing && !run_->mowing) {
@@ -617,9 +618,11 @@ bool Scheduler::Gone(const PlanKey& key) const {
 }
 
 void Scheduler::WatchRun() {
-  if (!run_ || run_->continued) return;
+  if (!run_) return;
   const bool before = run_->called_off;
-  run_->called_off = (before || !run_->mowing) && (!available() || Gone(run_->key));
+  // One the logic goes on with is not started here: a schedule not available yet after a restart does not end it.
+  const bool closed = !run_->continued && !available();
+  run_->called_off = (before || run_->leaves) && (closed || Gone(run_->key));
   if (run_->called_off && !before) run_->drop_open = true;
 }
 
